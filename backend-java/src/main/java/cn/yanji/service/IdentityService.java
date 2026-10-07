@@ -65,6 +65,13 @@ public class IdentityService {
   public List<Map<String, Object>> memberships(String actor) {
     return db.query("memberships", "WHERE user_id=? AND active=TRUE", actor).stream()
         .filter(m -> access.member(actor, str(m, "lab_id"), str(m, "role")))
+        .map(
+            m -> {
+              var result = new LinkedHashMap<String, Object>(m);
+              var lab = db.get("labs", str(m, "lab_id"));
+              if (lab != null) result.put("lab_name", lab.get("name"));
+              return (Map<String, Object>) result;
+            })
         .toList();
   }
 

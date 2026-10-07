@@ -52595,6 +52595,140 @@
           }
         }
       }
+    },
+    "/api/v1/guidance": {
+      "get": {
+        "operationId": "list_guidance",
+        "parameters": [
+          {
+            "name": "lab_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "实验室科研指导"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_guidance",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "title",
+                  "phase",
+                  "content",
+                  "requirements"
+                ],
+                "properties": {
+                  "lab_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "phase": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 12000
+                  },
+                  "requirements": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "保存并发布科研指导"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "同一次保存及重试使用同一标识，避免重复创建指导。"
+          }
+        ]
+      }
+    },
+    "/api/v1/guidance/{guidance_id}/apply": {
+      "post": {
+        "operationId": "apply_guidance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "guidance_id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "stage_id",
+                  "expected_version"
+                ],
+                "properties": {
+                  "stage_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "阶段指导已设置"
+          }
+        }
+      }
     }
   },
   "components": {

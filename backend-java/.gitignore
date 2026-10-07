@@ -10,3 +10,5 @@
 /.idea/
 **/__pycache__/
 *.pyc
+/logs-local.out
+/logs-local.err

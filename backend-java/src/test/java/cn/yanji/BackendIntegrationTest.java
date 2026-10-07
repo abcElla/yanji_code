@@ -1869,4 +1869,86 @@ class BackendIntegrationTest {
     }
     return out.toByteArray();
   }
+
+  @Test
+  void mentorCanPublishGuidanceButStudentsCannotWriteIt() throws Exception {
+    var input =
+        map(
+            "lab_id",
+            lab,
+            "title",
+            "开题前检查",
+            "phase",
+            "开题准备",
+            "content",
+            "先写清研究问题，再比较相关文献，列出需要验证的方法。",
+            "requirements",
+            List.of("研究问题", "文献比较", "实验方案"));
+    call("POST", "/api/v1/guidance", studentToken, input, 403);
+    var saved = call("POST", "/api/v1/guidance", mentorToken, input, 201);
+    assertThat(saved.get("title")).isEqualTo("开题前检查");
+    var read = call("GET", "/api/v1/guidance", mentorToken, null, 200);
+    assertThat(list(read.get("items"))).anyMatch(v -> eq(obj(v).get("id"), saved.get("id")));
+    assertThat(db.query("sources", "WHERE entity_id=?", saved.get("id"))).hasSize(1);
+    var stage =
+        call(
+            "POST",
+            "/api/v1/stages",
+            mentorToken,
+            map("student_id", student, "title", "开题准备", "goal", "整理研究问题和实验方案"),
+            201);
+    var inputApply = map("stage_id", stage.get("id"), "expected_version", stage.get("version"));
+    call("POST", "/api/v1/guidance/" + saved.get("id") + "/apply", studentToken, inputApply, 403);
+    var applied =
+        call(
+            "POST", "/api/v1/guidance/" + saved.get("id") + "/apply", mentorToken, inputApply, 200);
+    assertThat(applied.get("rule_set_id")).isEqualTo(saved.get("id"));
+    call("POST", "/api/v1/guidance/" + saved.get("id") + "/apply", mentorToken, inputApply, 409);
+  }
+
+  @Test
+  void guidanceSaveReplaysOneRecordAndRejectsChangedBody() throws Exception {
+    var input =
+        map(
+            "title",
+            "数据划分要求",
+            "phase",
+            "实验研究",
+            "content",
+            "比较方法时使用相同的数据划分。",
+            "requirements",
+            List.of("保存划分清单"));
+    var first = call("POST", "/api/v1/guidance", mentorToken, input, 201, "guidance-save");
+    var second = call("POST", "/api/v1/guidance", mentorToken, input, 201, "guidance-save");
+    assertThat(second).isEqualTo(first);
+    assertThat(db.query("sources", "WHERE entity_id=?", first.get("id"))).hasSize(1);
+    input.put("content", "修改后的要求");
+    call("POST", "/api/v1/guidance", mentorToken, input, 409, "guidance-save");
+  }
+
+  @Test
+  void overdueRiskContainsTaskTitleInsteadOfRequiringClientIdLookup() throws Exception {
+    var task =
+        call(
+            "POST",
+            "/api/v1/tasks",
+            mentorToken,
+            map("student_id", student, "title", "检查数据划分", "due_at", "2020-01-01T12:00:00+08:00"),
+            201);
+    var dashboard = call("GET", "/api/v1/dashboard", studentToken, null, 200);
+    var risks = list(dashboard.get("risks"));
+    assertThat(risks).filteredOn(r -> eq(obj(r).get("task_id"), task.get("id"))).hasSize(1);
+    assertThat(obj(risks.get(0)).get("task_title")).isEqualTo("检查数据划分");
+  }
+
+  @Test
+  void guidanceReplayRechecksOriginalLabAfterMembershipMove() throws Exception {
+    var input =
+        map("title", "实验要求", "phase", "实验研究", "content", "保存原始输出", "requirements", List.of());
+    call("POST", "/api/v1/guidance", mentorToken, input, 201, "lab-move");
+    db.execute("UPDATE memberships SET active=FALSE WHERE user_id=?", mentor);
+    var newLab = db.insert("labs", map("name", "新的实验室"));
+    db.insert("memberships", map("user_id", mentor, "lab_id", newLab.get("id"), "role", "mentor"));
+    call("POST", "/api/v1/guidance", mentorToken, input, 403, "lab-move");
+  }
 }

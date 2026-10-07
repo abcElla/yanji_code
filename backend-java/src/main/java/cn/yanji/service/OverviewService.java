@@ -177,6 +177,8 @@ public class OverviewService {
                         "task_overdue",
                         "task_id",
                         t.get("id"),
+                        "task_title",
+                        t.get("title"),
                         "student_id",
                         t.get("student_id"),
                         "due_at",

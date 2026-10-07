@@ -29,6 +29,7 @@ public class ApiController {
   final InternalAgentService internal;
   final FileSourceService files;
   final OverviewService overview;
+  final GuidanceService guidance;
   final Environment env;
   final TransactionTemplate tx;
 
@@ -42,6 +43,7 @@ public class ApiController {
       InternalAgentService internal,
       FileSourceService files,
       OverviewService overview,
+      GuidanceService guidance,
       Environment env,
       PlatformTransactionManager tm) {
     this.db = db;
@@ -53,6 +55,7 @@ public class ApiController {
     this.internal = internal;
     this.files = files;
     this.overview = overview;
+    this.guidance = guidance;
     this.env = env;
     tx = new TransactionTemplate(tm);
   }
@@ -178,6 +181,11 @@ public class ApiController {
                       && relative.endsWith("/confirm")
                       && method.equals("POST");
               idem = idem || (confirmation && request.getHeader("Idempotency-Key") != null);
+              idem =
+                  idem
+                      || (method.equals("POST")
+                          && relative.equals("/guidance")
+                          && request.getHeader("Idempotency-Key") != null);
               if (idem) {
                 String key = request.getHeader("Idempotency-Key");
                 require(
@@ -186,6 +194,7 @@ public class ApiController {
                     "VALIDATION_ERROR",
                     "Idempotency-Key 必填，最多100字符");
                 db.lock("users", actor);
+                if (relative.equals("/guidance")) guidance.authoringLab(actor, b);
                 authorizeReplay(relative, actor);
                 if (relative.startsWith("/tasks/") && relative.endsWith("/transition"))
                   stages.authorizeCompletionReplay(actor, relative.split("/")[2], b);
@@ -201,6 +210,9 @@ public class ApiController {
                         path,
                         key);
                 if (prior != null) {
+                  if (relative.equals("/guidance"))
+                    guidance.authoringLab(
+                        actor, map("lab_id", obj(prior.get("response")).get("lab_id")));
                   if (relative.equals("/agent-runs"))
                     agents.run(actor, str(obj(prior.get("response")), "run_id"));
                   require(
@@ -271,6 +283,7 @@ public class ApiController {
     return switch (group) {
       case "auth", "me", "mentors", "mentor-applications" ->
           identity.handle(method, path, actor, b, q, auth, ip);
+      case "guidance" -> guidance.handle(method, path, actor, b, q);
       case "stages", "tasks" -> stages.handle(method, path, actor, b, q);
       case "experiments", "notes", "weekly-reports", "review-drafts" ->
           records.handle(method, path, actor, b, q);
