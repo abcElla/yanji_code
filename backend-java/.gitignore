@@ -1,0 +1,12 @@
+/target/
+/.m2/
+/data/
+/private_files/
+/logs/
+/runtime/
+/config/application-local.yml
+/.env
+
+/.idea/
+**/__pycache__/
+*.pyc

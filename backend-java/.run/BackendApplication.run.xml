@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="研迹 Java - MySQL + MinIO" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="cn.yanji.BackendApplication" />
+    <module name="backend-java" />
+    <option name="PROGRAM_PARAMETERS" value="--spring.profiles.active=mysql,local" />
+    <option name="WORKING_DIRECTORY" value="D:/work/中兴杯/backend-java" />
+    <method v="2"><option name="Make" enabled="true" /></method>
+  </configuration>
+</component>
