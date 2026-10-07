@@ -37,7 +37,47 @@ public final class BusinessPolicy {
     if (kind.equals("research_qa") && context.at("/input/question").asText().isBlank())
       return fallback("needs_input", "请补充科研问题。", "问题内容");
     if (kind.equals("weekly_report")) return weekly(context);
+    if (kind.equals("risk_brief")) return noRisk(context);
     return null;
+  }
+
+  private ObjectNode noRisk(ObjectNode context) {
+    JsonNode tasks = context.path("tasks");
+    if (!tasks.isArray()) return fallback("needs_input", "缺少有效任务快照，暂无法检查阻塞或逾期。", "当前授权任务列表");
+    // A positive finding must keep its existing evidence-backed explanation path.
+    if (!risks(context).isEmpty()) return null;
+    boolean undated = false;
+    for (JsonNode task : tasks) {
+      if (!task.isObject()
+          || !Set.of("todo", "in_progress", "blocked", "submitted", "completed")
+              .contains(task.path("status").asText()))
+        return fallback("needs_input", "任务状态缺失或暂不支持，不能确认是否存在阻塞。", "有效任务状态");
+      if (Set.of("completed", "submitted").contains(task.path("status").asText())) continue;
+      if (!task.has("due_at"))
+        return fallback("needs_input", "部分任务缺少截止时间字段，暂无法完整判断逾期。", "任务截止时间，未设置时明确为空");
+      if (task.path("due_at").isNull()) {
+        undated = true;
+        continue;
+      }
+      try {
+        OffsetDateTime.parse(task.path("due_at").asText());
+      } catch (RuntimeException e) {
+        return fallback("needs_input", "部分任务截止时间格式无效或缺少时区，暂无法完整判断逾期。", "含时区的有效任务截止时间");
+      }
+    }
+    ObjectNode draft = json.createObjectNode();
+    ObjectNode result =
+        draft
+            .putObject("result")
+            .put("outcome", "ok")
+            .put("summary", "当前未检测到阻塞或逾期。检查范围为本次授权任务快照，共" + tasks.size() + "项任务；这不代表未来不会出现风险。");
+    result.putArray("claims");
+    result.putArray("missing_inputs");
+    ArrayNode limitations = result.putArray("limitations");
+    limitations.add("仅检查当前授权任务的阻塞状态和截止时间，不评价科研结论或预测研究成败。");
+    if (undated) limitations.add("未设置截止时间的任务不进行逾期判断。");
+    draft.putArray("proposal_drafts");
+    return draft;
   }
 
   private ObjectNode weekly(ObjectNode context) {

@@ -360,4 +360,23 @@ class WorkflowTest {
         .finalizeRun(
             any(), argThat(b -> "insufficient_evidence".equals(b.at("/result/outcome").asText())));
   }
+
+  @Test
+  void healthyRiskSnapshotFinalizesWithoutSearchOrModelCalls() {
+    var c = Fixtures.context("risk_brief");
+    c.withArray("tasks")
+        .add(Fixtures.object("{\"id\":\"healthy\",\"status\":\"in_progress\",\"due_at\":null}"));
+    when(backend.context(any())).thenReturn(c);
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verifyNoInteractions(model);
+    verify(backend, never()).search(any(), any());
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                body ->
+                    body.at("/result/outcome").asText().equals("ok")
+                        && body.at("/result/summary").asText().contains("当前未检测到阻塞或逾期")));
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+  }
 }

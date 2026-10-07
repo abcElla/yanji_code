@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import cn.yanji.agent.workflow.BusinessPolicy;
 import java.time.*;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BusinessPolicyTest {
@@ -98,5 +99,58 @@ class BusinessPolicyTest {
             Fixtures.object(
                 "{\"id\":\"b\",\"status\":\"completed\",\"due_at\":\"2026-10-04T00:00:00Z\"}"));
     assertThat(policy.risks(context)).hasSize(2);
+  }
+
+  @Test
+  void emptyOrHealthySnapshotReturnsOkWithoutAskingForRiskEvidence() {
+    for (String tasks :
+        List.of(
+            "[]",
+            "[{\"id\":\"healthy\",\"status\":\"in_progress\",\"due_at\":null}]",
+            "[{\"id\":\"future\",\"status\":\"todo\",\"due_at\":\"2026-10-06T00:00:00+08:00\"}]")) {
+      var c = Fixtures.context("risk_brief");
+      try {
+        c.set("tasks", Fixtures.JSON.readTree(tasks));
+      } catch (Exception e) {
+        throw new RuntimeException(e);
+      }
+      var draft = policy.preflight(c);
+      assertThat(draft).isNotNull();
+      assertThat(draft.at("/result/outcome").asText()).isEqualTo("ok");
+      assertThat(draft.at("/result/summary").asText()).contains("当前未检测到阻塞或逾期");
+      assertThat(draft.at("/result/missing_inputs")).isEmpty();
+      assertThat(draft.at("/result/claims")).isEmpty();
+      assertThat(draft.path("proposal_drafts")).isEmpty();
+    }
+  }
+
+  @Test
+  void missingSnapshotUnknownStatusAndNaiveDateDoNotClaimNoRisk() {
+    var missing = Fixtures.context("risk_brief");
+    missing.remove("tasks");
+    assertThat(policy.preflight(missing).at("/result/outcome").asText()).isEqualTo("needs_input");
+    for (String task :
+        List.of(
+            "{\"id\":\"x\",\"status\":\"unknown\",\"due_at\":null}",
+            "{\"id\":\"x\",\"status\":\"todo\",\"due_at\":\"2026-10-04T00:00:00\"}")) {
+      var c = Fixtures.context("risk_brief");
+      c.withArray("tasks").add(Fixtures.object(task));
+      var draft = policy.preflight(c);
+      assertThat(draft.at("/result/outcome").asText()).isEqualTo("needs_input");
+      assertThat(draft.at("/result/summary").asText()).doesNotContain("当前未检测到阻塞或逾期");
+    }
+  }
+
+  @Test
+  void blockedAndOverdueSnapshotsStillUseRiskExplanationFlow() {
+    for (String task :
+        List.of(
+            "{\"id\":\"x\",\"status\":\"blocked\",\"due_at\":null}",
+            "{\"id\":\"x\",\"status\":\"todo\",\"due_at\":\"2026-10-04T00:00:00Z\"}")) {
+      var c = Fixtures.context("risk_brief");
+      c.withArray("tasks").add(Fixtures.object(task));
+      assertThat(policy.preflight(c)).isNull();
+      assertThat(policy.risks(c)).hasSize(1);
+    }
   }
 }
