@@ -1,0 +1,418 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'data.dart';
+import 'models.dart';
+import 'agent_result_cards.dart';
+
+Map<String, dynamic> experimentDraftBody(
+        {required String purpose,
+        required String results,
+        required String reflection,
+        String? taskId,
+        String visibility = 'private',
+        Map<String, dynamic>? existing}) =>
+    {
+      'purpose': purpose.trim(),
+      'results': results.trim(),
+      'reflection': reflection.trim(),
+      'parameters': existing?['parameters'] is Map
+          ? existing!['parameters']
+          : <String, dynamic>{},
+      'steps': existing?['steps'] is List ? existing!['steps'] : <String>[],
+      'file_ids':
+          existing?['file_ids'] is List ? existing!['file_ids'] : <String>[],
+      if (existing != null) 'expected_version': existing['version'],
+      if (existing == null) ...{'task_id': taskId, 'visibility': visibility},
+    };
+bool canConfirmExperiment(Map<String, dynamic>? record,
+        {required bool dirty}) =>
+    !dirty &&
+    record?['status'] == 'draft' &&
+    record?['version'] is int &&
+    record?['results'] is String &&
+    (record!['results'] as String).trim().isNotEmpty;
+
+class ExperimentEditorScreen extends ConsumerStatefulWidget {
+  const ExperimentEditorScreen(
+      {required this.taskId, this.studentId, super.key});
+  final String taskId;
+  final String? studentId;
+  @override
+  ConsumerState<ExperimentEditorScreen> createState() =>
+      _ExperimentEditorScreenState();
+}
+
+class _ExperimentEditorScreenState
+    extends ConsumerState<ExperimentEditorScreen> {
+  final purpose = TextEditingController(),
+      results = TextEditingController(),
+      reflection = TextEditingController();
+  List<Map<String, dynamic>> records = [];
+  Map<String, dynamic>? record;
+  String visibility = 'private';
+  String? cursor, error, selectedId;
+  bool busy = false, dirty = false, loadingFields = false, conflict = false;
+  int epoch = 0;
+  bool detailVerified = false;
+  bool get mentor => ref.read(roleProvider) == UserRole.mentor;
+  bool get allowed =>
+      ref.read(sessionProvider).valueOrNull?.collaborationEnabled == true;
+  @override
+  void initState() {
+    super.initState();
+    for (final c in [purpose, results, reflection]) {
+      c.addListener(() {
+        if (!loadingFields && mounted) setState(() => dirty = true);
+      });
+    }
+    Future.microtask(loadList);
+  }
+
+  @override
+  void dispose() {
+    epoch++;
+    for (final c in [purpose, results, reflection]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void fill(Map<String, dynamic>? value) {
+    loadingFields = true;
+    record = value;
+    detailVerified =
+        value != null && value['id'] is String && value['version'] is int;
+    selectedId = value?['id']?.toString();
+    purpose.text = displayValue(value?['purpose']);
+    results.text = displayValue(value?['results']);
+    reflection.text = displayValue(value?['reflection']);
+    visibility = value?['visibility']?.toString() ?? 'private';
+    dirty = false;
+    conflict = false;
+    loadingFields = false;
+  }
+
+  Future<void> loadList({bool more = false}) async {
+    if (busy || !allowed) return;
+    final current = epoch;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final next = more ? cursor : null;
+      final data =
+          await ref.read(apiClientProvider).get('/experiments', query: {
+        'task_id': widget.taskId,
+        'limit': 20,
+        if (mentor && widget.studentId != null) 'student_id': widget.studentId,
+        if (next != null) 'cursor': next
+      });
+      if (!mounted || current != epoch) return;
+      final nextCursor = data['next_cursor'];
+      if (nextCursor != null &&
+          (nextCursor is! String || nextCursor.isEmpty || nextCursor == next)) {
+        throw const ApiFailure('实验记录分页响应异常');
+      }
+      setState(() {
+        if (!more) records = [];
+        final ids = records.map((e) => e['id']).toSet();
+        records.addAll(objectRows(data['experiments'])
+            .where((e) => e['id'] is String && ids.add(e['id'])));
+        cursor = nextCursor as String?;
+      });
+    } catch (e) {
+      if (mounted && current == epoch) setState(() => error = e.toString());
+    } finally {
+      if (mounted && current == epoch) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> discardPermission() async {
+    if (!dirty) return true;
+    return await showDialog<bool>(
+            context: context,
+            builder: (c) =>
+                AlertDialog(title: const Text('放弃未保存的修改？'), actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('继续编辑')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('放弃修改'))
+                ])) ??
+        false;
+  }
+
+  Future<void> open(String id) async {
+    if (busy || !allowed || !await discardPermission() || !mounted) return;
+    final current = epoch;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final data = await ref.read(apiClientProvider).get('/experiments/$id');
+      if (mounted && current == epoch) setState(() => fill(data));
+    } catch (e) {
+      if (mounted && current == epoch) setState(() => error = e.toString());
+    } finally {
+      if (mounted && current == epoch) setState(() => busy = false);
+    }
+  }
+
+  Future<void> save() async {
+    if (busy ||
+        mentor ||
+        !allowed ||
+        conflict ||
+        (record != null && !detailVerified)) {
+      return;
+    }
+    if (purpose.text.trim().isEmpty) {
+      setState(() => error = '请填写实验目的');
+      return;
+    }
+    final current = epoch;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      final body = experimentDraftBody(
+          purpose: purpose.text,
+          results: results.text,
+          reflection: reflection.text,
+          taskId: widget.taskId,
+          visibility: visibility,
+          existing: record);
+      final saved = await api.write(
+          record == null ? '/experiments' : '/experiments/$selectedId', body,
+          method: record == null ? 'POST' : 'PATCH');
+      if (!mounted || current != epoch) return;
+      final id = record == null ? saved['id'] : selectedId;
+      if (id is! String || id.isEmpty) throw const ApiFailure('保存响应缺少实验记录 ID');
+      // Retain the saved identity if reading back fails, avoiding duplicate creates.
+      selectedId = id;
+      record = {...saved, 'id': id};
+      detailVerified = false;
+      final actual = await api.get('/experiments/$id');
+      if (!mounted || current != epoch) return;
+      setState(() {
+        fill(actual);
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('实验草稿已保存，请核对后确认')));
+    } catch (e) {
+      if (mounted && current == epoch) {
+        setState(() {
+          conflict = e is ApiFailure && e.status == 409;
+          error = conflict ? '记录已更新，输入已保留。请复制所需内容，再刷新最新记录后修改。' : e.toString();
+        });
+      }
+    } finally {
+      if (mounted && current == epoch) setState(() => busy = false);
+    }
+    if (mounted && current == epoch && error == null) await loadList();
+  }
+
+  Future<void> confirm() async {
+    if (busy ||
+        mentor ||
+        !allowed ||
+        conflict ||
+        !detailVerified ||
+        !canConfirmExperiment(record, dirty: dirty)) {
+      return;
+    }
+    final current = epoch;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      await api.post('/experiments/$selectedId/confirm',
+          {'expected_version': record!['version']});
+      if (!mounted || current != epoch) return;
+      final actual = await api.get('/experiments/$selectedId');
+      if (mounted && current == epoch) setState(() => fill(actual));
+    } catch (e) {
+      if (mounted && current == epoch) {
+        setState(() {
+          conflict = e is ApiFailure && e.status == 409;
+          error = conflict ? '记录已更新，输入已保留。请刷新最新记录后重新核对。' : '确认未完成：$e';
+        });
+      }
+    } finally {
+      if (mounted && current == epoch) setState(() => busy = false);
+    }
+    if (mounted && current == epoch && error == null) await loadList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(sessionProvider, (previous, next) {
+      if (!next.isLoading &&
+          previous?.valueOrNull?.id != next.valueOrNull?.id) {
+        epoch++;
+        setState(() {
+          fill(null);
+          records = [];
+          busy = false;
+          error = '登录状态已改变，请重新打开任务';
+        });
+      }
+    });
+    ref.listen(roleProvider, (previous, next) {
+      if (previous != next) {
+        epoch++;
+        setState(() {
+          fill(null);
+          records = [];
+          busy = false;
+        });
+        Future.microtask(loadList);
+      }
+    });
+    final readOnly = ref.watch(roleProvider) == UserRole.mentor;
+    final enabled =
+        ref.watch(sessionProvider).valueOrNull?.collaborationEnabled == true;
+    return PopScope(
+        canPop: !dirty && !busy,
+        onPopInvokedWithResult: (didPop, result) async {
+          if (!didPop &&
+              !busy &&
+              await discardPermission() &&
+              context.mounted) {
+            setState(() => dirty = false);
+            Navigator.of(context).pop();
+          }
+        },
+        child: Scaffold(
+          appBar: AppBar(title: Text(readOnly ? '查看实验记录' : '记录实验')),
+          body: ListView(padding: const EdgeInsets.all(20), children: [
+            if (!enabled) const Text('请登录并完成实验室绑定。'),
+            const Text('最近实验记录',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            if (!busy && records.isEmpty) const Text('暂无可查看的实验记录'),
+            for (final row in records)
+              ListTile(
+                  title: Text(displayValue(row['purpose'])),
+                  subtitle: Text(
+                      '${row['status'] == 'confirmed' ? '已确认' : '草稿'} · ${beijingTime(row['created_at'])}'),
+                  selected: row['id'] == selectedId,
+                  onTap: busy ? null : () => open(row['id'])),
+            if (cursor != null)
+              TextButton(
+                  onPressed: busy ? null : () => loadList(more: true),
+                  child: const Text('加载更多')),
+            if (!readOnly)
+              OutlinedButton(
+                  onPressed: busy || !enabled
+                      ? null
+                      : () async {
+                          if (await discardPermission() && mounted) {
+                            setState(() {
+                              fill(null);
+                              error = null;
+                            });
+                          }
+                        },
+                  child: const Text('新建实验记录')),
+            if (!readOnly || record != null) ...[
+              if (record != null)
+                Text(
+                    '状态：${record!['status'] == 'confirmed' ? '已确认' : '草稿'} · 版本 ${record!['version']}'),
+              const SizedBox(height: 12),
+              TextField(
+                  controller: purpose,
+                  readOnly: readOnly,
+                  enabled: !busy && enabled,
+                  maxLines: 2,
+                  maxLength: 5000,
+                  decoration: const InputDecoration(labelText: '实验目的')),
+              TextField(
+                  controller: results,
+                  readOnly: readOnly,
+                  enabled: !busy && enabled,
+                  maxLines: 5,
+                  maxLength: 20000,
+                  decoration: const InputDecoration(labelText: '实验结果（确认前必填）')),
+              TextField(
+                  controller: reflection,
+                  readOnly: readOnly,
+                  enabled: !busy && enabled,
+                  maxLines: 3,
+                  maxLength: 10000,
+                  decoration: const InputDecoration(labelText: '反思与下一步')),
+              if (record == null && !readOnly)
+                DropdownButtonFormField<String>(
+                    initialValue: visibility,
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'private', child: Text('仅自己（默认）')),
+                      DropdownMenuItem(value: 'mentors', child: Text('向导师共享'))
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() {
+                              visibility = value!;
+                              dirty = true;
+                            }),
+                    decoration: const InputDecoration(labelText: '可见范围'))
+              else
+                Text(
+                    '可见范围：${visibility == 'private' ? '仅自己' : visibility == 'mentors' ? '导师' : '实验室'}（保留原设置）'),
+              const Text('仅自己保存的记录不会自动共享；选择向导师共享后，导师可查看已确认的记录。'),
+              if (record != null) ...[
+                Text('参数：${displayValue(record!['parameters'])}'),
+                Text('步骤：${displayValue(record!['steps'])}'),
+                Text('关联文件：${displayValue(record!['file_ids'])}')
+              ],
+              if (!readOnly) ...[
+                FilledButton(
+                    onPressed: busy ||
+                            !enabled ||
+                            conflict ||
+                            (record != null && !detailVerified) ||
+                            (record != null && !dirty)
+                        ? null
+                        : save,
+                    child: const Text('保存草稿')),
+                if (results.text.trim().isEmpty) const Text('请补充实验结果后再确认。'),
+                if (dirty && record != null) const Text('有未保存的修改，请先保存并核对内容。'),
+                OutlinedButton(
+                    onPressed: busy ||
+                            !enabled ||
+                            conflict ||
+                            !detailVerified ||
+                            !canConfirmExperiment(record, dirty: dirty)
+                        ? null
+                        : confirm,
+                    child: const Text('确认这份记录')),
+                if (record?['status'] == 'confirmed')
+                  TextButton(
+                      onPressed: busy || dirty
+                          ? null
+                          : () => context.push('/assistant'),
+                      child: const Text('返回科研下一步，重新分析')),
+              ],
+            ],
+            if (busy) const LinearProgressIndicator(),
+            if (error != null) ...[
+              SelectableText(error!, style: const TextStyle(color: Colors.red)),
+              TextButton(
+                  onPressed: busy
+                      ? null
+                      : selectedId != null
+                          ? () => open(selectedId!)
+                          : loadList,
+                  child: const Text('刷新最新记录'))
+            ],
+          ]),
+        ));
+  }
+}
