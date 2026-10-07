@@ -31,6 +31,10 @@ settings = {
     },
     'server': {'port': 8000},
     'yanji': {
+        'retrieval-mode': 'hybrid',
+        'embedding-url': 'http://127.0.0.1:8092/v1/embeddings',
+        'embedding-model': 'BAAI/bge-small-zh-v1.5',
+        'redis-enabled': True,
         'storage-backend': 'minio',
         'storage-root': str(root.parent / 'backend/private_files').replace('\\', '/'),
         'minio-endpoint': endpoint,

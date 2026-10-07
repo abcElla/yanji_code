@@ -16,18 +16,21 @@ public class InternalAgentService {
   final AgentService agents;
   final RecordService records;
   final FileSourceService files;
+  final RetrievalService retrieval;
 
   public InternalAgentService(
       Repository db,
       Access access,
       AgentService agents,
       RecordService records,
-      FileSourceService files) {
+      FileSourceService files,
+      RetrievalService retrieval) {
     this.db = db;
     this.access = access;
     this.agents = agents;
     this.records = records;
     this.files = files;
+    this.retrieval = retrieval;
   }
 
   public static List<String> actions(String kind) {
@@ -569,7 +572,7 @@ public class InternalAgentService {
               : Integer.parseInt(q.get("revision").toString());
       require(n == num(saved, "revision"), 404, "NOT_FOUND", "修订不在快照中");
       Map<String, Object> locator = q.get("locator") == null ? null : obj(parse(str(q, "locator")));
-      return files.sourceDetail(actor, source, n, locator, true);
+      return files.sourceDetail(actor, source, n, locator, true, str(q, "chunk_id"));
     }
     if (operation.equals("search")) {
       String subjectStage = str(obj(r.get("subject")), "stage_id"), stage = str(b, "stage_id");
@@ -585,8 +588,7 @@ public class InternalAgentService {
             "FORBIDDEN",
             "阶段不在当前范围");
       }
-      var hits = new ArrayList<Map<String, Object>>();
-      Set<String> terms = terms(str(b, "query"));
+      var eligible = new ArrayList<Map<String, Object>>();
       for (Object raw : list(c.get("source_versions"))) {
         var sv = obj(raw);
         var s = db.get("sources", str(sv, "source_id"));
@@ -599,25 +601,10 @@ public class InternalAgentService {
                 "WHERE source_id=? AND source_revision=?",
                 s.get("id"),
                 sv.get("revision"))) {
-          String text = str(chunk, "text").toLowerCase(Locale.ROOT);
-          long score = LexicalSearch.score(str(chunk, "text"), terms);
-          if (score == 0) continue;
-          var hit = pick(chunk, "source_id", "source_revision", "chunk_id", "text", "locator");
-          hit.put(
-              "text",
-              text.length() > 3000 ? str(chunk, "text").substring(0, 3000) : chunk.get("text"));
-          hit.put("score", score);
-          hits.add(hit);
+          eligible.add(chunk);
         }
       }
-      hits.sort(
-          Comparator.<Map<String, Object>>comparingInt(m -> num(m, "score"))
-              .reversed()
-              .thenComparing(m -> str(m, "source_id"))
-              .thenComparing(m -> str(m, "chunk_id")));
-      int top = Integer.parseInt(b.getOrDefault("top_k", 6).toString());
-      return map(
-          "chunks", hits.subList(0, Math.min(top, hits.size())), "retrieval_mode", "lexical");
+      return retrieval.search(actor, r, c, eligible, b);
     }
     if (operation.equals("finalize")) {
       var result = obj(b.get("result"));

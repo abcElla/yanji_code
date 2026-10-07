@@ -110,10 +110,55 @@ public class Access {
           422,
           "SOURCE_NOT_READY",
           "引用来源尚未就绪");
-      String text = str(rev, "text_snapshot");
-      if (eq(locator.get("kind"), "record_field")) text = recordExcerpt(text, locator);
+      String text = sourceExcerpt(rev, locator, null);
       require(
           text.contains(String.valueOf(ref.get("quote"))), 422, "VALIDATION_ERROR", "引用片段与来源内容不匹配");
+    }
+  }
+
+  public String sourceExcerpt(
+      Map<String, Object> revision, Map<String, Object> locator, String chunkId) {
+    require(
+        eq(locator.get("kind"), revision.get("locator_scheme")),
+        422,
+        "VALIDATION_ERROR",
+        "locator 与来源类型不符");
+    var chunks =
+        db
+            .query(
+                "chunks",
+                "WHERE source_id=? AND source_revision=?",
+                revision.get("source_id"),
+                revision.get("revision"))
+            .stream()
+            .filter(c -> sameLocator(obj(c.get("locator")), locator))
+            .filter(c -> chunkId == null || eq(c.get("chunk_id"), chunkId))
+            .sorted(
+                Comparator.<Map<String, Object>>comparingInt(c -> chunkOrder(str(c, "chunk_id")))
+                    .thenComparing(c -> str(c, "chunk_id")))
+            .toList();
+    if (!chunks.isEmpty())
+      return chunks.stream()
+          .map(c -> str(c, "text"))
+          .collect(java.util.stream.Collectors.joining());
+    require(
+        chunkId == null && eq(locator.get("kind"), "record_field"), 404, "NOT_FOUND", "位置或分块不存在");
+    return recordExcerpt(str(revision, "text_snapshot"), locator);
+  }
+
+  static boolean sameLocator(Map<String, Object> left, Map<String, Object> right) {
+    var a = new LinkedHashMap<>(left);
+    var b = new LinkedHashMap<>(right);
+    a.values().removeIf(Objects::isNull);
+    b.values().removeIf(Objects::isNull);
+    return a.equals(b);
+  }
+
+  static int chunkOrder(String id) {
+    try {
+      return Integer.parseInt(id.substring(id.lastIndexOf(':') + 1));
+    } catch (RuntimeException ignored) {
+      return 0;
     }
   }
 

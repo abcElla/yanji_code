@@ -1,4 +1,4 @@
-# Starts only existing MySQL and MinIO. Java is started in IDEA.
+# Starts MySQL, MinIO, Redis and local Embedding. Java is started in IDEA.
 [CmdletBinding()]
 param(
     [string]$MySqlServiceName = 'MySQL',
@@ -87,4 +87,6 @@ if (-not (Test-MinIOHealth)) {
     }
 }
 Write-Host "MinIO: ready at $MinioEndpoint (console http://127.0.0.1:9001)."
-Write-Host 'Dependencies ready. Start the MySQL + MinIO Java run configuration in IDEA.'
+& (Join-Path $PSScriptRoot 'start-redis.ps1') -CheckOnly:$CheckOnly
+& (Join-Path $PSScriptRoot 'start-rag.ps1') -CheckOnly:$CheckOnly
+Write-Host 'Dependencies ready (MySQL, MinIO, Redis, Embedding). Start Java in IDEA.'

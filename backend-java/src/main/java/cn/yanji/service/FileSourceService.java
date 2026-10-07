@@ -274,6 +274,16 @@ public class FileSourceService {
 
   public Map<String, Object> sourceDetail(
       String actor, String id, Integer revision, Map<String, Object> locator, boolean internal) {
+    return sourceDetail(actor, id, revision, locator, internal, null);
+  }
+
+  public Map<String, Object> sourceDetail(
+      String actor,
+      String id,
+      Integer revision,
+      Map<String, Object> locator,
+      boolean internal,
+      String chunkId) {
     var s = access.found(db.get("sources", id));
     require(access.source(actor, s), 404, "NOT_FOUND", "来源不存在");
     String title = str(s, "kind");
@@ -288,16 +298,9 @@ public class FileSourceService {
           422,
           "VALIDATION_ERROR",
           "locator 与来源类型不符");
-      if (eq(locator.get("kind"), "record_field")) excerpt = access.recordExcerpt(excerpt, locator);
-      else {
-        var chunks =
-            db.query("chunks", "WHERE source_id=? AND source_revision=?", id, n).stream()
-                .filter(c -> json(c.get("locator")).equals(json(locator)))
-                .toList();
-        require(!chunks.isEmpty(), 404, "NOT_FOUND", "位置不存在");
-        excerpt = str(chunks.get(0), "text");
-      }
+      excerpt = access.sourceExcerpt(rev, locator, chunkId);
     }
+    require(chunkId == null || locator != null, 422, "VALIDATION_ERROR", "chunk_id 需要 locator");
     int length = internal ? 3000 : 1000;
     return map(
         internal ? "source_id" : "id",
@@ -309,7 +312,11 @@ public class FileSourceService {
         "title",
         title,
         "excerpt",
-        excerpt.substring(0, Math.min(length, excerpt.length())),
+        internal && locator != null
+            ? excerpt
+            : excerpt.substring(0, Math.min(length, excerpt.length())),
+        "chunk_id",
+        chunkId,
         "locator",
         locator,
         "locator_scheme",

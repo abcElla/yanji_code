@@ -66,12 +66,13 @@ public class OverviewService {
           db.query("notifications", "WHERE recipient_id=?", actor).stream()
               .filter(n -> !eq(q.get("unread_only"), true) || n.get("read_at") == null)
               .toList();
-      var page = page(rows, q, "notifications", "created_at");
+      var page = page(rows, q, "items", "created_at");
       page.put(
-          "notifications",
-          list(page.get("notifications")).stream()
+          "items",
+          list(page.get("items")).stream()
               .map(n -> pick(obj(n), "id", "type", "target", "read_at", "closed_at", "created_at"))
               .toList());
+      page.put("notifications", page.get("items")); // Transitional alias for existing clients.
       return page;
     }
     if (path.startsWith("/notifications/")) {

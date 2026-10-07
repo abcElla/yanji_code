@@ -1,9 +1,12 @@
 package cn.yanji.service;
 
 import cn.yanji.core.AppError;
+import cn.yanji.core.LogDiagnostics;
 import io.minio.*;
+import io.minio.errors.ErrorResponseException;
 import java.io.*;
 import java.nio.file.*;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 
 @org.springframework.stereotype.Service
@@ -49,6 +52,7 @@ public class StorageService {
                 .contentType(mime)
                 .build());
     } catch (Exception e) {
+      diagnostic("put", e);
       throw new AppError(503, "STORAGE_UNAVAILABLE", "文件存储暂不可用");
     }
   }
@@ -61,6 +65,7 @@ public class StorageService {
         return in.readNBytes(20 * 1024 * 1024 + 1);
       }
     } catch (Exception e) {
+      diagnostic("get", e);
       throw new AppError(503, "STORAGE_UNAVAILABLE", "文件暂不可用");
     }
   }
@@ -69,7 +74,23 @@ public class StorageService {
     try {
       if (minio == null) Files.deleteIfExists(path(key));
       else minio.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(key).build());
-    } catch (Exception ignored) {
+    } catch (Exception error) {
+      diagnostic("delete", error);
     }
+  }
+
+  private void diagnostic(String operation, Exception error) {
+    String reason = LogDiagnostics.reason(error);
+    if (error instanceof ErrorResponseException response) {
+      String code = response.errorResponse().code();
+      if (code != null && code.matches("[A-Za-z0-9_]{1,80}")) reason = code;
+    }
+    LoggerFactory.getLogger(StorageService.class)
+        .warn(
+            "Storage operation={} backend={} reason={} exception={}",
+            operation,
+            minio == null ? "local" : "minio",
+            reason,
+            LogDiagnostics.exceptionType(error));
   }
 }

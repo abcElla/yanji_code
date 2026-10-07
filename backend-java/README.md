@@ -1,6 +1,6 @@
 # 研迹 Java 后端
 
-现有 `../backend` 的独立 Java 实现，使用 Java 17、Spring Boot 3.5.16、Maven、Spring JDBC。运行 Java 版本不需要 Python，也不会调用旧 Python API。保留契约 3.3 的 65 个公开接口、8 个 Agent 内部接口和 2 个健康接口。
+现有 `../backend` 的独立 Java 实现，使用 Java 17、Spring Boot 3.5.16、Maven、Spring JDBC。不调用旧 Python 后端 API。混合 RAG 可连接独立的本地 CPU Embedding 服务，该服务的 Python 环境和模型单独安装在 `D:\work\yanji-rag`。保留契约 3.3 的 65 个公开接口、8 个 Agent 内部接口和 2 个健康接口。
 
 ## 启动
 
@@ -11,7 +11,9 @@ cd D:\work\中兴杯\backend-java
 .\scripts\start-dependencies.ps1
 ```
 
-此脚本只启动或检查 MySQL、MinIO，不启动 Java。复用 Windows 服务 `MySQL` 以及 MinIO 原有的 `data`、`credentials.json`；日志位于本工程 `logs`。依赖已启动时可重复执行，或用 `-CheckOnly` 仅检查状态。若 MySQL 停止且 Windows 拒绝启动服务，再以管理员身份执行。
+此脚本启动或检查 MySQL、MinIO、Redis 与 Embedding，不启动 Java。复用 Windows 服务 `MySQL` 以及 MinIO 原有的 `data`、`credentials.json`。Redis 位于 `D:\work\redis`，Embedding 环境、模型和下载缓存位于 `D:\work\yanji-rag`。Redis 和 Embedding 仅监听本机。依赖已启动时可重复执行，或用 `-CheckOnly` 仅检查状态。若 MySQL 停止且 Windows 拒绝启动服务，再以管理员身份执行。
+
+本机已安装新依赖；其他机器首次运行先执行 `./scripts/install-rag-dependencies.ps1 -PythonPath <Python3.11+的路径>`。首次 Embedding 启动需要下载模型，日志位于 `D:\work\yanji-rag\embedding-error.log`。Redis 缓存不持久化，最大 64MB；数据库 outbox、幂等记录和租约仍是事务内的事实来源。
 
 IDEA 打开本目录的 `pom.xml`，使用 JDK 17，选择共享运行配置 **研迹 Java - MySQL + MinIO**。该配置启动 `cn.yanji.BackendApplication`，参数为 `--spring.profiles.active=mysql,local`，工作目录为 `D:\work\中兴杯\backend-java`。已生成的私有 `config/application-local.yml` 沿用现有数据库和 MinIO 连接信息，并已被 Git 忽略。不要用示例文件覆盖它。
 
@@ -60,7 +62,7 @@ MySQL profile 不会自动建表或修改结构，连接时统一使用 UTC。�
 
 切换现有环境前，先备份数据库，并确认原后端已完成阶段提交、导师申请、检索索引、异步 outbox 和 Worker 心跳相关升级。停止旧 API 与消费者后再启动 Java 消费者，避免两种实现同时处理同一队列。若安卓端及独立 Agent 原来连接 `8000`，切换后可以使用 `-Port 8000`，或同步修改其后端地址。
 
-旧 `backend/.env` 不会被 Java 自动读取。本机已通过 `tools/configure_local_services.py` 将连接配置迁入被 Git 忽略的私有本地文件；其他机器可使用环境变量或自行填写私有配置。该迁移工具仅用于配置迁移，Java 日常运行不需要 Python。
+旧 `backend/.env` 不会被 Java 自动读取。本机已通过 `tools/configure_local_services.py` 将连接配置迁入被 Git 忽略的私有本地文件；其他机器可使用环境变量或自行填写私有配置。该迁移工具仅用于配置迁移。
 
 ## 存储和 Agent 配置
 
@@ -71,6 +73,8 @@ MySQL profile 不会自动建表或修改结构，连接时统一使用 UTC。�
 | MySQL profile | `MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_PASSWORD` |
 | 文件 | `STORAGE_BACKEND=local\|minio`、`STORAGE_ROOT` |
 | MinIO | `MINIO_ENDPOINT`（完整 http/https URL）、`MINIO_ACCESS_KEY`、`MINIO_SECRET_KEY`、`MINIO_BUCKET` |
+| RAG | `RETRIEVAL_MODE=lexical\|hybrid`、`EMBEDDING_URL`、`EMBEDDING_MODEL`、`EMBEDDING_VERSION`、`EMBEDDING_KEY`（本地不需要） |
+| Redis | `REDIS_ENABLED=true\|false`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`REDIS_DATABASE`、`REDIS_CACHE_TTL_SECONDS` |
 | 内部服务身份 | `INTERNAL_SERVICE_KEY`，至少 32 字符 |
 | 独立 Agent | `AGENT_EXECUTION_MODE=external`、`AGENT_DISPATCH_URL`（完整 `/internal/v1/tasks` 地址）、`AGENT_RECEIVER_KEY`，至少 32 字符 |
 | 内置模型消费者 | `AGENT_EXECUTION_MODE=internal`、`AGENT_MODEL_URL`（完整 HTTPS Chat Completions 地址）、`AGENT_MODEL_NAME`、`AGENT_MODEL_KEY` |
@@ -81,6 +85,12 @@ MySQL profile 不会自动建表或修改结构，连接时统一使用 UTC。�
 没有配置 Agent 接收地址时，运行会明确失败并记录错误，不会伪造结果。`internal` 模式提供 Chat Completions 调用和严格结果校验，但当前内置提示词只要求输出结论，默认不生成建议；原有独立 Agent 可继续通过 `finalize` 提交五类建议。
 
 MinIO 模式需要已有私有 bucket。Java 版本不会自动创建或修改 bucket 策略。内部 API 部署时应仅向可信 Worker 网络开放。
+
+本机私有配置启用 `hybrid` 和 Redis。后台按批次为当前未撤销的来源分块建立 BGE 向量，写入原有 `chunks.embedding/model_id/index_version`，不改动原文、定位或来源 revision。检索先核验当前权限、租约和快照版本，再在授权分块内计算向量余弦相似度与词面排名，使用 RRF 合并。索引未就绪或 Embedding 故障时返回 `retrieval_mode=lexical` 和明确的 `fallback_reason`；不会伪装成 hybrid。
+
+Redis 只缓存已授权检索结果，key 包含身份、实验室、学生、快照、查询、来源/索引版本和内容摘要，默认 TTL 60 秒。每次缓存命中前仍执行实时权限与版本校验，数据库幂等和审批不走 Redis 缓存。Redis 故障时继续检索并返回 `cache_status=unavailable`。当前向量检索在授权范围内计算，适用于本地竞赛规模；未引入独立大规模 ANN 向量数据库。
+
+来源回查优先使用持久化 chunk 文本；内部来源接口可同时传 `locator` 和搜索返回的 `chunk_id` 精确回查。旧客户端只传 locator 时按稳定分段顺序拼接，兼容历史 JSON 编码。通知标准集合名为 `items`，暂保留 `notifications` 别名。实验结果为空时确认返回 422，保持草稿和原版本。
 
 ## 代码结构
 
@@ -101,7 +111,7 @@ src/main/resources/
   schema-h2.sql     独立开发库建表
   jieba-dict.txt    原 jieba 0.42.1 词典
 src/test/           独立 H2/MockMvc 集成及跨语言兼容测试
-tools/              仅迁移开发时使用的 Python 导入脚本
+tools/              迁移工具与本地独立 embedding_server.py
 sql/                当前 MySQL 建表和原项目历史脚本
 ```
 
@@ -115,6 +125,6 @@ HTTP 层根据完整 OpenAPI 匹配路径并校验请求，然后分发到独立
 
 运行 `mvn ... verify` 会测试账号与改密撤销、导师入组、阶段任务流转、依赖环、版本冲突、幂等、实验可见性及历史、周报审阅、游标分页、Agent 租约/回调重放、建议审批、授权撤销、DOCX 上传/解析/下载、笔记确认、队列恢复和 XML 外部实体拒绝。兼容测试还核对原项目的 12 组中文检索用例及 Python Argon2 密码。
 
-默认 H2 用于独立验证，不自动导入旧 SQLite 的数据。本机已验证依赖启动脚本、现有 MySQL 连接、MinIO bucket 访问，以及 `mysql,local` 配置下的 Java 启动和健康查询。该次验证关闭了消费者，未执行真实数据库业务写入；真实文件读写、独立 Agent 和模型仍需业务联调。PDFBox 与原 pypdf 的提取结果可能存在空白或排版差异，已有 SourceRevision 与 Chunk 不会自动重写。
+默认 H2 用于独立验证，不自动导入旧 SQLite 的数据。专项测试使用真实本机 MinIO、Redis 与 BGE 模型验证了文件字节读回、512 维向量、语义召回、缓存命中/TTL和故障回落；测试仅创建并清理 QA 存储对象和缓存键。真实 App/远程 Agent 的业务闭环仍需在 IDEA 重启新版后复测，参见 [联调修复与RAG交付](docs/联调修复与RAG交付-2026-10-07.md)。PDFBox 与原 pypdf 的提取结果可能存在空白或排版差异，已有 SourceRevision 与 Chunk 原文不会自动重写。
 
-`openapi.json` 是保留的接口契约，`/docs` 提供下载入口，不包含原 FastAPI 的交互式 Swagger UI。运行期间无需执行 `tools` 下的 Python 脚本。
+`openapi.json` 是保留的接口契约，`/docs` 提供下载入口，不包含原 FastAPI 的交互式 Swagger UI。本地 Embedding 由依赖脚本启动，Java 通过 HTTP 调用，不调用原 Python 后端。

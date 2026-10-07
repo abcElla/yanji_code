@@ -10398,7 +10398,39 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "next_cursor"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "notifications": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          },
+                          "deprecated": true,
+                          "description": "过渡兼容别名，使用 items"
+                        },
+                        "next_cursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -48263,7 +48295,8 @@
               }
             }
           }
-        }
+        },
+        "description": "先验证当前权限、租约、阶段和快照版本，再执行检索与缓存查找。返回 lexical 或 hybrid、fallback_reason、indexed_chunks、eligible_chunks、cache_status。"
       }
     },
     "/internal/v1/runs/{id}/sources/{source_id}": {
@@ -48368,6 +48401,17 @@
               ],
               "title": "X-Service-Key"
             }
+          },
+          {
+            "name": "chunk_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "与 locator 一起传递，精确回查搜索返回的 chunk；省略时按稳定分段顺序返回定位下持久化文本。"
           }
         ],
         "responses": {
@@ -49021,7 +49065,8 @@
               }
             }
           }
-        }
+        },
+        "description": "回查快照内来源修订和持久化可引用文本，不重新序列化；传 locator 和 chunk_id 可精确定位搜索分块。"
       }
     },
     "/internal/v1/runs/{id}/events": {

@@ -4,6 +4,11 @@ server:
   address: 0.0.0.0
   port: 8000
 yanji:
+  retrieval-mode: hybrid
+  embedding-url: http://127.0.0.1:8092/v1/embeddings
+  embedding-model: BAAI/bge-small-zh-v1.5
+  redis-enabled: true
+  redis-cache-ttl-seconds: 60
   storage-backend: minio
   minio-endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}
   minio-access-key: ${MINIO_ACCESS_KEY}

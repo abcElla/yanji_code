@@ -11,6 +11,14 @@ logging:
   pattern:
     level: "%5p [request_id=%X{requestId:-}]"
 spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 1s
+      connect-timeout: 1s
   task:
     scheduling:
       pool:
@@ -32,6 +40,13 @@ spring:
   jackson:
     time-zone: UTC
 yanji:
+  retrieval-mode: ${RETRIEVAL_MODE:lexical}
+  embedding-url: ${EMBEDDING_URL:http://127.0.0.1:8092/v1/embeddings}
+  embedding-model: ${EMBEDDING_MODEL:BAAI/bge-small-zh-v1.5}
+  embedding-version: ${EMBEDDING_VERSION:1}
+  embedding-key: ${EMBEDDING_KEY:}
+  redis-enabled: ${REDIS_ENABLED:false}
+  redis-cache-ttl-seconds: ${REDIS_CACHE_TTL_SECONDS:60}
   storage-root: ${STORAGE_ROOT:./private_files}
   storage-backend: ${STORAGE_BACKEND:local}
   minio-endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}

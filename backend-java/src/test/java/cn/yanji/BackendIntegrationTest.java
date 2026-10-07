@@ -35,6 +35,9 @@ class BackendIntegrationTest {
   @Autowired Contract contract;
   @Autowired BackgroundWorkers workers;
   @Autowired PlatformTransactionManager tm;
+  @Autowired cn.yanji.service.Access access;
+  @Autowired cn.yanji.service.FileSourceService fileSources;
+  @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
   String student, mentor, other, studentToken, mentorToken, otherToken, lab;
   static final String KEY = "test-service-key-with-at-least-32-characters";
 
@@ -66,7 +69,9 @@ class BackendIntegrationTest {
   Map<String, Object> internal(String path, Object body, int expected, int attempt, String lease)
       throws Exception {
     var r =
-        (body == null ? get("/internal/v1" + path) : post("/internal/v1" + path))
+        (body == null
+                ? get(java.net.URI.create("/internal/v1" + path))
+                : post("/internal/v1" + path))
             .contentType("application/json")
             .header("X-Service-Key", KEY);
     if (body != null) r.content(json(body));
@@ -351,7 +356,12 @@ class BackendIntegrationTest {
     assertThat(old.get("results")).isEqualTo("结果一");
     assertThat(old.get("confirmed_at")).isNotNull();
     var privateRecord =
-        call("POST", "/api/v1/experiments", studentToken, map("purpose", "私密"), 201);
+        call(
+            "POST",
+            "/api/v1/experiments",
+            studentToken,
+            map("purpose", "私密", "results", "私密结果"),
+            201);
     call(
         "POST",
         "/api/v1/experiments/" + str(privateRecord, "id") + "/confirm",
@@ -569,26 +579,61 @@ class BackendIntegrationTest {
 
   @Test
   void revokeScopeBlocksCachedRunReplayAndCallbacks() throws Exception {
-    var request =
-        map(
-            "kind",
-            "research_qa",
-            "subject",
-            map("student_id", student),
-            "input",
-            map("question", "test"));
-    String id =
-        str(call("POST", "/api/v1/agent-runs", mentorToken, request, 202, "revoke"), "run_id");
-    var claim = internal("/runs/" + id + "/claim", map("worker_id", "test"), 200, 0, null);
-    new TransactionTemplate(tm)
-        .execute(
-            s -> {
-              db.execute("UPDATE mentorships SET active=FALSE WHERE student_id=?", student);
-              return null;
-            });
-    call("POST", "/api/v1/agent-runs", mentorToken, request, 403, "revoke");
-    internal(
-        "/runs/" + id + "/context", null, 403, num(claim, "attempt"), str(claim, "lease_token"));
+    boolean liveRedis = Boolean.getBoolean("verify.local.rag");
+    if (liveRedis)
+      environment
+          .getPropertySources()
+          .addFirst(
+              new org.springframework.core.env.MapPropertySource(
+                  "qa-search-cache", map("yanji.redis-enabled", true)));
+    try {
+      var evidence =
+          call(
+              "POST",
+              "/api/v1/experiments",
+              studentToken,
+              map("purpose", "实验缓存权限", "results", "授权实验材料", "visibility", "mentors"),
+              201);
+      call(
+          "POST",
+          "/api/v1/experiments/" + str(evidence, "id") + "/confirm",
+          studentToken,
+          map("expected_version", 1),
+          200);
+      var request =
+          map(
+              "kind",
+              "research_qa",
+              "subject",
+              map("student_id", student),
+              "input",
+              map("question", "test"));
+      String id =
+          str(call("POST", "/api/v1/agent-runs", mentorToken, request, 202, "revoke"), "run_id");
+      var claim = internal("/runs/" + id + "/claim", map("worker_id", "test"), 200, 0, null);
+      int attempt = num(claim, "attempt");
+      String lease = str(claim, "lease_token");
+      internal("/runs/" + id + "/context", null, 200, attempt, lease);
+      var first = internal("/runs/" + id + "/search", map("query", "实验"), 200, attempt, lease);
+      assertThat(list(first.get("chunks"))).isNotEmpty();
+      var repeated = internal("/runs/" + id + "/search", map("query", "实验"), 200, attempt, lease);
+      if (liveRedis) {
+        assertThat(first.get("cache_status")).isEqualTo("miss");
+        assertThat(repeated.get("cache_status")).isEqualTo("hit");
+      }
+      new TransactionTemplate(tm)
+          .execute(
+              s -> {
+                db.execute("UPDATE mentorships SET active=FALSE WHERE student_id=?", student);
+                return null;
+              });
+      call("POST", "/api/v1/agent-runs", mentorToken, request, 403, "revoke");
+      internal(
+          "/runs/" + id + "/context", null, 403, num(claim, "attempt"), str(claim, "lease_token"));
+      internal("/runs/" + id + "/search", map("query", "实验"), 403, attempt, lease);
+    } finally {
+      if (liveRedis) environment.getPropertySources().remove("qa-search-cache");
+    }
   }
 
   @Test
@@ -667,6 +712,350 @@ class BackendIntegrationTest {
         map("expected_version", 1),
         200);
     call("GET", "/api/v1/notes/" + str(note, "id"), mentorToken, null, 200);
+  }
+
+  @Test
+  void emptyExperimentConfirmationIsAtomicAndVersioned() throws Exception {
+    for (String value : List.of("", " \n\t ")) {
+      var experiment =
+          call(
+              "POST",
+              "/api/v1/experiments",
+              studentToken,
+              map("purpose", "确认校验", "results", value),
+              201);
+      String id = str(experiment, "id");
+      int events = db.all("outbox_events").size();
+      int sources = db.all("sources").size();
+      int chunks = db.all("chunks").size();
+      var rejected =
+          call(
+              "POST",
+              "/api/v1/experiments/" + id + "/confirm",
+              studentToken,
+              map("expected_version", 1),
+              422);
+      assertThat(rejected.get("error_code")).isEqualTo("EXPERIMENT_RESULTS_REQUIRED");
+      var unchanged = call("GET", "/api/v1/experiments/" + id, studentToken, null, 200);
+      assertThat(unchanged.get("status")).isEqualTo("draft");
+      assertThat(num(unchanged, "version")).isEqualTo(1);
+      assertThat(num(unchanged, "current_revision")).isEqualTo(1);
+      assertThat(db.all("outbox_events")).hasSize(events);
+      assertThat(db.all("sources")).hasSize(sources);
+      assertThat(db.all("chunks")).hasSize(chunks);
+      call(
+          "PATCH",
+          "/api/v1/experiments/" + id,
+          studentToken,
+          map("expected_version", 1, "purpose", "确认校验", "results", "有效结果"),
+          200);
+      call(
+          "POST",
+          "/api/v1/experiments/" + id + "/confirm",
+          studentToken,
+          map("expected_version", 1),
+          409);
+      call(
+          "POST",
+          "/api/v1/experiments/" + id + "/confirm",
+          studentToken,
+          map("expected_version", 2),
+          200);
+      call(
+          "POST",
+          "/api/v1/experiments/" + id + "/confirm",
+          studentToken,
+          map("expected_version", 3),
+          409);
+    }
+  }
+
+  @Test
+  void searchAndSourceUsePersistedLegacyJsonText() throws Exception {
+    var experiment =
+        call(
+            "POST",
+            "/api/v1/experiments",
+            studentToken,
+            map("purpose", "实验材料", "steps", List.of("实验中文", "换行\n步骤"), "results", "完成"),
+            201);
+    var confirmed =
+        call(
+            "POST",
+            "/api/v1/experiments/" + str(experiment, "id") + "/confirm",
+            studentToken,
+            map("expected_version", 1),
+            200);
+    String source = str(confirmed, "source_id");
+    var chunk =
+        db.query("chunks", "WHERE source_id=?", source).stream()
+            .filter(c -> eq(obj(c.get("locator")).get("field"), "steps"))
+            .findFirst()
+            .orElseThrow();
+    String legacy = "[\"实验中文\", \"换行\\n步骤\"]";
+    db.update("chunks", map("id", chunk.get("id"), "text", legacy));
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "research_qa",
+                    "subject",
+                    map("student_id", student),
+                    "input",
+                    map("question", "实验")),
+                202,
+                "legacy-text"),
+            "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa-test"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    internal("/runs/" + run + "/context", null, 200, attempt, lease);
+    var search =
+        internal("/runs/" + run + "/search", map("query", "实验", "top_k", 10), 200, attempt, lease);
+    var hit =
+        list(search.get("chunks")).stream()
+            .map(Data::obj)
+            .filter(
+                c ->
+                    eq(c.get("source_id"), source)
+                        && eq(obj(c.get("locator")).get("field"), "steps"))
+            .findFirst()
+            .orElseThrow();
+    String query =
+        "?revision=1&locator="
+            + java.net.URLEncoder.encode(
+                json(hit.get("locator")), java.nio.charset.StandardCharsets.UTF_8)
+            + "&chunk_id="
+            + java.net.URLEncoder.encode(
+                str(hit, "chunk_id"), java.nio.charset.StandardCharsets.UTF_8);
+    var detail = internal("/runs/" + run + "/sources/" + source + query, null, 200, attempt, lease);
+    assertThat(detail.get("excerpt")).isEqualTo(hit.get("text")).isEqualTo(legacy);
+    new TransactionTemplate(tm)
+        .execute(
+            s -> {
+              access.evidence(
+                  student,
+                  lab,
+                  List.of(
+                      map(
+                          "source_id",
+                          source,
+                          "source_revision",
+                          1,
+                          "locator",
+                          hit.get("locator"),
+                          "quote",
+                          legacy)));
+              return null;
+            });
+    var badQuery =
+        query.replace(
+            java.net.URLEncoder.encode(
+                str(hit, "chunk_id"), java.nio.charset.StandardCharsets.UTF_8),
+            "missing-chunk");
+    internal("/runs/" + run + "/sources/" + source + badQuery, null, 404, attempt, lease);
+    call(
+        "PATCH",
+        "/api/v1/experiments/" + str(experiment, "id"),
+        studentToken,
+        map("expected_version", 2, "purpose", "更新实验", "results", "新事实"),
+        200);
+    internal("/runs/" + run + "/context", null, 409, attempt, lease);
+  }
+
+  @Test
+  void notificationItemsPaginationAndOwnership() throws Exception {
+    long unreadBefore =
+        db.query("notifications", "WHERE recipient_id=?", student).stream()
+            .filter(n -> n.get("read_at") == null)
+            .count();
+    db.insert(
+        "notifications",
+        map(
+            "recipient_id",
+            student,
+            "business_key",
+            uid(),
+            "type",
+            "qa",
+            "target",
+            map("id", uid())));
+    db.insert(
+        "notifications",
+        map(
+            "recipient_id",
+            student,
+            "business_key",
+            uid(),
+            "type",
+            "qa",
+            "target",
+            map("id", uid())));
+    var first = call("GET", "/api/v1/notifications?limit=1", studentToken, null, 200);
+    assertThat(first.get("items")).isEqualTo(first.get("notifications"));
+    assertThat(list(first.get("items"))).hasSize(1);
+    String id = str(obj(list(first.get("items")).get(0)), "id");
+    var second =
+        call(
+            "GET",
+            "/api/v1/notifications?limit=1&cursor=" + str(first, "next_cursor"),
+            studentToken,
+            null,
+            200);
+    assertThat(list(second.get("items"))).hasSize(1);
+    assertThat(str(obj(list(second.get("items")).get(0)), "id")).isNotEqualTo(id);
+    call("POST", "/api/v1/notifications/" + id + "/read", otherToken, map(), 404);
+    call("POST", "/api/v1/notifications/" + id + "/read", studentToken, map(), 200);
+    var unread = call("GET", "/api/v1/notifications?unread_only=true", studentToken, null, 200);
+    assertThat(list(unread.get("items"))).hasSize((int) unreadBefore + 1);
+    assertThat(list(call("GET", "/api/v1/notifications", otherToken, null, 200).get("items")))
+        .isEmpty();
+  }
+
+  @Test
+  void storageFailureRollsBackAndSameUploadCanRetry() throws Exception {
+    var failedStorage = org.mockito.Mockito.mock(cn.yanji.service.StorageService.class);
+    org.mockito.Mockito.doThrow(new AppError(503, "STORAGE_UNAVAILABLE", "存储离线"))
+        .when(failedStorage)
+        .put(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.anyString());
+    var failureService = new cn.yanji.service.FileSourceService(db, access, failedStorage);
+    var upload =
+        new MockMultipartFile(
+            "file", "qa.pdf", "application/pdf", "%PDF-1.4\nQA\n%%EOF".getBytes());
+    var form = map("purpose", "paper", "lab_id", lab, "client_upload_id", uid());
+    int files = db.all("files").size();
+    int keys = db.all("idempotency_records").size();
+    var tx = new TransactionTemplate(tm);
+    assertThatThrownBy(
+            () ->
+                tx.execute(
+                    s -> {
+                      try {
+                        return failureService.upload(student, upload, form, "storage-retry");
+                      } catch (IOException e) {
+                        throw new RuntimeException(e);
+                      }
+                    }))
+        .isInstanceOf(AppError.class);
+    assertThat(db.all("files")).hasSize(files);
+    assertThat(db.all("idempotency_records")).hasSize(keys);
+    var retry =
+        tx.execute(
+            s -> {
+              try {
+                return fileSources.upload(student, upload, form, "storage-retry");
+              } catch (IOException e) {
+                throw new RuntimeException(e);
+              }
+            });
+    assertThat(db.all("files")).hasSize(files + 1);
+    var replay =
+        tx.execute(
+            s -> {
+              try {
+                return fileSources.upload(student, upload, form, "storage-retry");
+              } catch (IOException e) {
+                throw new RuntimeException(e);
+              }
+            });
+    assertThat(replay).isEqualTo(retry);
+    var changed =
+        new MockMultipartFile(
+            "file", "qa.pdf", "application/pdf", "%PDF-1.4\nDIFFERENT\n%%EOF".getBytes());
+    assertThatThrownBy(
+            () ->
+                tx.execute(
+                    s -> {
+                      try {
+                        return fileSources.upload(student, changed, form, "different-key");
+                      } catch (IOException e) {
+                        throw new RuntimeException(e);
+                      }
+                    }))
+        .isInstanceOf(AppError.class)
+        .satisfies(e -> assertThat(((AppError) e).code).isEqualTo("IDEMPOTENCY_CONFLICT"));
+    var large =
+        new MockMultipartFile(
+            "file", "qa.pdf", "application/pdf", new byte[] {37, 80, 68, 70, 45}) {
+          @Override
+          public long getSize() {
+            return 20L * 1024 * 1024 + 1;
+          }
+        };
+    assertThatThrownBy(
+            () ->
+                tx.execute(
+                    s -> {
+                      try {
+                        return fileSources.upload(student, large, form, "large-file");
+                      } catch (IOException e) {
+                        throw new RuntimeException(e);
+                      }
+                    }))
+        .isInstanceOf(AppError.class)
+        .satisfies(e -> assertThat(((AppError) e).status).isEqualTo(413));
+  }
+
+  @Test
+  void validPdfUploadsParsesAndSourceLocatorIsExact() throws Exception {
+    byte[] bytes;
+    try (var pdf = new org.apache.pdfbox.pdmodel.PDDocument();
+        var output = new ByteArrayOutputStream()) {
+      var page = new org.apache.pdfbox.pdmodel.PDPage();
+      pdf.addPage(page);
+      try (var content = new org.apache.pdfbox.pdmodel.PDPageContentStream(pdf, page)) {
+        content.beginText();
+        content.setFont(
+            new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA),
+            12);
+        content.newLineAtOffset(50, 700);
+        content.showText("QA experiment evidence");
+        content.endText();
+      }
+      pdf.save(output);
+      bytes = output.toByteArray();
+    }
+    var response =
+        mvc.perform(
+                multipart("/api/v1/files")
+                    .file(new MockMultipartFile("file", "qa.pdf", "application/pdf", bytes))
+                    .param("purpose", "paper")
+                    .param("lab_id", lab)
+                    .param("client_upload_id", uid())
+                    .header("Authorization", "Bearer " + studentToken)
+                    .header("Idempotency-Key", "pdf-file"))
+            .andReturn();
+    assertThat(response.getResponse().getStatus()).isEqualTo(201);
+    String file =
+        str(obj(obj(parse(response.getResponse().getContentAsString())).get("data")), "file_id");
+    var paper =
+        call(
+            "POST",
+            "/api/v1/papers",
+            studentToken,
+            map("file_id", file, "title", "QA PDF", "visibility", "lab"),
+            202);
+    workers.processFileOnce();
+    var ready = call("GET", "/api/v1/papers/" + str(paper, "paper_id"), studentToken, null, 200);
+    assertThat(ready.get("ingest_status")).isEqualTo("ready");
+    var chunk = db.query("chunks", "WHERE source_id=?", ready.get("source_id")).get(0);
+    var detail =
+        fileSources.sourceDetail(
+            student,
+            str(ready, "source_id"),
+            1,
+            obj(chunk.get("locator")),
+            true,
+            str(chunk, "chunk_id"));
+    assertThat(detail.get("excerpt")).isEqualTo(chunk.get("text"));
   }
 
   @Test

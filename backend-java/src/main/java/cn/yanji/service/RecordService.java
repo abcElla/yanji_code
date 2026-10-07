@@ -425,6 +425,27 @@ public class RecordService {
       require(eq(r.get("status"), "draft"), 409, "INVALID_STATE", "记录已经确认");
       var rev = revision(table, r, null);
       if (table.equals("reading_notes")) access.evidence(actor, lab, rev.get("source_refs"));
+      if (table.equals("experiments")) {
+        require(
+            !Optional.ofNullable(str(rev, "purpose")).orElse("").isBlank(),
+            422,
+            "EXPERIMENT_PURPOSE_REQUIRED",
+            "实验目的不能为空");
+        require(
+            !Optional.ofNullable(str(rev, "results_text")).orElse("").isBlank(),
+            422,
+            "EXPERIMENT_RESULTS_REQUIRED",
+            "确认实验前请填写实验结果");
+        files(actor, lab, rev.get("file_ids"));
+        if (r.get("task_id") != null) {
+          var task = access.found(db.get("tasks", str(r, "task_id")));
+          require(
+              eq(task.get("student_id"), actor) && eq(task.get("lab_id"), lab),
+              404,
+              "NOT_FOUND",
+              "关联任务不存在");
+        }
+      }
       rev.put("confirmed_at", now());
       db.update(
           table.equals("experiments") ? "experiment_revisions" : "reading_note_revisions", rev);
