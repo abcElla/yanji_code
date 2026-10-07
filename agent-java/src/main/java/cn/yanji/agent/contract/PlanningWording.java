@@ -5,13 +5,14 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.regex.Pattern;
 
-/** Removes model transport identifiers and unsupported length constraints from task drafts. */
+/** Keeps task wording free of transport identifiers and unsupported quantitative constraints. */
 final class PlanningWording {
   private static final Pattern CITATION =
       Pattern.compile("(?<![A-Za-z0-9_])c[1-9]\\d*_[1-9]\\d*(?![A-Za-z0-9_])");
   private static final Pattern WORD_MINIMUM =
       Pattern.compile(
-          "(?:不少于|不低于|至少|最少|不超过|不多于|至多|最多|少于|大于|≥|>=|≤|<=)\\s*([0-9]+|[一二两三四五六七八九十百千]+)\\s*(?:字|次|种|项|个|份|张|组)(?:的)?");
+          "(?:不少于|不低于|至少|最少|不超过|不多于|至多|最多|少于|大于|≥|>=|≤|<=)\\s*([0-9]+|[一二两三四五六七八九十百千]+)\\s*(?:字|次|种|项|个|份|张|组|点|处|条|类|页|行|篇)(?:的)?"
+              + "|[0-9]+\\s*[–—~～-]\\s*[0-9]+\\s*(?:字|次|种|项|个|份|张|组|点|处|条|类|页|行|篇)(?:的)?");
 
   private static final Pattern EXAMPLE = Pattern.compile("[（(](?:如|例如)[:：]?([^（）()]+)[）)]");
 

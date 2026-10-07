@@ -19,7 +19,7 @@ class OutputGuardTest {
   void taskDescriptionsDoNotInventMinimumMethodCounts() {
     var raw = Fixtures.answer();
     var plan = Fixtures.plan();
-    ((ObjectNode) plan.at("/payload/tasks/0")).put("description", "列出至少两种拟用于图像分类的算法，说明适用条件。");
+    ((ObjectNode) plan.at("/payload/tasks/0")).put("description", "列出至少两种拟用于图像分类的算法，说明至少两点适用条件。");
     raw.withArray("proposal_drafts").add(plan);
     var out = guard.prepare(raw, Fixtures.planningContext(), Fixtures.evidence(), 1);
     assertThat(out.at("/proposal_drafts/0/payload/tasks/0/description").asText())
