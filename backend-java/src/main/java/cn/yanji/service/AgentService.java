@@ -29,7 +29,9 @@ public class AgentService {
   }
 
   public Map<String, Object> run(String actor, String id) {
-    return access.visible(actor, "agent_runs", id);
+    var run = access.found(db.lock("agent_runs", id));
+    require(access.runReadable(actor, run), 404, "NOT_FOUND", "对象不存在");
+    return run;
   }
 
   public Map<String, Object> summary(Map<String, Object> r) {
@@ -400,6 +402,7 @@ public class AgentService {
         for (var e : graph.entrySet()) {
           tasks.validateDependencies(e.getKey(), lab, student, e.getValue());
           tasks.setDependencies(db.get("tasks", e.getKey()), e.getValue());
+          tasks.event(actor, db.get("tasks", e.getKey()), "", "todo", List.of(), "Agent审批创建任务");
         }
         receipt =
             map(
@@ -561,6 +564,7 @@ public class AgentService {
         var rows =
             db.all("agent_runs").stream()
                 .filter(r -> access.inScopes(r, scopes, "student_id"))
+                .filter(r -> access.runReadable(actor, r))
                 .filter(r -> q.get("kind") == null || eq(q.get("kind"), r.get("kind")))
                 .toList();
         var page = page(rows, q, "runs", "created_at");
@@ -574,7 +578,7 @@ public class AgentService {
               .filter(
                   p -> {
                     var r = db.get("agent_runs", str(p, "run_id"));
-                    return access.inScopes(r, scopes, "student_id");
+                    return access.inScopes(r, scopes, "student_id") && access.runReadable(actor, r);
                   })
               .filter(p -> q.get("run_id") == null || eq(q.get("run_id"), p.get("run_id")))
               .filter(p -> q.get("status") == null || eq(q.get("status"), p.get("status")))

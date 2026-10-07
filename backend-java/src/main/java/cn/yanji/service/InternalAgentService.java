@@ -49,7 +49,8 @@ public class InternalAgentService {
     require(
         user != null
             && eq(user.get("status"), "active")
-            && access.canStudent(actor, str(r, "student_id"), str(r, "lab_id"), false),
+            && access.canStudent(actor, str(r, "student_id"), str(r, "lab_id"), false)
+            && access.runReadable(actor, r),
         403,
         "SCOPE_REVOKED",
         "原请求者已失去访问权");

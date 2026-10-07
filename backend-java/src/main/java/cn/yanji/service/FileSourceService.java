@@ -291,6 +291,12 @@ public class FileSourceService {
     int n = revision == null ? num(s, "active_revision") : revision;
     require(n >= 1 && n <= num(s, "active_revision"), 404, "NOT_FOUND", "修订不存在");
     var rev = access.found(db.one("source_revisions", "WHERE source_id=? AND revision=?", id, n));
+    if (Set.of("note", "reading_note").contains(str(s, "kind")))
+      require(
+          access.referencesReadable(actor, parse(str(rev, "text_snapshot"))),
+          404,
+          "NOT_FOUND",
+          "来源不存在");
     String excerpt = Optional.ofNullable(str(rev, "text_snapshot")).orElse("");
     if (locator != null) {
       require(
@@ -371,10 +377,7 @@ public class FileSourceService {
                                     r.get("id"),
                                     q.get("task_id"))
                                 .stream()
-                                .anyMatch(
-                                    n ->
-                                        eq(n.get("owner_id"), actor)
-                                            || eq(n.get("status"), "confirmed")))
+                                .anyMatch(n -> access.noteReadable(actor, n)))
                 .toList();
         var page = page(rows, q, "papers", "created_at");
         page.put("papers", list(page.get("papers")).stream().map(r -> paperData(obj(r))).toList());

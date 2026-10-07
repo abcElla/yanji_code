@@ -16095,7 +16095,31 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "tasks",
+                        "next_cursor"
+                      ],
+                      "properties": {
+                        "tasks": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/TaskView"
+                          }
+                        },
+                        "next_cursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -16782,7 +16806,9 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "$ref": "#/components/schemas/TaskView"
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -17470,7 +17496,9 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "$ref": "#/components/schemas/TaskView"
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -18166,7 +18194,9 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "$ref": "#/components/schemas/TaskView"
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -18880,7 +18910,9 @@
                         0
                       ]
                     },
-                    "data": {},
+                    "data": {
+                      "$ref": "#/components/schemas/TaskView"
+                    },
                     "message": {
                       "type": "string",
                       "enum": [
@@ -23015,6 +23047,16 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
           }
         ],
         "requestBody": {
@@ -23658,7 +23700,8 @@
               }
             }
           }
-        }
+        },
+        "description": "确认记录。可选 Idempotency-Key：先重新鉴权，再按 actor/method/path/key 与正文摘要重放；同键同正文返回原确认结果且不重复创建来源，同键不同正文返回409。省略该头保持旧客户端行为。"
       }
     },
     "/api/v1/notes": {
@@ -25786,6 +25829,16 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
           }
         ],
         "requestBody": {
@@ -26449,7 +26502,8 @@
               }
             }
           }
-        }
+        },
+        "description": "确认记录。可选 Idempotency-Key：先重新鉴权，再按 actor/method/path/key 与正文摘要重放；同键同正文返回原确认结果且不重复创建来源，同键不同正文返回409。省略该头保持旧客户端行为。"
       }
     },
     "/api/v1/weekly-reports": {
@@ -32823,7 +32877,8 @@
               }
             }
           }
-        }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
       },
       "post": {
         "tags": [
@@ -34195,7 +34250,8 @@
               }
             }
           }
-        }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
       }
     },
     "/api/v1/agent-runs/{id}/events": {
@@ -34907,7 +34963,8 @@
               }
             }
           }
-        }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
       }
     },
     "/api/v1/agent-runs/{id}/cancel": {
@@ -37040,7 +37097,8 @@
               }
             }
           }
-        }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
       }
     },
     "/api/v1/proposals/{id}": {
@@ -37729,7 +37787,8 @@
               }
             }
           }
-        }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
       }
     },
     "/api/v1/proposals/{id}/approve": {
@@ -54309,7 +54368,10 @@
         "properties": {
           "source_ids": {
             "type": "array",
-            "items": {"type": "string", "format": "uuid"},
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
             "maxItems": 10,
             "description": "可选：只检索当前运行快照内的指定来源，便于补读未内联的记录。快照外来源返回404。"
           },
@@ -54871,6 +54933,43 @@
           "expected_version"
         ],
         "title": "VersionIn"
+      },
+      "TaskView": {
+        "type": "object",
+        "required": [
+          "id",
+          "student_id",
+          "created_by",
+          "can_complete_personal"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "student_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "description": "从鉴权身份保存的创建者，客户端不可写；未知历史创建者不能据此自行完成。"
+          },
+          "can_complete_personal": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "服务端任务性质判断；执行仍要求鉴权学生本人、合法版本、状态及依赖。"
+          }
+        }
       }
     }
   }

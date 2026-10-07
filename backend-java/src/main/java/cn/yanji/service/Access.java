@@ -64,12 +64,94 @@ public class Access {
   }
 
   public boolean source(String actor, Map<String, Object> row) {
+    return source(actor, row, new HashSet<>());
+  }
+
+  private boolean basicSource(String actor, Map<String, Object> row) {
     if (row == null || row.get("revoked_at") != null || !member(actor, str(row, "lab_id"), null))
       return false;
     return eq(actor, row.get("owner_id"))
         || eq(row.get("visibility"), "lab")
         || (eq(row.get("visibility"), "mentors")
             && canStudent(actor, str(row, "owner_id"), str(row, "lab_id"), true));
+  }
+
+  private boolean source(String actor, Map<String, Object> row, Set<String> active) {
+    if (!basicSource(actor, row)) return false;
+    if (row.get("kind") == null) return true; // Paper rows themselves carry visibility.
+    String id = str(row, "id");
+    if (!active.add(id)) return false;
+    try {
+      String kind = str(row, "kind");
+      if (kind.equals("paper")) return basicSource(actor, db.get("papers", str(row, "entity_id")));
+      if (kind.equals("experiment")) {
+        var record = db.get("experiments", str(row, "entity_id"));
+        return record != null
+            && basicSource(actor, record)
+            && (eq(actor, record.get("owner_id")) || eq(record.get("status"), "confirmed"));
+      }
+      if (Set.of("note", "reading_note").contains(kind)) {
+        var note = db.get("reading_notes", str(row, "entity_id"));
+        return noteReadable(actor, note, active);
+      }
+      return true;
+    } finally {
+      active.remove(id);
+    }
+  }
+
+  public boolean noteReadable(String actor, Map<String, Object> note) {
+    return noteReadable(actor, note, new HashSet<>());
+  }
+
+  private boolean noteReadable(String actor, Map<String, Object> note, Set<String> active) {
+    if (note == null || !canStudent(actor, str(note, "owner_id"), str(note, "lab_id"), false))
+      return false;
+    if (!eq(actor, note.get("owner_id")) && !eq(note.get("status"), "confirmed")) return false;
+    if (!basicSource(actor, db.get("papers", str(note, "paper_id")))) return false;
+    var revision =
+        db.one(
+            "reading_note_revisions",
+            "WHERE note_id=? AND revision=?",
+            note.get("id"),
+            note.get("current_revision"));
+    return revision != null && referencesReadable(actor, revision.get("source_refs"), active);
+  }
+
+  public boolean referencesReadable(String actor, Object value) {
+    return referencesReadable(actor, value, new HashSet<>());
+  }
+
+  private boolean referencesReadable(String actor, Object value, Set<String> active) {
+    if (value instanceof Map<?, ?>) {
+      var node = obj(value);
+      if (node.get("source_id") != null
+          && !source(actor, db.get("sources", str(node, "source_id")), active)) return false;
+      for (Object child : node.values())
+        if (!referencesReadable(actor, child, active)) return false;
+    } else if (value instanceof List<?> children) {
+      for (Object child : children) if (!referencesReadable(actor, child, active)) return false;
+    }
+    return true;
+  }
+
+  public boolean runReadable(String actor, Map<String, Object> run) {
+    // No publication API exists for raw analyses. Binding alone must never publish derived text.
+    if (run == null
+        || !eq(run.get("requested_by"), actor)
+        || !canStudent(actor, str(run, "student_id"), str(run, "lab_id"), false)) return false;
+    var requester = db.get("users", actor);
+    if (requester == null || !eq(requester.get("status"), "active")) return false;
+    var snapshot = db.get("context_snapshots", str(run, "snapshot_id"));
+    if (snapshot != null
+        && (!referencesReadable(actor, snapshot.get("source_versions"))
+            || !referencesReadable(actor, snapshot.get("authorized_scope")))) return false;
+    String paperId = str(obj(run.get("subject")), "paper_id");
+    if (paperId != null && !source(actor, db.get("papers", paperId))) return false;
+    if (!referencesReadable(actor, run.get("result"))) return false;
+    for (var proposal : db.query("proposals", "WHERE run_id=?", run.get("id")))
+      if (!referencesReadable(actor, proposal)) return false;
+    return true;
   }
 
   public List<Map<String, Object>> scopes(String actor, String student) {

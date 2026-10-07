@@ -42,6 +42,8 @@ public class RecordService {
     }
     if (table.equals("experiments"))
       require(access.canStudent(actor, owner, str(r, "lab_id"), false), 404, "NOT_FOUND", "对象不存在");
+    if (table.equals("reading_notes"))
+      require(access.noteReadable(actor, r), 404, "NOT_FOUND", "对象不存在");
     return r;
   }
 
@@ -325,6 +327,7 @@ public class RecordService {
       var rows =
           db.all(table).stream()
               .filter(r -> access.inScopes(r, scopes, owner))
+              .filter(r -> !table.equals("reading_notes") || access.noteReadable(actor, r))
               .filter(
                   r ->
                       eq(r.get(owner), actor)
@@ -363,7 +366,15 @@ public class RecordService {
     }
     boolean reviewing = p.length == 4 && p[3].equals("reviews");
     var r = record(actor, table, p[2], !method.equals("GET") && !reviewing);
-    if (method.equals("GET")) return data(table, r, requested, true);
+    if (method.equals("GET")) {
+      var rev = revision(table, r, requested);
+      if (table.equals("reading_notes"))
+        require(
+            access.referencesReadable(actor, rev.get("source_refs")), 404, "NOT_FOUND", "对象不存在");
+      if (table.equals("weekly_reports") && !eq(actor, r.get("student_id")))
+        require(rev.get("submitted_at") != null, 404, "NOT_FOUND", "周报修订尚未发布");
+      return data(table, r, requested, true);
+    }
     db.version(r, b);
     String lab = str(r, "lab_id");
     if (method.equals("PATCH")) {

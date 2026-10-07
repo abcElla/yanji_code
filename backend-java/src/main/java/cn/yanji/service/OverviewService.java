@@ -122,7 +122,8 @@ public class OverviewService {
                 p ->
                     !before(p.get("expires_at"))
                         && access.inScopes(
-                            db.get("agent_runs", str(p, "run_id")), scopes, "student_id"))
+                            db.get("agent_runs", str(p, "run_id")), scopes, "student_id")
+                        && access.runReadable(actor, db.get("agent_runs", str(p, "run_id"))))
             .toList();
     var overdue = all.stream().filter(t -> eq(tasks.taskData(t).get("is_overdue"), true)).toList();
     var visible =

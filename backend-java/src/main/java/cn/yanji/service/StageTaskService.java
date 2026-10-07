@@ -27,6 +27,7 @@ public class StageTaskService {
     "acceptance_criteria",
     "dependency_ids",
     "origin",
+    "created_by",
     "version"
   };
 
@@ -43,13 +44,39 @@ public class StageTaskService {
 
   public Map<String, Object> taskData(Map<String, Object> t) {
     var r = pick(t, TASK);
+    r.put("created_by", verifiedCreator(t));
     var deps = dependencies(str(t, "id"));
     r.put("dependency_ids", deps);
     r.put(
         "is_overdue",
         t.get("due_at") != null && before(t.get("due_at")) && !eq(t.get("status"), "completed"));
     r.put("blocking_reason", blocked(deps) ? "依赖任务尚未完成" : null);
+    r.put("can_complete_personal", personal(t));
     return r;
+  }
+
+  boolean personal(Map<String, Object> task) {
+    return task.get("stage_id") == null
+        && eq(verifiedCreator(task), task.get("student_id"))
+        && (eq(task.get("origin"), "human") || eq(task.get("origin"), "agent_approved"));
+  }
+
+  String verifiedCreator(Map<String, Object> task) {
+    var creation =
+        db.query(
+            "task_events",
+            "WHERE task_id=? AND from_status='' AND to_status='todo'",
+            task.get("id"));
+    var actors =
+        creation.stream().map(e -> str(e, "actor_id")).filter(Objects::nonNull).distinct().toList();
+    // Resolve legacy attribution from server audit, never infer it from student_id.
+    return actors.size() == 1 ? actors.get(0) : null;
+  }
+
+  public void authorizeCompletionReplay(String actor, String id, Map<String, Object> body) {
+    var task = access.visible(actor, "tasks", id);
+    if (eq(actor, task.get("student_id")) && eq(body.get("to_status"), "completed"))
+      require(personal(task), 403, "FORBIDDEN", "指派任务须由导师验收");
   }
 
   boolean blocked(List<String> deps) {
@@ -348,7 +375,7 @@ public class StageTaskService {
       db.bump(table, row);
     } else if (!stages && parts[3].equals("transition")) {
       String to = str(b, "to_status");
-      boolean own = eq(actor, student), personal = row.get("stage_id") == null;
+      boolean own = eq(actor, student), personal = personal(row);
       if (own) {
         require(personal || !to.equals("completed"), 403, "FORBIDDEN", "培养任务须由导师验收");
         require(

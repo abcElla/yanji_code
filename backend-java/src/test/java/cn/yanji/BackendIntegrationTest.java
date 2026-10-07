@@ -60,6 +60,7 @@ class BackendIntegrationTest {
         .as(result.getResponse().getContentAsString())
         .isEqualTo(expected);
     assertThat(result.getResponse().getHeader("X-Request-Id")).isNotBlank();
+    assertThat(result.getResponse().getHeader("Cache-Control")).contains("no-store");
     var envelope = obj(parse(result.getResponse().getContentAsString()));
     assertThat(envelope.keySet()).containsExactlyInAnyOrder("code", "data", "message");
     assertThat(num(envelope, "code")).isEqualTo(expected >= 400 ? expected * 100 : 0);
@@ -555,7 +556,7 @@ class BackendIntegrationTest {
         "/api/v1/proposals/" + pid + "/approve",
         mentorToken,
         map("expected_version", 1),
-        403,
+        404,
         "mentor-approval");
     var receipt =
         call(
@@ -1374,6 +1375,482 @@ class BackendIntegrationTest {
                     out.toByteArray(),
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
         .isInstanceOf(org.xml.sax.SAXParseException.class);
+  }
+
+  Map<String, Object> readyQaPaper(String visibility, String text) throws Exception {
+    var upload =
+        mvc.perform(
+                multipart("/api/v1/files")
+                    .file(
+                        new MockMultipartFile(
+                            "file",
+                            "privacy.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            docx(text)))
+                    .param("purpose", "paper")
+                    .param("lab_id", lab)
+                    .param("client_upload_id", uid())
+                    .header("Authorization", "Bearer " + studentToken)
+                    .header("Idempotency-Key", uid()))
+            .andReturn();
+    assertThat(upload.getResponse().getStatus()).isEqualTo(201);
+    String file =
+        str(obj(obj(parse(upload.getResponse().getContentAsString())).get("data")), "file_id");
+    var created =
+        call(
+            "POST",
+            "/api/v1/papers",
+            studentToken,
+            map("file_id", file, "title", "权限回归文献", "visibility", visibility),
+            202);
+    workers.processFileOnce();
+    var paper = call("GET", "/api/v1/papers/" + str(created, "paper_id"), studentToken, null, 200);
+    assertThat(paper.get("ingest_status")).isEqualTo("ready");
+    return paper;
+  }
+
+  @Test
+  void privateGuideResultsProposalsEventsAndConfirmedNotesStayPrivate() throws Exception {
+    String secret = "私有文献中的实验细节禁止自动分享";
+    var paper = readyQaPaper("private", secret);
+    String source = str(paper, "source_id");
+    var chunk = db.query("chunks", "WHERE source_id=?", source).get(0);
+    var ref =
+        map(
+            "source_id",
+            source,
+            "source_revision",
+            1,
+            "locator",
+            chunk.get("locator"),
+            "quote",
+            secret);
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "paper_guide",
+                    "subject",
+                    map("student_id", student, "paper_id", paper.get("id")),
+                    "input",
+                    map()),
+                202,
+                "private-guide"),
+            "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "privacy-qa"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    internal("/runs/" + run + "/context", null, 200, attempt, lease);
+    var draft =
+        map(
+            "action_type",
+            "reading_note.draft",
+            "target_student_id",
+            student,
+            "payload",
+            map(
+                "paper_id",
+                paper.get("id"),
+                "claims",
+                List.of(secret),
+                "source_refs",
+                List.of(ref)),
+            "source_refs",
+            List.of(ref),
+            "reason",
+            secret,
+            "base_versions",
+            List.of(map("type", "paper", "id", paper.get("id"), "version", 1)),
+            "expires_at",
+            Instant.now().plusSeconds(3600).toString());
+    var finalized =
+        internal(
+            "/runs/" + run + "/finalize",
+            map(
+                "attempt",
+                attempt,
+                "result",
+                map(
+                    "outcome",
+                    "ok",
+                    "summary",
+                    secret,
+                    "claims",
+                    List.of(map("text", secret, "source_refs", List.of(ref)))),
+                "proposal_drafts",
+                List.of(draft)),
+            200,
+            0,
+            lease);
+    String proposal = list(finalized.get("proposal_ids")).get(0).toString();
+    call("GET", "/api/v1/agent-runs/" + run, studentToken, null, 200);
+    call("GET", "/api/v1/proposals/" + proposal, studentToken, null, 200);
+    for (String denied :
+        List.of(
+            "/agent-runs/" + run,
+            "/agent-runs/" + run + "/events",
+            "/proposals/" + proposal,
+            "/proposals?run_id=" + run,
+            "/papers/" + paper.get("id"),
+            "/files/" + paper.get("file_id"),
+            "/sources/" + source)) call("GET", "/api/v1" + denied, mentorToken, null, 404);
+    call("GET", "/api/v1/agent-runs/" + run, otherToken, null, 404);
+    var runs = call("GET", "/api/v1/agent-runs?student_id=" + student, mentorToken, null, 200);
+    assertThat(list(runs.get("runs"))).isEmpty();
+    assertThat(json(call("GET", "/api/v1/proposals?student_id=" + student, mentorToken, null, 200)))
+        .doesNotContain(secret, proposal);
+    var receipt =
+        call(
+            "POST",
+            "/api/v1/proposals/" + proposal + "/approve",
+            studentToken,
+            map("expected_version", 1),
+            200,
+            "apply-private-note");
+    String note = list(obj(receipt.get("execution_receipt")).get("resource_ids")).get(0).toString();
+    call("GET", "/api/v1/notes/" + note, studentToken, null, 200);
+    call("GET", "/api/v1/notes/" + note, mentorToken, null, 404);
+    var confirmed =
+        call(
+            "POST",
+            "/api/v1/notes/" + note + "/confirm",
+            studentToken,
+            map("expected_version", 1),
+            200,
+            "confirm-private-note");
+    assertThat(
+            call(
+                "POST",
+                "/api/v1/notes/" + note + "/confirm",
+                studentToken,
+                map("expected_version", 1),
+                200,
+                "confirm-private-note"))
+        .isEqualTo(confirmed);
+    call("GET", "/api/v1/notes/" + note, mentorToken, null, 404);
+    call("GET", "/api/v1/sources/" + str(confirmed, "source_id"), mentorToken, null, 404);
+    new TransactionTemplate(tm)
+        .execute(
+            s -> {
+              db.execute(
+                  "UPDATE memberships SET active=FALSE WHERE user_id=? AND lab_id=?", student, lab);
+              return null;
+            });
+    call("GET", "/api/v1/agent-runs/" + run, studentToken, null, 404);
+    call(
+        "POST",
+        "/api/v1/proposals/" + proposal + "/approve",
+        studentToken,
+        map("expected_version", 1),
+        404,
+        "apply-private-note");
+  }
+
+  @Test
+  void mentorOwnedSharedAnalysisWorksUntilSourceBecomesPrivateEvenWithoutResultRefs()
+      throws Exception {
+    var paper = readyQaPaper("lab", "共享证据");
+    var task =
+        call(
+            "POST", "/api/v1/tasks", mentorToken, map("student_id", student, "title", "导师指派"), 201);
+    var request =
+        map(
+            "kind",
+            "risk_brief",
+            "subject",
+            map("student_id", student),
+            "input",
+            map("horizon_days", 7));
+    String run =
+        str(call("POST", "/api/v1/agent-runs", mentorToken, request, 202, "shared-risk"), "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    internal("/runs/" + run + "/context", null, 200, attempt, lease);
+    var draft =
+        map(
+            "action_type",
+            "task.reschedule_batch",
+            "target_student_id",
+            student,
+            "payload",
+            map(
+                "items",
+                List.of(
+                    map(
+                        "task_id",
+                        task.get("id"),
+                        "new_due_at",
+                        Instant.now().plusSeconds(86400).toString(),
+                        "reason",
+                        "调整计划"))),
+            "reason",
+            "仅请求者可见的分析",
+            "base_versions",
+            List.of(map("type", "task", "id", task.get("id"), "version", 1)),
+            "expires_at",
+            Instant.now().plusSeconds(3600).toString());
+    var terminal =
+        map(
+            "attempt",
+            attempt,
+            "result",
+            map("outcome", "ok", "summary", "无引用摘要"),
+            "proposal_drafts",
+            List.of(draft));
+    var done = internal("/runs/" + run + "/finalize", terminal, 200, 0, lease);
+    String proposal = list(done.get("proposal_ids")).get(0).toString();
+    call("GET", "/api/v1/agent-runs/" + run, mentorToken, null, 200);
+    var privatePaper = readyQaPaper("private", "不可通过第二条嵌套引用泄露");
+    var originalPayload = db.get("proposals", proposal).get("payload");
+    db.update(
+        "proposals",
+        map(
+            "id",
+            proposal,
+            "payload",
+            map(
+                "legacy_nested_content",
+                List.of(
+                    map(
+                        "source_refs",
+                        List.of(
+                            map("source_id", paper.get("source_id")),
+                            map("source_id", privatePaper.get("source_id"))))))));
+    call("GET", "/api/v1/agent-runs/" + run, mentorToken, null, 404);
+    call("GET", "/api/v1/proposals/" + proposal, mentorToken, null, 404);
+    db.update("proposals", map("id", proposal, "payload", originalPayload));
+    var approved =
+        call(
+            "POST",
+            "/api/v1/proposals/" + proposal + "/approve",
+            mentorToken,
+            map("expected_version", 1),
+            200,
+            "mentor-reschedule");
+    assertThat(obj(approved.get("execution_receipt")).get("status")).isEqualTo("rescheduled");
+    assertThat(db.get("tasks", str(task, "id")).get("created_by")).isEqualTo(mentor);
+    db.update("papers", map("id", paper.get("id"), "visibility", "private"));
+    call("GET", "/api/v1/agent-runs/" + run, mentorToken, null, 404);
+    call("GET", "/api/v1/proposals/" + proposal, mentorToken, null, 404);
+    call(
+        "POST",
+        "/api/v1/proposals/" + proposal + "/approve",
+        mentorToken,
+        map("expected_version", 1),
+        404,
+        "mentor-reschedule");
+    call("POST", "/api/v1/agent-runs", mentorToken, request, 404, "shared-risk");
+    internal("/runs/" + run + "/finalize", terminal, 403, 0, lease);
+  }
+
+  @Test
+  void mentorTaskWithoutStageCannotBeCompletedByStudentAndRejectedWriteIsAtomic() throws Exception {
+    var task =
+        call(
+            "POST",
+            "/api/v1/tasks",
+            mentorToken,
+            map("student_id", student, "title", "未关联阶段的指派任务"),
+            201);
+    String id = str(task, "id");
+    assertThat(task.get("created_by")).isEqualTo(mentor);
+    assertThat(task.get("can_complete_personal")).isEqualTo(false);
+    assertThat(call("GET", "/api/v1/tasks/" + id, studentToken, null, 200).get("created_by"))
+        .isEqualTo(mentor);
+    assertThat(
+            obj(list(call("GET", "/api/v1/tasks", studentToken, null, 200).get("tasks")).get(0))
+                .get("created_by"))
+        .isEqualTo(mentor);
+    for (String to : List.of("in_progress", "submitted")) {
+      int version = to.equals("in_progress") ? 1 : 2;
+      call(
+          "POST",
+          "/api/v1/tasks/" + id + "/transition",
+          studentToken,
+          map("expected_version", version, "to_status", to),
+          200,
+          "assigned-" + to);
+    }
+    int events = db.query("task_events", "WHERE task_id=?", id).size();
+    int outbox = db.all("outbox_events").size();
+    var complete = map("expected_version", 3, "to_status", "completed");
+    call(
+        "POST",
+        "/api/v1/tasks/" + id + "/transition",
+        studentToken,
+        complete,
+        403,
+        "bypass-complete");
+    assertThat(db.get("tasks", id).get("status")).isEqualTo("submitted");
+    assertThat(num(db.get("tasks", id), "version")).isEqualTo(3);
+    assertThat(db.query("task_events", "WHERE task_id=?", id)).hasSize(events);
+    assertThat(db.all("outbox_events")).hasSize(outbox);
+    // An old receipt from the buggy implementation must not bypass the new permission check.
+    db.insert(
+        "idempotency_records",
+        map(
+            "actor_id",
+            student,
+            "method",
+            "POST",
+            "path",
+            "/api/v1/tasks/" + id + "/transition",
+            "key",
+            "old-buggy-receipt",
+            "body_hash",
+            hash(json(complete)),
+            "response",
+            map("status", "completed"),
+            "expires_at",
+            Instant.now().plusSeconds(3600).toString()));
+    call(
+        "POST",
+        "/api/v1/tasks/" + id + "/transition",
+        studentToken,
+        complete,
+        403,
+        "old-buggy-receipt");
+    call(
+        "POST", "/api/v1/tasks/" + id + "/transition", mentorToken, complete, 200, "mentor-accept");
+    call(
+        "POST",
+        "/api/v1/tasks",
+        studentToken,
+        map("student_id", student, "title", "伪造创建者", "created_by", student),
+        422);
+    var personal =
+        call(
+            "POST",
+            "/api/v1/tasks",
+            studentToken,
+            map("student_id", student, "title", "真正个人任务"),
+            201);
+    assertThat(personal.get("created_by")).isEqualTo(student);
+    assertThat(personal.get("can_complete_personal")).isEqualTo(true);
+    call(
+        "POST",
+        "/api/v1/tasks/" + personal.get("id") + "/transition",
+        studentToken,
+        map("expected_version", 1, "to_status", "completed"),
+        200,
+        "personal-complete");
+    var legacy =
+        call(
+            "POST",
+            "/api/v1/tasks",
+            studentToken,
+            map("student_id", student, "title", "无法核实创建来源的旧任务"),
+            201);
+    db.execute("DELETE FROM task_events WHERE task_id=?", legacy.get("id"));
+    assertThat(
+            call("GET", "/api/v1/tasks/" + legacy.get("id"), studentToken, null, 200)
+                .get("created_by"))
+        .isNull();
+    call(
+        "POST",
+        "/api/v1/tasks/" + legacy.get("id") + "/transition",
+        studentToken,
+        map("expected_version", 1, "to_status", "completed"),
+        403,
+        "unknown-creator");
+  }
+
+  @Test
+  void experimentConfirmationReplaysAtomicallyAndReauthorizes() throws Exception {
+    for (String visibility : List.of("private", "mentors")) {
+      var record =
+          call(
+              "POST",
+              "/api/v1/experiments",
+              studentToken,
+              map("purpose", "幂等实验", "results", "有效结果", "visibility", visibility),
+              201);
+      String id = str(record, "id"), path = "/api/v1/experiments/" + id + "/confirm";
+      var body = map("expected_version", 1);
+      var confirmed = call("POST", path, studentToken, body, 200, "confirm-" + visibility);
+      int sources = db.all("sources").size(), revisions = db.all("source_revisions").size();
+      int outbox = db.all("outbox_events").size();
+      assertThat(call("POST", path, studentToken, body, 200, "confirm-" + visibility))
+          .isEqualTo(confirmed);
+      assertThat(db.all("sources")).hasSize(sources);
+      assertThat(db.all("source_revisions")).hasSize(revisions);
+      assertThat(db.all("outbox_events")).hasSize(outbox);
+      assertThat(num(db.get("experiments", id), "version")).isEqualTo(2);
+      var conflict =
+          call(
+              "POST", path, studentToken, map("expected_version", 2), 409, "confirm-" + visibility);
+      assertThat(conflict.get("error_code")).isEqualTo("IDEMPOTENCY_CONFLICT");
+      call("POST", path, mentorToken, body, 404, "confirm-" + visibility);
+    }
+    var record = db.query("experiments", "WHERE owner_id=?", student).get(0);
+    new TransactionTemplate(tm)
+        .execute(
+            s -> {
+              db.execute(
+                  "UPDATE memberships SET active=FALSE WHERE user_id=? AND lab_id=?", student, lab);
+              return null;
+            });
+    call(
+        "POST",
+        "/api/v1/experiments/" + record.get("id") + "/confirm",
+        studentToken,
+        map("expected_version", 1),
+        404,
+        "confirm-" + record.get("visibility"));
+  }
+
+  @Test
+  void submittingReportPublishesOnlyItsFrozenRevisionNotRawAnalysis() throws Exception {
+    var report =
+        call("POST", "/api/v1/weekly-reports", studentToken, map("week_start", "2026-10-05"), 201);
+    String id = str(report, "id");
+    call(
+        "PATCH",
+        "/api/v1/weekly-reports/" + id,
+        studentToken,
+        map(
+            "expected_version",
+            1,
+            "done_items",
+            List.of(map("id", uid(), "text", "明确提交的内容", "origin", "human")),
+            "issues",
+            List.of(),
+            "next_plan",
+            List.of(),
+            "help_needed",
+            List.of()),
+        200);
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "weekly_report",
+                    "subject",
+                    map("student_id", student),
+                    "input",
+                    map("week_start", "2026-10-05")),
+                202,
+                "unpublished-analysis"),
+            "run_id");
+    call(
+        "POST",
+        "/api/v1/weekly-reports/" + id + "/submit",
+        studentToken,
+        map("expected_version", 2),
+        200,
+        "publish-frozen");
+    call("GET", "/api/v1/weekly-reports/" + id + "?revision=1", mentorToken, null, 404);
+    call("GET", "/api/v1/weekly-reports/" + id + "?revision=2", mentorToken, null, 200);
+    call("GET", "/api/v1/agent-runs/" + run, mentorToken, null, 404);
   }
 
   static byte[] docx(String text) throws Exception {

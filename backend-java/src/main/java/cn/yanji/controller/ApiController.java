@@ -71,6 +71,10 @@ public class ApiController {
   public ResponseEntity<?> handle(HttpServletRequest request, HttpServletResponse response)
       throws Exception {
     String method = request.getMethod(), path = request.getRequestURI();
+    if (path.startsWith("/api/v1/") || path.startsWith("/internal/v1/")) {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.setHeader("Vary", "Authorization");
+    }
     Map<String, Object> q = map(), h = map();
     request.getParameterMap().forEach((k, v) -> q.put(k, v[0]));
     Collections.list(request.getHeaderNames())
@@ -167,6 +171,13 @@ public class ApiController {
                           || (relative.startsWith("/stages/") && relative.endsWith("/submit"))
                           || (relative.startsWith("/weekly-reports/")
                               && relative.endsWith("/submit")));
+              // Confirmation remains usable without a key by legacy clients; a supplied key
+              // opts into the same atomic receipt handling as the other idempotent writes.
+              boolean confirmation =
+                  (relative.startsWith("/experiments/") || relative.startsWith("/notes/"))
+                      && relative.endsWith("/confirm")
+                      && method.equals("POST");
+              idem = idem || (confirmation && request.getHeader("Idempotency-Key") != null);
               if (idem) {
                 String key = request.getHeader("Idempotency-Key");
                 require(
@@ -176,6 +187,8 @@ public class ApiController {
                     "Idempotency-Key 必填，最多100字符");
                 db.lock("users", actor);
                 authorizeReplay(relative, actor);
+                if (relative.startsWith("/tasks/") && relative.endsWith("/transition"))
+                  stages.authorizeCompletionReplay(actor, relative.split("/")[2], b);
                 if (relative.equals("/agent-runs"))
                   stages.access.lab(actor, str(obj(b.get("subject")), "student_id"), false);
                 String digest = hash(json(b));
@@ -188,6 +201,8 @@ public class ApiController {
                         path,
                         key);
                 if (prior != null) {
+                  if (relative.equals("/agent-runs"))
+                    agents.run(actor, str(obj(prior.get("response")), "run_id"));
                   require(
                       eq(prior.get("body_hash"), digest),
                       409,
@@ -236,6 +251,8 @@ public class ApiController {
     switch (p[1]) {
       case "stages", "tasks" -> stages.access.visible(actor, p[1], p[2]);
       case "weekly-reports" -> records.record(actor, "weekly_reports", p[2], true);
+      case "experiments" -> records.record(actor, "experiments", p[2], true);
+      case "notes" -> records.record(actor, "reading_notes", p[2], true);
       case "agent-runs" -> agents.run(actor, p[2]);
       case "proposals" -> agents.proposal(actor, p[2]);
       default -> {}
