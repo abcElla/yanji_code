@@ -8,6 +8,26 @@ import org.junit.jupiter.api.Test;
 
 class ResearchOutputPolicyTest {
   @Test
+  void deployedRuleRequirementsUseSeparateSourceMetadataAndRemainVisibleToPlanner() {
+    var context = Fixtures.planningContext();
+    context.set("stage_rules", Fixtures.object("{\"requirements\":[\"重复验证\"]}"));
+    var source = Fixtures.reference();
+    source.remove(java.util.List.of("quote", "chunk_id"));
+    context.set("stage_rule_source", source);
+    assertThat(
+            cn.yanji.agent.workflow.PlanningContext.build(context, Fixtures.JSON)
+                .at("/stage_rules/requirements/0")
+                .asText())
+        .isEqualTo("重复验证");
+    assertThat(ResearchOutputPolicy.rulesLocated(context, Fixtures.evidence())).isTrue();
+    source.put("source_revision", 2);
+    assertThat(ResearchOutputPolicy.rulesLocated(context, Fixtures.evidence())).isFalse();
+    source.put("source_revision", 1);
+    source.withObject("/locator").put("page", 2);
+    assertThat(ResearchOutputPolicy.rulesLocated(context, Fixtures.evidence())).isFalse();
+  }
+
+  @Test
   void unrelatedChunkCannotLocateRulesAndNewTasksCannotRepeat() {
     var context = Fixtures.planningContext();
     context.set(

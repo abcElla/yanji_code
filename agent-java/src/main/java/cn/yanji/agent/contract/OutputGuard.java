@@ -19,6 +19,7 @@ import org.springframework.core.io.ClassPathResource;
  * evaluation.
  */
 public final class OutputGuard {
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(OutputGuard.class);
   private final ObjectMapper json;
   private final Clock clock;
   private final JsonSchema schema;
@@ -39,9 +40,13 @@ public final class OutputGuard {
     require(raw != null && attempt > 0, "输出或attempt无效");
     require(fieldsWithin(raw, Set.of("result", "proposal_drafts")), "模型输出包含未知字段");
     ObjectNode out = raw.deepCopy();
+    require(out.path("result").isObject(), "缺少result对象");
+    text(out.at("/result/summary"), 5000);
+    boolean quotedFacts = EvidenceCitations.expand(out, context, evidence);
     out.put("attempt", attempt);
     if (!out.has("proposal_drafts")) out.putArray("proposal_drafts");
     require(out.path("proposal_drafts").isArray(), "建议必须是数组");
+    if ("stage_plan".equals(context.path("kind").asText())) PlanningWording.apply(out, evidence);
     require(out.path("result").isObject(), "缺少result对象");
     require(
         out.path("proposal_drafts").size()
@@ -70,42 +75,70 @@ public final class OutputGuard {
       proposal.set("base_versions", baselines(action, proposal.path("payload"), context));
       validatePayload(action, proposal.path("payload"), context);
     }
-    require(schema.validate(out).isEmpty(), "输出不符合后端JSON Schema");
+    var violations = schema.validate(out);
+    if (!violations.isEmpty()) {
+      LOG.warn(
+          "schema_invalid run={} constraints={}",
+          context.path("run_id").asText(),
+          violations.stream()
+              .limit(5)
+              .map(v -> v.getType() + "@" + v.getInstanceLocation())
+              .toList());
+    }
+    require(violations.isEmpty(), "输出不符合后端JSON Schema");
     scanRefs(out, context, evidence);
+    if (Set.of("stage_plan", "risk_brief", "paper_guide", "weekly_report")
+        .contains(context.path("kind").asText()))
+      for (JsonNode claim : out.at("/result/claims"))
+        require(
+            claim
+                .path("text")
+                .asText()
+                .equals(EvidenceCitations.quotedText(claim.path("source_refs"))),
+            "事实条目必须使用原文摘录，记录数量和任务状态应由授权快照独立展示");
     RepeatThresholdGuard.validate(out, evidence);
-    humanizeText(out);
+    EvidenceCitations.constrainSummary(out, context, clock);
+    humanizeText(
+        out,
+        quotedFacts
+            || Set.of("stage_plan", "risk_brief", "paper_guide", "weekly_report")
+                .contains(context.path("kind").asText()));
+    CoverageDisclosure.apply(out, context);
+    // Program-owned scope text must still respect the public length/shape contract.
+    require(schema.validate(out).isEmpty(), "覆盖说明超过输出契约限制");
     return out;
   }
 
   // Only user-facing wording changes. Contract keys, identifiers and citation quotes stay intact.
-  private void humanizeText(ObjectNode out) {
+  private void humanizeText(ObjectNode out, boolean quotedFacts) {
     ObjectNode result = (ObjectNode) out.path("result");
     replaceText(result, "summary");
     for (String field : List.of("missing_inputs", "limitations")) humanizeArray(result.path(field));
     for (JsonNode claim : result.path("claims"))
-      if (claim instanceof ObjectNode object) replaceText(object, "text");
+      if (!quotedFacts && claim instanceof ObjectNode object) replaceText(object, "text");
     for (JsonNode proposal : out.path("proposal_drafts")) {
       ObjectNode object = (ObjectNode) proposal;
       replaceText(object, "reason");
-      humanizePayload(object.path("payload"));
+      humanizePayload(object.path("payload"), quotedFacts);
     }
   }
 
-  private void humanizePayload(JsonNode node) {
+  private void humanizePayload(JsonNode node, boolean quotedFacts) {
     if (node instanceof ObjectNode object) {
       object
           .fields()
           .forEachRemaining(
               entry -> {
                 String field = entry.getKey();
-                if ("source_refs".equals(field)) return;
+                if ("source_refs".equals(field) || (quotedFacts && "done_items".equals(field)))
+                  return;
                 if (Set.of("text", "title", "description", "body", "reason").contains(field))
                   replaceText(object, field);
-                else if (Set.of("claims", "questions").contains(field))
-                  humanizeArray(entry.getValue());
-                humanizePayload(entry.getValue());
+                else if (Set.of("claims", "questions").contains(field)
+                    && !(quotedFacts && "claims".equals(field))) humanizeArray(entry.getValue());
+                humanizePayload(entry.getValue(), quotedFacts);
               });
-    } else if (node.isArray()) for (JsonNode row : node) humanizePayload(row);
+    } else if (node.isArray()) for (JsonNode row : node) humanizePayload(row, quotedFacts);
   }
 
   private void humanizeArray(JsonNode node) {
@@ -123,9 +156,10 @@ public final class OutputGuard {
     return text.replace("confirmed_experiments", "已确认实验记录")
         .replace("confirmed_notes", "已确认笔记")
         .replace("confirmed_at", "确认时间")
-        .replace("stage_rules", "阶段规则")
-        .replace("rule_risks", "规则风险")
-        .replace("evidence", "授权证据");
+        .replace("stage_rules", "科研指导")
+        .replace("rule_risks", "需要关注的任务")
+        .replace("核验", "确认")
+        .replace("evidence", "参考材料");
   }
 
   private ArrayNode baselines(String action, JsonNode payload, ObjectNode context) {
@@ -239,6 +273,12 @@ public final class OutputGuard {
             require(
                 row.path("source_refs").isArray() && !row.path("source_refs").isEmpty(),
                 "周报条目缺少来源");
+            if ("done_items".equals(section))
+              require(
+                  row.path("text")
+                      .asText()
+                      .equals(EvidenceCitations.quotedText(row.path("source_refs"))),
+                  "周报已完成事项必须是所引材料摘录，不能以单条来源概括未引用记录");
           }
         }
       }
@@ -250,6 +290,11 @@ public final class OutputGuard {
         require(
             payload.path("source_refs").isArray() && !payload.path("source_refs").isEmpty(),
             "笔记缺少来源");
+        Set<String> quotedClaims = new HashSet<>();
+        for (JsonNode ref : payload.path("source_refs"))
+          quotedClaims.add(ref.path("quote").asText());
+        for (JsonNode claim : payload.path("claims"))
+          require(quotedClaims.contains(claim.asText()), "笔记事实必须是所引材料原文，不能添加未经支持的结论");
         if (payload.hasNonNull("task_id"))
           require(
               payload.path("task_id").asText().equals(context.at("/subject/task_id").asText()),
@@ -367,11 +412,23 @@ public final class OutputGuard {
     for (JsonNode chunk : evidence) {
       if (id.equals(chunk.path("source_id").asText())
           && revision == chunk.path("source_revision").asInt()
-          && Objects.equals(ref.path("locator"), chunk.path("locator"))
+          && Objects.equals(
+              canonicalLocator(ref.path("locator")), canonicalLocator(chunk.path("locator")))
           && (!ref.hasNonNull("chunk_id") || ref.path("chunk_id").equals(chunk.path("chunk_id")))
-          && chunk.path("text").asText().contains(ref.path("quote").asText())) return;
+          && chunk.path("text").asText().contains(ref.path("quote").asText())) {
+        ((ObjectNode) ref).set("locator", chunk.path("locator").deepCopy());
+        return;
+      }
     }
     reject("引用原文或位置无法核验");
+  }
+
+  private static JsonNode canonicalLocator(JsonNode locator) {
+    if (!locator.isObject()) return locator;
+    ObjectNode canonical = ((ObjectNode) locator).deepCopy();
+    for (String field : List.of("page", "paragraph", "field"))
+      if (canonical.has(field) && canonical.path(field).isNull()) canonical.remove(field);
+    return canonical;
   }
 
   private static boolean fieldsWithin(JsonNode node, Set<String> allowed) {

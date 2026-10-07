@@ -1,0 +1,184 @@
+package cn.yanji.agent.contract;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.*;
+import java.util.*;
+
+/** Short, exact citation choices; the model selects identifiers, never provenance metadata. */
+public final class EvidenceCitations {
+  private EvidenceCitations() {}
+
+  public static ArrayNode catalog(ArrayNode evidence) {
+    ArrayNode choices = JsonNodeFactory.instance.arrayNode();
+    for (int i = 0; i < evidence.size(); i++) {
+      JsonNode chunk = evidence.get(i);
+      String text = chunk.path("text").asText();
+      int start = 0;
+      for (int n = 1; start < text.length() && n <= 8; n++) {
+        int end = Math.min(text.length(), start + 140);
+        // Prefer whole short sentences; retain every original character and offset.
+        for (int cursor = start + 1; cursor <= end; cursor++) {
+          char c = text.charAt(cursor - 1);
+          if ("。！？!?".indexOf(c) >= 0
+              || (c == '.'
+                  && (cursor == text.length() || Character.isWhitespace(text.charAt(cursor))))) {
+            end = cursor;
+            break;
+          }
+        }
+        if (end == start + 140 && end < text.length()) {
+          for (int cursor = end; cursor > start + 100; cursor--) {
+            if (Character.isWhitespace(text.charAt(cursor - 1))) {
+              end = cursor;
+              break;
+            }
+          }
+        }
+        if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        String quote = text.substring(start, end);
+        if (!quote.isBlank()) {
+          ObjectNode choice = choices.addObject().put("citation_id", "c" + (i + 1) + "_" + n);
+          choice.put("quote", quote);
+          for (String field : List.of("source_id", "source_revision", "chunk_id", "locator"))
+            if (chunk.has(field)) choice.set(field, chunk.get(field).deepCopy());
+        }
+        start = end;
+      }
+    }
+    return choices;
+  }
+
+  public static boolean expand(ObjectNode output, ObjectNode context, ArrayNode evidence) {
+    Map<String, ObjectNode> choices = new HashMap<>();
+    for (JsonNode choice : catalog(evidence)) {
+      ObjectNode reference = ((ObjectNode) choice).deepCopy();
+      String id = reference.remove("citation_id").asText();
+      choices.put(id, reference);
+    }
+    boolean compact = expandRefs(output, choices);
+    // Legacy research answers also publish excerpts, never a paraphrase that adds facts.
+    if (!compact && !"research_qa".equals(context.path("kind").asText())) return false;
+    ArrayNode uniqueClaims = JsonNodeFactory.instance.arrayNode();
+    Set<String> seenClaims = new HashSet<>();
+    for (JsonNode claim : output.at("/result/claims")) {
+      if (!(claim instanceof ObjectNode object)) reject();
+      ((ObjectNode) claim).put("text", quotedText(claim.path("source_refs")));
+      if (seenClaims.add(claim.toString())) uniqueClaims.add(claim);
+    }
+    if (output.at("/result/claims").isArray())
+      ((ObjectNode) output.path("result")).set("claims", uniqueClaims);
+    String kind = context.path("kind").asText();
+    for (JsonNode proposal : output.path("proposal_drafts")) {
+      if (!(proposal instanceof ObjectNode)) reject();
+      if ("reading_note.draft".equals(proposal.path("action_type").asText())) {
+        if (!(proposal.path("payload") instanceof ObjectNode)) reject();
+        ObjectNode payload = (ObjectNode) proposal.path("payload");
+        ArrayNode claims = payload.putArray("claims");
+        Set<String> seenQuotes = new HashSet<>();
+        for (JsonNode ref : payload.path("source_refs"))
+          if (seenQuotes.add(ref.path("quote").asText())) claims.add(ref.path("quote").asText());
+        ((ObjectNode) proposal).put("reason", "根据当前文献的原文摘录生成阅读笔记草稿，请核对后确认。");
+      } else if ("stage_plan".equals(kind))
+        ((ObjectNode) proposal).put("reason", "根据所选阶段材料提出规划草稿，请导师核对任务内容、依赖和验收条件后确认。");
+      else if ("weekly_report.draft".equals(proposal.path("action_type").asText())) {
+        if (!proposal.path("payload").isObject()) reject();
+        for (JsonNode row : proposal.at("/payload/done_items")) {
+          if (!(row instanceof ObjectNode)) reject();
+          ((ObjectNode) row).put("text", quotedText(row.path("source_refs")));
+        }
+        ((ObjectNode) proposal).put("reason", "根据本次已确认记录的原文摘录生成周报草稿，请核对覆盖范围后确认。");
+      }
+    }
+    return true;
+  }
+
+  public static void constrainSummary(
+      ObjectNode output, ObjectNode context, java.time.Clock clock) {
+    String kind = context.path("kind").asText();
+    ObjectNode result = (ObjectNode) output.path("result");
+    if ("stage_plan".equals(kind))
+      result.put(
+          "summary",
+          "当前阶段："
+              + context.at("/stage/title").asText("未命名")
+              + "。目前有"
+              + context.path("tasks").size()
+              + "项任务。请先检查下面列出的材料和待补充内容。"
+              + "具体安排由导师确认后生效。");
+    else if ("risk_brief".equals(kind)) {
+      boolean detected = false;
+      for (JsonNode task : context.path("tasks")) {
+        if (Set.of("completed", "submitted").contains(task.path("status").asText())) continue;
+        detected |= "blocked".equals(task.path("status").asText());
+        try {
+          detected |=
+              java.time.OffsetDateTime.parse(task.path("due_at").asText())
+                  .toInstant()
+                  .isBefore(clock.instant());
+        } catch (RuntimeException ignored) {
+          /* Missing dates cannot prove overdue. */
+        }
+      }
+      if (!detected
+          && "ok".equals(result.path("outcome").asText())
+          && result.path("claims").isEmpty()) {
+        result.put("summary", "目前没有发现任务卡住或超过截止日期。后续进展有变化时，可以再检查一次。");
+      } else
+        result.put(
+            "summary",
+            "已选取"
+                + result.path("claims").size()
+                + "条相关记录。可以先联系学生确认遇到了什么困难，再决定怎样调整安排。材料不足时，暂时不能判断问题的原因。");
+    } else if ("research_qa".equals(kind))
+      result.put(
+          "summary",
+          "针对你的问题，我查看了现有材料，整理了"
+              + result.path("claims").size()
+              + "条相关内容。\n\n"
+              + (result.path("missing_inputs").isEmpty()
+                  ? "你可以结合下面的材料继续推进；涉及研究结论时，还需要实际结果支持。"
+                  : "下面列出了需要补充的材料，建议先从这些事项开始准备。")
+              + "结合导师要求决定下一步。"
+              + "建议需要你确认，不会自动改动任务或记录。");
+    else if ("paper_guide".equals(kind))
+      result.put(
+          "summary",
+          "已为《"
+              + context.at("/paper/title").asText("当前文献")
+              + "》选取"
+              + result.path("claims").size()
+              + "处值得关注的内容。\n\n请结合原文阅读，再检查下方笔记草稿和待思考的问题。这里仅整理本次读取的内容，不能代替通读全文。");
+  }
+
+  public static String quotedText(JsonNode refs) {
+    List<String> quotes = new ArrayList<>();
+    for (JsonNode ref : refs) quotes.add(ref.path("quote").asText());
+    return String.join("\n", quotes);
+  }
+
+  private static boolean expandRefs(JsonNode node, Map<String, ObjectNode> choices) {
+    boolean compact = false;
+    if (node instanceof ObjectNode object) {
+      var fields = object.fields();
+      while (fields.hasNext()) {
+        var field = fields.next();
+        if ("source_refs".equals(field.getKey()) && field.getValue() instanceof ArrayNode refs) {
+          for (int i = 0; i < refs.size(); i++) {
+            JsonNode ref = refs.get(i);
+            if (!ref.has("citation_id")) continue;
+            if (ref.size() != 1 || !ref.path("citation_id").isTextual()) reject();
+            ObjectNode actual = choices.get(ref.path("citation_id").asText());
+            if (actual == null) reject();
+            refs.set(i, actual.deepCopy());
+            compact = true;
+          }
+        } else compact |= expandRefs(field.getValue(), choices);
+      }
+    } else if (node.isArray()) for (JsonNode child : node) compact |= expandRefs(child, choices);
+    return compact;
+  }
+
+  private static void reject() {
+    throw new AgentFailure("MODEL_OUTPUT_INVALID", "引用编号无效或夹带未经授权的来源字段", false);
+  }
+}

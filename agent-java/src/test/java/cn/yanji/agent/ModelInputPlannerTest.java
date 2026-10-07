@@ -7,6 +7,51 @@ import org.junit.jupiter.api.Test;
 
 class ModelInputPlannerTest {
   @Test
+  void researchAnswerUsesTheSameAuthorizedCitationCatalogAsPaperGuide() {
+    var input =
+        ModelInputPlanner.prepare(
+            Fixtures.context("research_qa"), Fixtures.evidence(), Fixtures.JSON.createArrayNode());
+    assertThat(input.path("citation_catalog")).isNotEmpty();
+    assertThat(input.at("/citation_catalog/0/source_id").asText()).isEqualTo(Fixtures.SOURCE);
+  }
+
+  @Test
+  void paperInputOffersShortExactCitationChoicesWithoutChangingEvidence() {
+    var evidence = Fixtures.evidence();
+    String original = "QA 第一行\n第二行😀。".repeat(45);
+    ((com.fasterxml.jackson.databind.node.ObjectNode) evidence.get(0)).put("text", original);
+    var input =
+        ModelInputPlanner.prepare(
+            Fixtures.context("paper_guide"), evidence, Fixtures.JSON.createArrayNode());
+    assertThat(input.path("citation_catalog").isArray()).isTrue();
+    assertThat(input.path("citation_catalog")).isNotEmpty();
+    for (var choice : input.path("citation_catalog")) {
+      assertThat(choice.path("quote").asText()).isNotBlank().hasSizeLessThanOrEqualTo(180);
+      assertThat(original).contains(choice.path("quote").asText());
+      assertThat(choice.path("citation_id").asText()).isNotBlank();
+    }
+    assertThat(input.path("evidence")).isEqualTo(evidence);
+  }
+
+  @Test
+  void independentPaperGuideMakesNullTaskExplicitAndExcludesUnrelatedTasks() {
+    var context = Fixtures.context("paper_guide");
+    context.withArray("tasks").add(Fixtures.object("{\"id\":\"unrelated-task\"}"));
+    var input =
+        ModelInputPlanner.prepare(context, Fixtures.evidence(), Fixtures.JSON.createArrayNode());
+    assertThat(input.at("/context/subject/task_id").isNull()).isTrue();
+    assertThat(input.at("/context/tasks")).isEmpty();
+    assertThat(context.at("/subject/task_id").isMissingNode()).isTrue();
+    assertThat(context.path("tasks")).hasSize(1);
+    context.withObject("/subject").put("task_id", "related-task");
+    context.withArray("tasks").add(Fixtures.object("{\"id\":\"related-task\"}"));
+    var related =
+        ModelInputPlanner.prepare(context, Fixtures.evidence(), Fixtures.JSON.createArrayNode());
+    assertThat(related.at("/context/tasks")).hasSize(1);
+    assertThat(related.at("/context/tasks/0/id").asText()).isEqualTo("related-task");
+  }
+
+  @Test
   void differentSourceRevisionMustNotDeduplicateBody() {
     var context = Fixtures.context("weekly_report");
     var row =

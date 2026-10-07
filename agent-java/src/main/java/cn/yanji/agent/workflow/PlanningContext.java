@@ -50,6 +50,7 @@ public final class PlanningContext {
               "rule",
               "description",
               "required",
+              "requirements",
               "acceptance_criteria",
               "rules",
               "minimum_repeats",

@@ -72,7 +72,10 @@ class RepeatThresholdTest {
     var prepared =
         new OutputGuard(Fixtures.JSON, Clock.systemUTC())
             .prepare(raw, Fixtures.context("research_qa"), quotedEvidence, 1);
-    assertThat(prepared.at("/result/summary").asText()).isEqualTo("无已确认笔记支持内容；已确认实验记录按确认时间筛选。");
+    assertThat(prepared.at("/result/summary").asText())
+        .contains("确认")
+        .doesNotContain("confirmed_notes", "confirmed_experiments", "confirmed_at");
+    assertThat(prepared.at("/result/claims/0/text").asText()).isEqualTo("confirmed_notes记录");
     assertThat(prepared.at("/result/limitations/0").asText()).isEqualTo("缺少已确认笔记");
     assertThat(prepared.at("/result/claims/0/source_refs/0/quote"))
         .isEqualTo(raw.at("/result/claims/0/source_refs/0/quote"));

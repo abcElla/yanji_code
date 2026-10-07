@@ -154,6 +154,8 @@ public final class HttpBackendClient implements BackendClient {
             Set.of("RUN_BUSY", "LEASE_INVALID", "LEASE_EXPIRED", "RUN_CANCELLED", "INVALID_STATE")
                 .contains(code);
         boolean retry = status == 429 || status >= 500;
+        if ("CONTEXT_STALE".equals(code))
+          throw new AgentFailure(code, "任务或材料已更新，本次快照失效。请重新发起分析以读取最新状态。", false);
         throw new AgentFailure(
             code, lost ? "运行已取消、租约失效或由其他Worker处理" : "后端内部接口调用失败（HTTP " + status + "）", retry, lost);
       } catch (InterruptedException e) {

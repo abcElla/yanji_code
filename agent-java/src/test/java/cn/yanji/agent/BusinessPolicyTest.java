@@ -9,6 +9,27 @@ import org.junit.jupiter.api.Test;
 
 class BusinessPolicyTest {
   @Test
+  void riskExplanationRejectsUnrelatedMaterialAndAcceptsPinnedTaskAssociation() {
+    var context = Fixtures.context("risk_brief");
+    context
+        .withArray("tasks")
+        .add(Fixtures.object("{\"id\":\"risk-task\",\"status\":\"blocked\",\"version\":1}"));
+    var chunk = Fixtures.evidence().get(0);
+    assertThat(policy.evidenceInBusinessScope(chunk, context)).isFalse();
+    context
+        .withArray("confirmed_experiments")
+        .add(
+            Fixtures.object(
+                "{\"task_id\":\"risk-task\",\"source_id\":\""
+                    + Fixtures.SOURCE
+                    + "\",\"source_revision\":1}"));
+    assertThat(policy.evidenceInBusinessScope(chunk, context)).isTrue();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) context.at("/confirmed_experiments/0"))
+        .put("task_id", "different-task");
+    assertThat(policy.evidenceInBusinessScope(chunk, context)).isFalse();
+  }
+
+  @Test
   void invalidLongSummaryIsNotSilentlyRepaired() {
     var context = Fixtures.context("risk_brief");
     context

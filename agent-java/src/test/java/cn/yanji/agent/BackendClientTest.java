@@ -16,6 +16,32 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class BackendClientTest {
+  @Test
+  void staleSnapshotRequiresNewRunAndDoesNotRetryOldLease() {
+    AtomicInteger calls = new AtomicInteger();
+    server.createContext(
+        "/internal/v1/runs/" + Fixtures.RUN + "/context",
+        ex -> {
+          calls.incrementAndGet();
+          byte[] data =
+              "{\"code\":40900,\"data\":{\"error_code\":\"CONTEXT_STALE\"},\"message\":\"private backend text\"}"
+                  .getBytes();
+          ex.sendResponseHeaders(409, data.length);
+          ex.getResponseBody().write(data);
+          ex.close();
+        });
+    assertThatThrownBy(() -> client.context(new Lease(Fixtures.RUN, 1, "secret")))
+        .isInstanceOf(AgentFailure.class)
+        .hasMessageContaining("重新发起")
+        .hasMessageNotContaining("private backend text")
+        .satisfies(
+            e -> {
+              assertThat(((AgentFailure) e).code()).isEqualTo("CONTEXT_STALE");
+              assertThat(((AgentFailure) e).retryable()).isFalse();
+            });
+    assertThat(calls).hasValue(1);
+  }
+
   HttpServer server;
   HttpBackendClient client;
 

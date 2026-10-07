@@ -208,6 +208,17 @@ public final class BusinessPolicy {
         || !chunk.path("text").isTextual()
         || chunk.path("text").asText().isBlank()) return false;
     if (kind.equals("paper_guide")) return source.equals(context.at("/paper/source_id").asText());
+    if (kind.equals("risk_brief")) {
+      var riskyTasks = new java.util.HashSet<String>();
+      for (JsonNode risk : risks(context)) riskyTasks.add(risk.path("task_id").asText());
+      for (String group : List.of("confirmed_experiments", "confirmed_notes"))
+        for (JsonNode row : context.path(group))
+          if (riskyTasks.contains(row.path("task_id").asText())
+              && source.equals(row.path("source_id").asText())
+              && chunk.path("source_revision").asInt() == row.path("source_revision").asInt())
+            return true;
+      return false;
+    }
     if (kind.equals("weekly_report")) {
       for (String key : List.of("confirmed_experiments", "confirmed_notes"))
         for (JsonNode row : context.path(key))

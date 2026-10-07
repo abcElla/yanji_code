@@ -16,6 +16,59 @@ import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 
 class WorkflowTest {
+  @Test
+  void staleTaskSnapshotStopsBeforeModelAndCannotFinalize() {
+    when(backend.context(any())).thenThrow(new AgentFailure("CONTEXT_STALE", "任务已经更新", false));
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verifyNoInteractions(model);
+    verify(backend, never()).search(any(), any());
+    verify(backend, never()).finalizeRun(any(), any());
+    verify(backend).fail(any(), eq("CONTEXT_STALE"), anyString(), eq(false));
+  }
+
+  @Test
+  void paperSearchStatisticsReachModelWithoutCountingRepeatedChunksTwice() {
+    var context = Fixtures.context("paper_guide");
+    context.set(
+        "paper",
+        Fixtures.object("{\"source_id\":\"" + Fixtures.SOURCE + "\",\"title\":\"fixture\"}"));
+    when(backend.context(any())).thenReturn(context);
+    var search =
+        Fixtures.object(
+            "{\"eligible_chunks\":20,\"returned_chunks\":1,\"coverage_complete\":false}");
+    search.set("chunks", Fixtures.evidence());
+    when(backend.search(any(), any())).thenReturn(search);
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verify(model)
+        .generate(
+            argThat(
+                c ->
+                    c.at("/retrieval_coverage/included_chunks").asInt() == 1
+                        && c.at("/retrieval_coverage/eligible_chunks").asInt() == 20
+                        && !c.at("/retrieval_coverage/coverage_complete").asBoolean()),
+            any(),
+            any());
+  }
+
+  @Test
+  void paperGuideSearchesEnglishBodyBeforeGenerating() {
+    var context = Fixtures.context("paper_guide");
+    context.set(
+        "paper",
+        Fixtures.object("{\"source_id\":\"" + Fixtures.SOURCE + "\",\"title\":\"QA fixture\"}"));
+    ((ObjectNode) context.path("input")).removeAll();
+    when(backend.context(any())).thenReturn(context);
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verify(backend)
+        .search(
+            any(),
+            argThat(
+                q ->
+                    q.path("query")
+                        .asText()
+                        .equals("Research question Method input Result Limitation")));
+  }
+
   private ObjectNode weeklyContext() {
     var context = Fixtures.context("weekly_report");
     ((ObjectNode) context.path("input")).put("week_start", "2026-10-05");
@@ -241,6 +294,11 @@ class WorkflowTest {
     when(model.generate(any(), any(), any())).thenReturn(invalid, Fixtures.answer());
     workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
     verify(model, times(2)).generate(any(), any(), any());
+    var inputs = org.mockito.ArgumentCaptor.forClass(ObjectNode.class);
+    verify(model, times(2)).generate(inputs.capture(), any(), any());
+    assertThat(inputs.getAllValues().get(0).has("generation_feedback")).isFalse();
+    assertThat(inputs.getAllValues().get(1).path("generation_feedback").asText())
+        .contains("事实条目缺少引用", "300", "source_id");
     verify(backend)
         .finalizeRun(any(), argThat(b -> !b.at("/result/claims/0/source_refs").isEmpty()));
     verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
@@ -376,7 +434,7 @@ class WorkflowTest {
             argThat(
                 body ->
                     body.at("/result/outcome").asText().equals("ok")
-                        && body.at("/result/summary").asText().contains("当前未检测到阻塞或逾期")));
+                        && body.at("/result/summary").asText().contains("没有发现任务卡住或超过截止日期")));
     verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
   }
 }

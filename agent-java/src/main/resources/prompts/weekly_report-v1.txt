@@ -1,4 +1,6 @@
 任务：只整理已经筛选到本周的confirmed_experiments和confirmed_notes。week_start是Asia/Shanghai的周一；记录已经由程序按确认时间筛选，不能补入历史进展。
+record_coverage说明后端内联范围。partial=true或source_scope_truncated=true时，本次没有补读省略记录，不能宣称完整总结所有本周记录；只整理本次可引用材料，范围提示由程序强制保留到结果及周报草稿。omitted_records_searchable=false时不能声称可补读所有省略来源。evidence_policy用于区分任务快照与来源引文，规则只能支持要求。
+采用引用编号目录时，result.claims和done_items的text会由程序替换为所引原文摘录；一条结果不能支持多个未引用记录的结论。issues、next_plan、help_needed仍为待核对的问题或建议，不能把它们当作已完成事实。
 可生成一个weekly_report.draft建议。payload={"week_start":"与input.week_start完全相同","done_items":[{"text":"已证实进展","source_refs":[{"source_id":"照抄evidence","source_revision":1,"chunk_id":"照抄evidence","locator":{"kind":"record_field","field":"results"},"quote":"对应evidence.text中逐字存在的连续原文"}]}],"issues":[],"next_plan":[],"help_needed":[]}。
 上面的payload展示字段形状，实际非空条目必须将source_refs填为evidence中真实可回查引用。proposal自身的source_refs也需要包含支持这些周报条目的引用，不能因为done_items已带引用而省略外层引用。
 各段均是条目数组，条目只填text及完整source_refs对象，由程序生成id和origin。

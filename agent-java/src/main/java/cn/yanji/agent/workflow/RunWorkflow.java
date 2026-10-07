@@ -203,8 +203,8 @@ public final class RunWorkflow {
       check(deadline, leaseFailure);
       ObjectNode result;
       try {
-        policy.retainRuleObservations(draft, ruleRisks);
         result = guard.prepare(draft, context, evidence, lease.attempt());
+        policy.retainRuleObservations(result, ruleRisks);
         if (loop) ResearchOutputPolicy.validate(result, context);
       } catch (AgentFailure invalid) {
         if (!generated || !"MODEL_OUTPUT_INVALID".equals(invalid.code()) || calls.remaining() == 0)
@@ -215,10 +215,20 @@ public final class RunWorkflow {
         backend.event(lease, "regenerate", "generate", "running", "输出未通过校验，重新生成一次");
         metrics.counter("yanji.agent.regeneration", "kind", kind).increment();
         calls.reserve();
-        draft = generate(context, evidence, ruleRisks, deadline, leaseFailure);
+        ObjectNode repairContext = context.deepCopy();
+        repairContext.put(
+            "generation_feedback",
+            "上次输出被程序拒绝："
+                + invalid.getMessage()
+                + "。重新生成完整JSON，不复用上次输出。每个quote必须是evidence.text中的连续原文，"
+                + "最多120字符且绝不超过300字符；source_id、source_revision、chunk_id、locator"
+                + "均逐字照抄同一evidence对象。不能提供有效引用的claims或proposal直接省略，"
+                + "不得补造来源或更改授权范围。建议外层source_refs不可为空。");
+        draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure);
         check(deadline, leaseFailure);
-        policy.retainRuleObservations(draft, ruleRisks);
         result = guard.prepare(draft, context, evidence, lease.attempt());
+        policy.retainRuleObservations(result, ruleRisks);
+        if (loop) ResearchOutputPolicy.validate(result, context);
       }
       if (loop && retrievalDegraded)
         ((ObjectNode) result.path("result"))
@@ -387,10 +397,17 @@ public final class RunWorkflow {
     if (query.isBlank()) query = context.at("/paper/title").asText();
     if (query.isBlank()) query = "实验 结果 方法 问题 研究";
     List<String> queries = new ArrayList<>();
+    boolean paperGuide = "paper_guide".equals(context.path("kind").asText());
+    boolean statsAvailable = true, coverageComplete = true;
+    int eligibleChunks = 0;
     queries.add(query.substring(0, Math.min(500, query.length())));
     // Current backend is lexical. One bounded broad query helps Chinese full-sentence inputs
     // without changing ACL.
     if (!query.equals("实验 结果 方法 问题 研究")) queries.add("实验 结果 方法 问题 研究");
+    // English papers may have an irrelevant title-only lexical hit. Include body terms,
+    // retaining the same per-search and aggregate evidence limits and source scope.
+    if ("paper_guide".equals(context.path("kind").asText()))
+      queries.add("Research question Method input Result Limitation");
     for (String searchText : queries) {
       check(deadline, leaseFailure);
       ObjectNode request =
@@ -400,6 +417,16 @@ public final class RunWorkflow {
       if (context.at("/subject/stage_id").isTextual())
         request.set("stage_id", context.at("/subject/stage_id"));
       ObjectNode result = backend.search(lease, request);
+      if (paperGuide) {
+        boolean validStats =
+            result.path("eligible_chunks").isIntegralNumber()
+                && result.path("eligible_chunks").asInt(-1) >= 0
+                && result.path("coverage_complete").isBoolean();
+        statsAvailable &= validStats;
+        coverageComplete &= validStats && result.path("coverage_complete").asBoolean();
+        if (validStats)
+          eligibleChunks = Math.max(eligibleChunks, result.path("eligible_chunks").asInt());
+      }
       if (!result.path("chunks").isArray())
         throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "检索响应缺少chunks数组", false);
       for (JsonNode row : result.path("chunks")) {
@@ -412,6 +439,16 @@ public final class RunWorkflow {
         if (chunks.size() < 10 && policy.evidenceInBusinessScope(row, context) && seen.add(key))
           chunks.add(row.deepCopy());
       }
+    }
+    if (paperGuide) {
+      ObjectNode stats = context.putObject("retrieval_coverage");
+      stats
+          .put("included_chunks", chunks.size())
+          .put("eligible_chunks", eligibleChunks)
+          .put("stats_available", statsAvailable)
+          .put(
+              "coverage_complete",
+              statsAvailable && coverageComplete && chunks.size() == eligibleChunks);
     }
     return chunks;
   }

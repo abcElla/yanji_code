@@ -10,11 +10,31 @@ public final class ModelInputPlanner {
 
   public static ObjectNode prepare(ObjectNode context, ArrayNode evidence, ArrayNode risks) {
     ObjectNode selected = context.deepCopy();
+    if ("paper_guide".equals(context.path("kind").asText())) {
+      ObjectNode subject = selected.withObject("/subject");
+      if (!subject.hasNonNull("task_id")) subject.putNull("task_id");
+      ArrayNode tasks = selected.putArray("tasks");
+      if (subject.hasNonNull("task_id"))
+        for (JsonNode task : context.path("tasks"))
+          if (task.path("id").equals(subject.path("task_id"))) tasks.add(task.deepCopy());
+    }
     if ("weekly_report".equals(context.path("kind").asText())) {
       selected.removeAll();
       for (String key :
-          List.of("schema_version", "kind", "input", "allowed_actions", "existing_report_version"))
+          List.of(
+              "schema_version",
+              "kind",
+              "input",
+              "allowed_actions",
+              "existing_report_version",
+              "record_coverage",
+              "evidence_policy",
+              "source_scope_truncated",
+              "generation_feedback"))
         if (context.has(key)) selected.set(key, context.get(key).deepCopy());
+      if (selected.path("record_coverage") instanceof ObjectNode coverage)
+        coverage.remove(
+            "omitted_sources"); // Not supplemented this run; avoid a long ID list in model input.
       for (String key : List.of("confirmed_experiments", "confirmed_notes")) {
         ArrayNode rows = selected.putArray(key);
         for (JsonNode row : context.path(key)) {
@@ -47,6 +67,9 @@ public final class ModelInputPlanner {
     ObjectNode input = JsonNodeFactory.instance.objectNode();
     input.set("context", selected);
     input.set("evidence", evidence.deepCopy());
+    if (List.of("paper_guide", "stage_plan", "risk_brief", "weekly_report", "research_qa")
+        .contains(context.path("kind").asText()))
+      input.set("citation_catalog", cn.yanji.agent.contract.EvidenceCitations.catalog(evidence));
     input.set("rule_risks", risks.deepCopy());
     return input;
   }
