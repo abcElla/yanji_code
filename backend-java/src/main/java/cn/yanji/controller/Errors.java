@@ -6,12 +6,17 @@ import cn.yanji.core.*;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @RestControllerAdvice
 public class Errors {
   @ExceptionHandler(AppError.class)
   public ResponseEntity<?> app(AppError e) {
+    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+      attrs.getRequest().setAttribute(RequestIdFilter.ERROR_CODE, e.code);
+    }
     return ResponseEntity.status(e.status)
         .header("Cache-Control", "no-store")
         .body(
@@ -41,7 +46,11 @@ public class Errors {
 
   @ExceptionHandler(Exception.class)
   public ResponseEntity<?> unexpected(Exception e) {
-    org.slf4j.LoggerFactory.getLogger(Errors.class).error("Unhandled request failure", e);
+    org.slf4j.LoggerFactory.getLogger(Errors.class)
+        .error(
+            "Unhandled request failure reason={} exception={}",
+            LogDiagnostics.reason(e),
+            LogDiagnostics.exceptionType(e));
     return app(new AppError(500, "INTERNAL_ERROR", "服务器内部错误"));
   }
 }

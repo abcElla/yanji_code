@@ -84,6 +84,8 @@ MinIO 模式需要已有私有 bucket。Java 版本不会自动创建或修改 b
 
 ## 代码结构
 
+联调日志同时输出到 IDEA 控制台和工作目录下的 `logs/backend-java.log`。每个 HTTP 请求记录方法、路径、状态码、耗时、错误码和请求 ID，响应头 `X-Request-Id` 可用于匹配日志；成功为 INFO，4xx 为 WARN，5xx 为 ERROR。日志不记录查询参数、请求正文、认证头或异常消息。Agent 投递记录事件 ID、错误分类和远端 HTTP 状态，202 表示接收成功，超时显示 `HTTP_TIMEOUT`，连接失败显示 `CONNECTION_FAILED`。日志每个文件最大 10MB，历史保留 7 天，总归档上限 100MB。
+
 ```text
 src/main/java/cn/yanji/
   BackendApplication.java

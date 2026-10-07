@@ -1,5 +1,15 @@
 server:
   port: ${SERVER_PORT:8000}
+logging:
+  file:
+    name: ./logs/backend-java.log
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB
+      max-history: 7
+      total-size-cap: 100MB
+  pattern:
+    level: "%5p [request_id=%X{requestId:-}]"
 spring:
   task:
     scheduling:

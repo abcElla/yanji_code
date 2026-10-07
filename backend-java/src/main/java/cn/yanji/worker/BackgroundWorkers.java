@@ -87,7 +87,7 @@ public class BackgroundWorkers {
             return null;
           });
     } catch (Exception e) {
-      log("Worker heartbeat unavailable");
+      diagnostic("Worker heartbeat unavailable", null, e, null);
     }
   }
 
@@ -237,6 +237,7 @@ public class BackgroundWorkers {
           });
       finish(event, true, 0);
     } catch (Exception error) {
+      diagnostic("File consumer failed", event, error, null);
       if (event != null) {
         if (error instanceof AppError a && a.status == 503 && num(event, "attempt_count") < 5) {
           finish(event, false, 30);
@@ -257,7 +258,6 @@ public class BackgroundWorkers {
             });
         finish(event, true, 0);
       }
-      log("File consumer encountered a parse or storage failure");
     }
   }
 
@@ -374,6 +374,7 @@ public class BackgroundWorkers {
   public void agents() {
     if (!enabled()) return;
     Map<String, Object> event = null;
+    Integer dispatchStatus = null;
     try {
       event = acquire("agent_run.requested");
       if (event == null) return;
@@ -428,15 +429,26 @@ public class BackgroundWorkers {
                       json(map("schema_version", 1, "run_id", id, "event_id", event.get("id")))))
               .build();
       var response = http.send(request, HttpResponse.BodyHandlers.discarding());
+      dispatchStatus = response.statusCode();
       if (response.statusCode() == 401 || response.statusCode() == 403) {
+        diagnostic(
+            "Agent dispatch rejected",
+            event,
+            new AppError(503, "AGENT_RECEIVER_UNAUTHORIZED", ""),
+            dispatchStatus);
         failRun(id, "AGENT_RECEIVER_UNAUTHORIZED", "Agent 接收密钥无效或访问被拒绝", false);
         finish(event, true, 0);
         return;
       }
       require(
           response.statusCode() == 202, 503, "AGENT_DISPATCH_RESPONSE_INVALID", "Agent 接收接口未返回202");
+      org.slf4j.LoggerFactory.getLogger(BackgroundWorkers.class)
+          .info(
+              "Agent dispatch accepted run_id={} event_id={} http_status=202", id, event.get("id"));
       finish(event, false, 30);
     } catch (Exception error) {
+      diagnostic("Agent consumer deferred or failed a dispatch", event, error, dispatchStatus);
+      if (error instanceof InterruptedException) Thread.currentThread().interrupt();
       if (event != null) {
         var current = event;
         String id = str(obj(current.get("payload")), "run_id");
@@ -445,7 +457,6 @@ public class BackgroundWorkers {
           finish(current, true, 0);
         } else finish(current, false, 30);
       }
-      log("Agent consumer deferred or failed a dispatch");
     }
   }
 
@@ -547,7 +558,15 @@ public class BackgroundWorkers {
     }
   }
 
-  static void log(String message) {
-    org.slf4j.LoggerFactory.getLogger(BackgroundWorkers.class).warn(message);
+  static void diagnostic(
+      String message, Map<String, Object> event, Exception error, Integer status) {
+    org.slf4j.LoggerFactory.getLogger(BackgroundWorkers.class)
+        .warn(
+            "{} event_id={} reason={} exception={} http_status={}",
+            message,
+            event == null ? "-" : event.get("id"),
+            LogDiagnostics.reason(error),
+            LogDiagnostics.exceptionType(error),
+            status == null ? "-" : status);
   }
 }
