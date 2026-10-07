@@ -1,0 +1,82 @@
+{
+  "verified_at_utc": "2026-10-05T13:17:08.171838+00:00",
+  "context_type": "synthetic-only",
+  "synthetic_materials": {
+    "paper_id": "18d15709-fc1b-4b3f-b7dd-ed545cc7004d",
+    "paper_source_id": "7dc6b68a-073c-49ad-b8f5-114e0640884a",
+    "note_id": "6c85336b-ce8e-4bfc-b521-882fabcb3ff1",
+    "experiment_id": "924aafd4-ba15-4723-a98b-9b9829ca865e"
+  },
+  "due_at_checks": [
+    {
+      "task_id": "c9247452-93d5-4f4a-b848-9fcddde60e61",
+      "internal_due_at": "2026-10-07T13:17:08.271078+00:00",
+      "public_due_at": "2026-10-07T13:17:08.271078+00:00",
+      "same_instant": true
+    },
+    {
+      "task_id": "10b79b18-aef9-43b1-92ea-8d19bfbc58cf",
+      "internal_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "public_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "same_instant": true
+    },
+    {
+      "task_id": "2c6fe506-9e7b-4d3e-904c-2bd02fdf5854",
+      "internal_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "public_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "same_instant": true
+    },
+    {
+      "task_id": "7c162fd7-082d-41e0-98ee-5ed2716d0a3b",
+      "internal_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "public_due_at": "2026-10-03T13:17:08.271078+00:00",
+      "same_instant": true
+    },
+    {
+      "task_id": "0a4265fa-b8dc-51a1-a523-f5905b4c95ad",
+      "internal_due_at": "2026-10-08T13:17:08.267955+00:00",
+      "public_due_at": "2026-10-08T13:17:08.267955+00:00",
+      "same_instant": true
+    }
+  ],
+  "lease_expires_at": "2026-10-05T13:18:43.273354+00:00",
+  "wire_times": {
+    "started_at": "2026-10-05T13:17:11.947917+00:00",
+    "finished_at": "2026-10-05T13:17:13.381764+00:00"
+  },
+  "mysql_offset_round_trip": true,
+  "rule_fixture": {
+    "stage_id": "b970ffc0-7e93-5cdd-a370-75aa5c8c61e4",
+    "rule_id": "454ccc1e-cf33-5d6f-8347-834575b5d3f6",
+    "source_id": "7c3d6106-2db5-5620-bc80-9c5e25d76c89",
+    "task_id": "0a4265fa-b8dc-51a1-a523-f5905b4c95ad"
+  },
+  "runs": [
+    {
+      "id": "ef54ea13-9e5c-40e2-af6c-3351bce292c2",
+      "kind": "risk_brief",
+      "status": "succeeded",
+      "outcome": "insufficient_evidence",
+      "error": null,
+      "proposal_ids": [],
+      "task_overdue_reported": true
+    },
+    {
+      "id": "3e315ece-396a-402b-9a82-f959c62266d4",
+      "kind": "stage_plan",
+      "status": "succeeded",
+      "outcome": "ok",
+      "error": null,
+      "proposal_ids": [
+        "f5d000b5-a6fe-4f77-81ae-c13169db7770"
+      ],
+      "stage_rule_revision": 1,
+      "stage_rules_present": true,
+      "rule_source_pinned": true
+    }
+  ],
+  "readiness_status": 200,
+  "public_proposal_expires_at": "2026-10-06T13:18:37.965907+00:00",
+  "event_times_have_timezone": true,
+  "demo_repair_idempotent": true
+}

@@ -1,0 +1,326 @@
+{
+  "me": {
+    "status": 200,
+    "data": {
+      "user": {
+        "id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+        "display_name": "学生",
+        "allowed_roles": [
+          "student"
+        ]
+      },
+      "allowed_roles": [
+        "student"
+      ],
+      "memberships": [
+        {
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "role": "student"
+        }
+      ],
+      "mentorships": [
+        {
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "mentor_id": "c9d34a40-fd26-4ddf-b286-435dbe89b0e3",
+          "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266"
+        }
+      ]
+    }
+  },
+  "dashboard": {
+    "status": 200,
+    "data": {
+      "counters": {
+        "students_total": 1,
+        "tasks_total": 2,
+        "tasks_completed": 0,
+        "tasks_overdue": 0,
+        "reports_submitted": 0,
+        "pending_proposals": 1
+      },
+      "tasks": [
+        {
+          "id": "755a23dc-b364-4a15-b8f0-5cc17b07f12d",
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "stage_id": null,
+          "title": "审核任务",
+          "description": "",
+          "type": "other",
+          "due_at": null,
+          "status": "in_progress",
+          "priority": 2,
+          "acceptance_criteria": [],
+          "dependency_ids": [],
+          "origin": "human",
+          "created_by": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "version": 1,
+          "is_overdue": false,
+          "blocking_reason": null
+        },
+        {
+          "id": "ff5860c4-18b6-440d-bf8a-5c87db8e6428",
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "stage_id": null,
+          "title": "导师创建无阶段任务",
+          "description": "",
+          "type": "other",
+          "due_at": null,
+          "status": "in_progress",
+          "priority": 2,
+          "acceptance_criteria": [],
+          "dependency_ids": [],
+          "origin": "human",
+          "created_by": "c9d34a40-fd26-4ddf-b286-435dbe89b0e3",
+          "version": 1,
+          "is_overdue": false,
+          "blocking_reason": null
+        }
+      ],
+      "risks": [],
+      "pending_proposals": [
+        {
+          "id": "baa33ecb-8a5f-4395-923d-872ab548b41e",
+          "run_id": "db4a6b81-96c9-4186-9c43-73c12af0bcb4",
+          "action_type": "weekly_report.draft",
+          "target_student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "students": {
+    "status": 200,
+    "data": {
+      "students": [
+        {
+          "id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "display_name": "学生",
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15"
+        }
+      ]
+    }
+  },
+  "tasks": {
+    "status": 200,
+    "data": {
+      "tasks": [
+        {
+          "id": "ff5860c4-18b6-440d-bf8a-5c87db8e6428",
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "stage_id": null,
+          "title": "导师创建无阶段任务",
+          "description": "",
+          "type": "other",
+          "due_at": null,
+          "status": "in_progress",
+          "priority": 2,
+          "acceptance_criteria": [],
+          "dependency_ids": [],
+          "origin": "human",
+          "created_by": "c9d34a40-fd26-4ddf-b286-435dbe89b0e3",
+          "version": 1,
+          "is_overdue": false,
+          "blocking_reason": null
+        },
+        {
+          "id": "755a23dc-b364-4a15-b8f0-5cc17b07f12d",
+          "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+          "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "stage_id": null,
+          "title": "审核任务",
+          "description": "",
+          "type": "other",
+          "due_at": null,
+          "status": "in_progress",
+          "priority": 2,
+          "acceptance_criteria": [],
+          "dependency_ids": [],
+          "origin": "human",
+          "created_by": "3988e078-2399-4af1-8bcf-648ebfb62266",
+          "version": 1,
+          "is_overdue": false,
+          "blocking_reason": null
+        }
+      ]
+    }
+  },
+  "task_detail": {
+    "status": 200,
+    "data": {
+      "id": "755a23dc-b364-4a15-b8f0-5cc17b07f12d",
+      "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+      "student_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+      "stage_id": null,
+      "title": "审核任务",
+      "description": "",
+      "type": "other",
+      "due_at": null,
+      "status": "in_progress",
+      "priority": 2,
+      "acceptance_criteria": [],
+      "dependency_ids": [],
+      "origin": "human",
+      "created_by": "3988e078-2399-4af1-8bcf-648ebfb62266",
+      "version": 1,
+      "is_overdue": false,
+      "blocking_reason": null,
+      "evidence_refs": []
+    }
+  },
+  "events": {
+    "status": 200,
+    "data": {
+      "events": [],
+      "next_seq": 0
+    }
+  },
+  "experiment_retry": {
+    "statuses": [
+      201,
+      201
+    ],
+    "same_id": false
+  },
+  "old_build_write": {
+    "status": 201
+  },
+  "reject_retry": {
+    "statuses": [
+      200,
+      409
+    ],
+    "second_error": "VERSION_CONFLICT"
+  },
+  "task_submit_retry": {
+    "statuses": [
+      200,
+      200
+    ],
+    "same_data": true
+  },
+  "changed_body_same_key": {
+    "status": 409,
+    "code": "IDEMPOTENCY_CONFLICT"
+  },
+  "other_student_access": {
+    "status": 403
+  },
+  "version_conflict": {
+    "status": 409,
+    "error": {
+      "code": "VERSION_CONFLICT",
+      "message": "内容已更新，请刷新后重试",
+      "retryable": false,
+      "details": {
+        "current_version": 2
+      }
+    }
+  },
+  "complete_mentor_created_task": {
+    "status": 200
+  },
+  "upload": {
+    "status": 201,
+    "data": {
+      "file_id": "eafb35c3-ee9c-450c-9b30-cf358852c3aa",
+      "upload_status": "uploaded",
+      "scan_status": "pending"
+    }
+  },
+  "paper_retry": {
+    "statuses": [
+      202,
+      409
+    ],
+    "first_data": {
+      "paper_id": "81baad30-95a3-4fac-9b23-0e44e32ce5ae",
+      "ingest_status": "queued",
+      "ingest_job_id": "48182b31-c543-44f2-b102-3255d10194dc"
+    },
+    "second_error": "PAPER_EXISTS"
+  },
+  "paper_detail": {
+    "data": {
+      "id": "81baad30-95a3-4fac-9b23-0e44e32ce5ae",
+      "lab_id": "399cd60c-bb4f-42b0-818a-57a58641df15",
+      "owner_id": "3988e078-2399-4af1-8bcf-648ebfb62266",
+      "title": "audit",
+      "authors": null,
+      "publication_year": null,
+      "doi": null,
+      "file_id": "eafb35c3-ee9c-450c-9b30-cf358852c3aa",
+      "visibility": "private",
+      "ingest_status": "queued",
+      "ingest_error_code": null,
+      "source_id": null,
+      "version": 1,
+      "created_at": "2026-10-01T13:05:28.997419+00:00"
+    }
+  },
+  "source_position": {
+    "status": 200,
+    "data": {
+      "id": "4e264870-6dbc-4ed7-8172-ba1059cd85ce",
+      "kind": "experiment",
+      "title": "experiment",
+      "revision": 1,
+      "excerpt": "{\"results\":\"审计证据\"}",
+      "locator": null,
+      "locator_scheme": "record_field",
+      "file_id": null,
+      "content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "mentor_private_draft": {
+    "status": 404
+  },
+  "review_retry_and_notification": {
+    "statuses": [
+      200,
+      409
+    ],
+    "notification_count": 0
+  },
+  "revoked_reference": {
+    "source_status": 404,
+    "source_code": "NOT_FOUND",
+    "report_still_returns_quote": true
+  },
+  "run_datetime": {
+    "expires_at_from_login_or_session": "2026-10-08T13:05:28.815331",
+    "run_data": {
+      "id": "db4a6b81-96c9-4186-9c43-73c12af0bcb4",
+      "kind": "weekly_report",
+      "status": "succeeded",
+      "step": null,
+      "started_at": null,
+      "finished_at": null,
+      "result": null,
+      "error": null,
+      "proposal_ids": [
+        "baa33ecb-8a5f-4395-923d-872ab548b41e"
+      ],
+      "version": 1
+    }
+  },
+  "unknown_route_error": {
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  },
+  "logout_retry": {
+    "statuses": [
+      200,
+      401
+    ]
+  },
+  "route_coverage": {
+    "contract": 67,
+    "actual_contract_routes": 67,
+    "missing": []
+  }
+}

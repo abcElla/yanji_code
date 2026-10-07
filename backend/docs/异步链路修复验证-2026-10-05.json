@@ -1,0 +1,40 @@
+{
+  "verified_at": "2026-10-05T19:53:44+0800",
+  "papers": [
+    {
+      "format": "pdf",
+      "file_id": "39e2ff96-f599-4968-bc6a-a907384d1d27",
+      "paper_id": "0766240c-b3f1-4a04-af88-add21485bce5",
+      "status": "ready",
+      "source_id": "366901f8-1eb6-49fd-a3b6-151dee5d45b8",
+      "source_text_verified": true
+    },
+    {
+      "format": "docx",
+      "file_id": "e23e78d6-931b-4a98-98d6-b244a78d2e70",
+      "paper_id": "00e26781-1419-4d67-9c9e-1dffc8bf7594",
+      "status": "ready",
+      "source_id": "a3f570e5-2255-4d68-b7d1-2206e3e19dc4",
+      "source_text_verified": true
+    }
+  ],
+  "run": {
+    "id": "88870e92-42db-4831-99d5-128f3354094e",
+    "status": "succeeded",
+    "step": "completed",
+    "error": null,
+    "outcome": "insufficient_evidence",
+    "summary_present": true,
+    "claim_count": 0,
+    "proposal_ids": [],
+    "event_steps": [
+      "awaiting_agent",
+      "claimed",
+      "context",
+      "retrieve",
+      "validate",
+      "completed"
+    ]
+  },
+  "readiness_http_status": 200
+}

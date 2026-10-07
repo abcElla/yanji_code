@@ -1,0 +1,4 @@
+/application-local.yml
+.env
+**/__pycache__/
+*.pyc

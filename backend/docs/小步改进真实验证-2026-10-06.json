@@ -1,0 +1,388 @@
+{
+  "verified_at_utc": "2026-10-06T14:02:39.428493+00:00",
+  "data_kind": "synthetic-only",
+  "manual_dispatch": false,
+  "manual_claim": false,
+  "papers": [
+    {
+      "format": "pdf",
+      "paper_id": "734d8409-0579-4bc5-87e5-396f8dd60491",
+      "file_id": "bf4e6502-43d7-4c1f-a0d6-fec9cee2b9cf",
+      "status": "ready",
+      "source_id": "2a75bd6b-5da9-48d8-b94f-5ab8098d26c8",
+      "error_code": null
+    },
+    {
+      "format": "docx",
+      "paper_id": "b1833e61-0a2f-44f1-9928-0e0c0c576136",
+      "file_id": "d6c06baf-e8b1-47f4-b6a4-b6b2ad296e10",
+      "status": "ready",
+      "source_id": "0b70d521-67a4-4daf-8a78-892194466ffd",
+      "error_code": null
+    },
+    {
+      "format": "empty.pdf",
+      "paper_id": "f41056c4-4351-4969-a24d-f4ad773210af",
+      "file_id": "491573b4-5921-426e-a35c-d6c96cfb50ef",
+      "status": "failed",
+      "source_id": null,
+      "error_code": "TEXT_EXTRACTION_EMPTY"
+    },
+    {
+      "format": "damaged.pdf",
+      "paper_id": "5d46af21-8d51-46d0-ab59-82886b649bc1",
+      "file_id": "50f503ef-ae17-40eb-82d2-2a955c34557d",
+      "status": "failed",
+      "source_id": null,
+      "error_code": "PAPER_PARSE_FAILED"
+    }
+  ],
+  "runs": [
+    {
+      "kind": "paper_guide",
+      "id": "7538e1f3-1910-4645-b552-cfb9fd59cfca",
+      "status": "queued",
+      "step": "dispatch_retry",
+      "started_at": null,
+      "error_code": null,
+      "dispatch_diagnostics": {
+        "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+        "last_dispatch_at": "2026-10-06T14:03:00.875106+00:00",
+        "last_http_status": null,
+        "dispatch_attempts": 1
+      }
+    },
+    {
+      "kind": "research_qa",
+      "id": "2ab9c812-83df-40b5-bd53-57bdef53831c",
+      "status": "queued",
+      "step": null,
+      "started_at": null,
+      "error_code": null,
+      "dispatch_diagnostics": {}
+    },
+    {
+      "kind": "stage_plan",
+      "id": "ed9e913b-fcee-46b1-adfd-ec9f307e9d3f",
+      "status": "queued",
+      "step": null,
+      "started_at": null,
+      "error_code": null,
+      "dispatch_diagnostics": {}
+    },
+    {
+      "kind": "risk_brief",
+      "id": "24b51989-851b-4eb8-b4a4-3389f9b8fe7e",
+      "status": "queued",
+      "step": null,
+      "started_at": null,
+      "error_code": null,
+      "dispatch_diagnostics": {}
+    },
+    {
+      "kind": "weekly_report",
+      "id": "4093e6d2-2731-4bc5-ad1c-80d902cfe1dd",
+      "status": "queued",
+      "step": null,
+      "started_at": null,
+      "error_code": null,
+      "dispatch_diagnostics": {}
+    }
+  ],
+  "minio_download_matches_upload": true,
+  "experiment_confirmation": {
+    "id": "63906d37-aa80-4ea8-9fb6-d3dfea85a5a7",
+    "task_id": "86c83609-b2a4-56f5-9f72-927a41266bef",
+    "status": "confirmed",
+    "visibility": "mentors",
+    "current_revision": 1,
+    "version": 2,
+    "purpose": "合成事实核验",
+    "confirmed_at": "2026-10-06T14:02:49.470395Z",
+    "created_at": "2026-10-06T14:02:49.449388Z",
+    "lab_id": "6e8066a1-a0b7-4478-afd9-b8371ba0ab8c",
+    "owner_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+    "revision": 1,
+    "parameters": {
+      "seed": 42,
+      "test_only": true
+    },
+    "steps": [
+      "记录合成输入"
+    ],
+    "results": "仅为测试文本，不代表真实实验。",
+    "reflection": "",
+    "file_ids": [],
+    "source_id": "9a537c49-122f-4397-bad1-d3549646efc9",
+    "source_revision": 1
+  },
+  "experiment_page": {
+    "experiments": [
+      {
+        "id": "63906d37-aa80-4ea8-9fb6-d3dfea85a5a7",
+        "task_id": "86c83609-b2a4-56f5-9f72-927a41266bef",
+        "status": "confirmed",
+        "visibility": "mentors",
+        "current_revision": 1,
+        "version": 2,
+        "purpose": "合成事实核验",
+        "confirmed_at": "2026-10-06T14:02:49.470395Z",
+        "created_at": "2026-10-06T14:02:49.449388Z"
+      }
+    ],
+    "next_cursor": null
+  },
+  "mentor_private_experiment_http": 404,
+  "run_page": {
+    "runs": [
+      {
+        "id": "4093e6d2-2731-4bc5-ad1c-80d902cfe1dd",
+        "kind": "weekly_report",
+        "status": "queued",
+        "step": null,
+        "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+        "subject": {
+          "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+          "stage_id": null,
+          "task_id": null,
+          "paper_id": null
+        },
+        "input": {
+          "week_start": "2026-10-05"
+        },
+        "created_at": "2026-10-06T14:02:49.611315Z",
+        "started_at": null,
+        "finished_at": null,
+        "version": 1
+      },
+      {
+        "id": "24b51989-851b-4eb8-b4a4-3389f9b8fe7e",
+        "kind": "risk_brief",
+        "status": "queued",
+        "step": null,
+        "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+        "subject": {
+          "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+          "stage_id": null,
+          "task_id": null,
+          "paper_id": null
+        },
+        "input": {
+          "horizon_days": 7
+        },
+        "created_at": "2026-10-06T14:02:49.599232Z",
+        "started_at": null,
+        "finished_at": null,
+        "version": 1
+      }
+    ],
+    "next_cursor": "WyIyMDI2LTEwLTA2VDE0OjAyOjQ5LjU5OTIzMiswMDowMCIsIjI0YjUxOTg5LTg1MWItNGViOC1iNGE0LTMzODlmOWI4ZmU3ZSJd"
+  },
+  "run_detail": {
+    "id": "2ab9c812-83df-40b5-bd53-57bdef53831c",
+    "kind": "research_qa",
+    "status": "queued",
+    "step": null,
+    "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+    "subject": {
+      "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+      "stage_id": "426264e8-7df1-58aa-96fa-ae6f367eaf91",
+      "task_id": null,
+      "paper_id": null
+    },
+    "input": {
+      "question": "根据确认的合成事实与阶段规则分析下一步"
+    },
+    "created_at": "2026-10-06T14:02:49.564003Z",
+    "started_at": null,
+    "finished_at": null,
+    "version": 1,
+    "result": null,
+    "error": null,
+    "proposal_ids": [],
+    "queue": {
+      "waiting_seconds": 12,
+      "delayed": false,
+      "message": "任务已入队，等待后台处理"
+    }
+  },
+  "context_sample": {
+    "method": "controlled-service-serialization; no claim",
+    "data": {
+      "schema_version": 2,
+      "snapshot_id": "734e3222-da37-46fd-8f2a-86cb8e6a33be",
+      "run_id": "2ab9c812-83df-40b5-bd53-57bdef53831c",
+      "requested_by": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+      "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4",
+      "lab_id": "6e8066a1-a0b7-4478-afd9-b8371ba0ab8c",
+      "kind": "research_qa",
+      "subject": {
+        "task_id": null,
+        "paper_id": null,
+        "stage_id": "426264e8-7df1-58aa-96fa-ae6f367eaf91",
+        "student_id": "cedbd60d-6f02-438a-8ae3-74c9371fbeb4"
+      },
+      "input": {
+        "question": "根据确认的合成事实与阶段规则分析下一步"
+      },
+      "allowed_actions": [],
+      "stage_rule_revision": 1,
+      "tasks": [
+        {
+          "id": "86c83609-b2a4-56f5-9f72-927a41266bef",
+          "stage_id": "426264e8-7df1-58aa-96fa-ae6f367eaf91",
+          "title": "联调验收：整理规则与文献阅读计划",
+          "description": "仅测试任务，按授权规则提出计划。",
+          "status": "todo",
+          "due_at": "2026-10-09T14:02:39.879421+00:00",
+          "version": 1
+        }
+      ],
+      "confirmed_experiments": [
+        {
+          "id": "63906d37-aa80-4ea8-9fb6-d3dfea85a5a7",
+          "revision": 1,
+          "purpose": "合成事实核验",
+          "parameters": {
+            "seed": 42,
+            "test_only": true
+          },
+          "steps": [
+            "记录合成输入"
+          ],
+          "results": "仅为测试文本，不代表真实实验。",
+          "version": 2,
+          "confirmed_at": "2026-10-06T14:02:49.470395+00:00",
+          "source_id": "9a537c49-122f-4397-bad1-d3549646efc9",
+          "source_revision": 1
+        }
+      ],
+      "confirmed_notes": [],
+      "existing_report_version": 0,
+      "source_versions": [
+        {
+          "source_id": "396198b4-6b0f-500d-b53d-25e7f8a4c6bc",
+          "revision": 1
+        },
+        {
+          "source_id": "9a537c49-122f-4397-bad1-d3549646efc9",
+          "revision": 1
+        }
+      ],
+      "business_versions": [
+        {
+          "type": "task",
+          "id": "86c83609-b2a4-56f5-9f72-927a41266bef",
+          "version": 1
+        },
+        {
+          "type": "stage",
+          "id": "426264e8-7df1-58aa-96fa-ae6f367eaf91",
+          "version": 1
+        }
+      ],
+      "limits": {
+        "search_top_k": 10,
+        "max_proposals": 20
+      },
+      "stage": {
+        "id": "426264e8-7df1-58aa-96fa-ae6f367eaf91",
+        "title": "联调验收阶段（仅测试）",
+        "goal": "验证规则上下文、来源回查和阶段规划；不作为真实导师要求。",
+        "due_at": "2026-10-13T14:02:39.874792+00:00",
+        "status": "active",
+        "version": 1
+      },
+      "stage_rules": {
+        "title": "联调验收规则（仅测试）",
+        "test_only": true,
+        "requirements": [
+          "阅读一篇授权文献，记录研究问题、方法和局限，并提供可回查的来源引用。",
+          "制定一个可执行的对照实验任务，写明目标、输入、验收条件与截止时间。"
+        ]
+      },
+      "stage_rule_source": {
+        "source_id": "396198b4-6b0f-500d-b53d-25e7f8a4c6bc",
+        "source_revision": 1,
+        "locator": {
+          "kind": "record_field",
+          "field": "requirements"
+        }
+      },
+      "paper": null
+    }
+  },
+  "agent_automatic_terminal_passed": false,
+  "readiness_http_status": 503,
+  "latest_dispatch_observation": {
+    "method": "read-only database diagnostics",
+    "observed_at_utc": "2026-10-06T14:10:25.858547+00:00",
+    "runs": [
+      {
+        "kind": "paper_guide",
+        "run_id": "7538e1f3-1910-4645-b552-cfb9fd59cfca",
+        "status": "queued",
+        "step": "dispatch_retry",
+        "started_at": null,
+        "diagnostics": {
+          "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+          "last_dispatch_at": "2026-10-06T14:08:52.165633+00:00",
+          "last_http_status": null,
+          "dispatch_attempts": 5
+        }
+      },
+      {
+        "kind": "research_qa",
+        "run_id": "2ab9c812-83df-40b5-bd53-57bdef53831c",
+        "status": "queued",
+        "step": "dispatch_retry",
+        "started_at": null,
+        "diagnostics": {
+          "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+          "last_dispatch_at": "2026-10-06T14:09:02.188340+00:00",
+          "last_http_status": null,
+          "dispatch_attempts": 5
+        }
+      },
+      {
+        "kind": "stage_plan",
+        "run_id": "ed9e913b-fcee-46b1-adfd-ec9f307e9d3f",
+        "status": "queued",
+        "step": "dispatch_retry",
+        "started_at": null,
+        "diagnostics": {
+          "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+          "last_dispatch_at": "2026-10-06T14:09:12.250743+00:00",
+          "last_http_status": null,
+          "dispatch_attempts": 5
+        }
+      },
+      {
+        "kind": "risk_brief",
+        "run_id": "24b51989-851b-4eb8-b4a4-3389f9b8fe7e",
+        "status": "queued",
+        "step": "dispatch_retry",
+        "started_at": null,
+        "diagnostics": {
+          "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+          "last_dispatch_at": "2026-10-06T14:09:32.326655+00:00",
+          "last_http_status": null,
+          "dispatch_attempts": 5
+        }
+      },
+      {
+        "kind": "weekly_report",
+        "run_id": "4093e6d2-2731-4bc5-ad1c-80d902cfe1dd",
+        "status": "queued",
+        "step": "dispatch_retry",
+        "started_at": null,
+        "diagnostics": {
+          "last_error_code": "AGENT_DISPATCH_UNAVAILABLE",
+          "last_dispatch_at": "2026-10-06T14:08:22.043605+00:00",
+          "last_http_status": null,
+          "dispatch_attempts": 4
+        }
+      }
+    ]
+  }
+}
