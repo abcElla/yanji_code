@@ -1,0 +1,418 @@
+package cn.yanji.agent.contract;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.SpecVersion;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.*;
+import org.springframework.core.io.ClassPathResource;
+
+/**
+ * Structural validity, authorization boundaries and provenance; semantic support still needs
+ * evaluation.
+ */
+public final class OutputGuard {
+  private final ObjectMapper json;
+  private final Clock clock;
+  private final JsonSchema schema;
+
+  public OutputGuard(ObjectMapper json, Clock clock) {
+    this.json = json;
+    this.clock = clock;
+    try (var stream = new ClassPathResource("finalize-schema.json").getInputStream()) {
+      schema =
+          JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
+              .getSchema(json.readTree(stream));
+    } catch (Exception e) {
+      throw new IllegalStateException("Cannot load bundled contract schema", e);
+    }
+  }
+
+  public ObjectNode prepare(ObjectNode raw, ObjectNode context, ArrayNode evidence, int attempt) {
+    require(raw != null && attempt > 0, "输出或attempt无效");
+    require(fieldsWithin(raw, Set.of("result", "proposal_drafts")), "模型输出包含未知字段");
+    ObjectNode out = raw.deepCopy();
+    out.put("attempt", attempt);
+    if (!out.has("proposal_drafts")) out.putArray("proposal_drafts");
+    require(out.path("proposal_drafts").isArray(), "建议必须是数组");
+    require(out.path("result").isObject(), "缺少result对象");
+    require(
+        out.path("proposal_drafts").size()
+            <= Math.min(20, context.at("/limits/max_proposals").asInt(20)),
+        "建议数量超过预算");
+    for (JsonNode claim : out.at("/result/claims"))
+      require(
+          claim.path("source_refs").isArray() && !claim.path("source_refs").isEmpty(), "事实条目缺少引用");
+    if (!"ok".equals(out.at("/result/outcome").asText()))
+      require(out.path("proposal_drafts").isEmpty(), "资料不足时不能生成建议");
+    for (JsonNode node : out.path("proposal_drafts")) {
+      require(node.isObject(), "建议必须是对象");
+      ObjectNode proposal = (ObjectNode) node;
+      require(
+          fieldsWithin(proposal, Set.of("action_type", "payload", "reason", "source_refs")),
+          "模型不得生成身份或版本字段");
+      String action = proposal.path("action_type").asText();
+      require(contains(context.path("allowed_actions"), action), "不允许此建议动作");
+      require(proposal.path("payload").isObject(), "建议缺少payload");
+      require(
+          proposal.path("source_refs").isArray() && !proposal.path("source_refs").isEmpty(),
+          "建议缺少证据");
+      proposal.put("target_student_id", context.path("student_id").asText());
+      proposal.putNull("target");
+      proposal.put("expires_at", clock.instant().plus(Duration.ofHours(24)).toString());
+      proposal.set("base_versions", baselines(action, proposal.path("payload"), context));
+      validatePayload(action, proposal.path("payload"), context);
+    }
+    require(schema.validate(out).isEmpty(), "输出不符合后端JSON Schema");
+    scanRefs(out, context, evidence);
+    RepeatThresholdGuard.validate(out, evidence);
+    humanizeText(out);
+    return out;
+  }
+
+  // Only user-facing wording changes. Contract keys, identifiers and citation quotes stay intact.
+  private void humanizeText(ObjectNode out) {
+    ObjectNode result = (ObjectNode) out.path("result");
+    replaceText(result, "summary");
+    for (String field : List.of("missing_inputs", "limitations")) humanizeArray(result.path(field));
+    for (JsonNode claim : result.path("claims"))
+      if (claim instanceof ObjectNode object) replaceText(object, "text");
+    for (JsonNode proposal : out.path("proposal_drafts")) {
+      ObjectNode object = (ObjectNode) proposal;
+      replaceText(object, "reason");
+      humanizePayload(object.path("payload"));
+    }
+  }
+
+  private void humanizePayload(JsonNode node) {
+    if (node instanceof ObjectNode object) {
+      object
+          .fields()
+          .forEachRemaining(
+              entry -> {
+                String field = entry.getKey();
+                if ("source_refs".equals(field)) return;
+                if (Set.of("text", "title", "description", "body", "reason").contains(field))
+                  replaceText(object, field);
+                else if (Set.of("claims", "questions").contains(field))
+                  humanizeArray(entry.getValue());
+                humanizePayload(entry.getValue());
+              });
+    } else if (node.isArray()) for (JsonNode row : node) humanizePayload(row);
+  }
+
+  private void humanizeArray(JsonNode node) {
+    if (node instanceof ArrayNode array)
+      for (int i = 0; i < array.size(); i++)
+        if (array.get(i).isTextual())
+          array.set(i, json.getNodeFactory().textNode(humanWords(array.get(i).asText())));
+  }
+
+  private void replaceText(ObjectNode object, String field) {
+    if (object.path(field).isTextual()) object.put(field, humanWords(object.path(field).asText()));
+  }
+
+  private String humanWords(String text) {
+    return text.replace("confirmed_experiments", "已确认实验记录")
+        .replace("confirmed_notes", "已确认笔记")
+        .replace("confirmed_at", "确认时间")
+        .replace("stage_rules", "阶段规则")
+        .replace("rule_risks", "规则风险")
+        .replace("evidence", "授权证据");
+  }
+
+  private ArrayNode baselines(String action, JsonNode payload, ObjectNode context) {
+    ArrayNode bases = json.createArrayNode();
+    switch (action) {
+      case "task.create_batch" -> {
+        for (JsonNode task : payload.path("tasks")) {
+          String id = task.path("stage_id").asText();
+          require(!id.isBlank() && id.equals(context.at("/stage/id").asText()), "规划必须绑定当前阶段");
+          addBase(bases, "stage", id, context);
+        }
+      }
+      case "task.reschedule_batch" -> {
+        for (JsonNode item : payload.path("items"))
+          addBase(bases, "task", item.path("task_id").asText(), context);
+      }
+      case "weekly_report.draft" -> {
+        boolean exists = false;
+        for (JsonNode base : context.path("business_versions"))
+          if ("weekly_report".equals(base.path("type").asText())) {
+            bases.add(base.deepCopy());
+            exists = true;
+          }
+        if (!exists) {
+          require(context.path("existing_report_version").asInt(-1) == 0, "缺少周报基线");
+          bases.add(
+              json.createObjectNode().put("type", "weekly_report").putNull("id").put("version", 0));
+        }
+      }
+      case "reading_note.draft" -> {
+        require(
+            payload.path("paper_id").asText().equals(context.at("/paper/id").asText())
+                && context.at("/paper/version").asInt() > 0,
+            "文献不在当前主题内");
+        bases.add(
+            json.createObjectNode()
+                .put("type", "paper")
+                .put("id", context.at("/paper/id").asText())
+                .put("version", context.at("/paper/version").asInt()));
+      }
+      case "mentor_feedback.draft" ->
+          addBase(bases, "weekly_report", payload.path("report_id").asText(), context);
+      default -> reject("未知动作");
+    }
+    require(!bases.isEmpty(), "缺少目标对象版本基线");
+    return bases;
+  }
+
+  private void addBase(ArrayNode bases, String type, String id, ObjectNode context) {
+    for (JsonNode base : context.path("business_versions"))
+      if (type.equals(base.path("type").asText()) && id.equals(base.path("id").asText())) {
+        for (JsonNode existing : bases) if (existing.equals(base)) return;
+        bases.add(base.deepCopy());
+        return;
+      }
+    reject("目标对象不在授权业务基线内");
+  }
+
+  private void validatePayload(String action, JsonNode payload, ObjectNode context) {
+    Set<String> allowedFields =
+        switch (action) {
+          case "task.create_batch" -> Set.of("tasks");
+          case "task.reschedule_batch" -> Set.of("items");
+          case "weekly_report.draft" ->
+              Set.of("week_start", "done_items", "issues", "next_plan", "help_needed");
+          case "reading_note.draft" ->
+              Set.of("paper_id", "task_id", "claims", "questions", "source_refs");
+          case "mentor_feedback.draft" -> Set.of("report_id", "report_revision", "body");
+          default -> Set.of();
+        };
+    require(fieldsWithin(payload, allowedFields), "建议payload包含未知字段");
+    switch (action) {
+      case "task.create_batch" -> validatePlan(payload, context);
+      case "task.reschedule_batch" -> {
+        boundedArray(payload.path("items"), 1, 20);
+        Set<String> ids = new HashSet<>();
+        for (JsonNode row : payload.path("items")) {
+          require(
+              row.isObject() && fieldsWithin(row, Set.of("task_id", "new_due_at", "reason")),
+              "改期条目字段无效");
+          text(row.path("task_id"), 36);
+          if (row.has("reason")) text(row.path("reason"), 5000);
+          require(ids.add(row.path("task_id").asText()), "重复改期目标");
+          dateTime(row.path("new_due_at"), false);
+          JsonNode task = find(context.path("tasks"), "id", row.path("task_id").asText());
+          require(
+              task != null
+                  && !Set.of("completed", "submitted").contains(task.path("status").asText()),
+              "当前任务不可改期");
+        }
+      }
+      case "weekly_report.draft" -> {
+        require(
+            payload.path("week_start").asText().equals(context.at("/input/week_start").asText()),
+            "周报周期不匹配");
+        try {
+          require(
+              LocalDate.parse(payload.path("week_start").asText()).getDayOfWeek().getValue() == 1,
+              "周报周期必须从周一开始");
+        } catch (RuntimeException e) {
+          reject("周报日期无效");
+        }
+        for (String section : List.of("done_items", "issues", "next_plan", "help_needed")) {
+          boundedArray(payload.path(section), 0, 200);
+          for (JsonNode row : payload.path(section)) {
+            require(
+                row.isObject() && fieldsWithin(row, Set.of("id", "text", "origin", "source_refs")),
+                "周报条目字段无效");
+            ((ObjectNode) row).put("id", UUID.randomUUID().toString()).put("origin", "agent");
+            text(row.path("text"), 5000);
+            require(
+                row.path("source_refs").isArray() && !row.path("source_refs").isEmpty(),
+                "周报条目缺少来源");
+          }
+        }
+      }
+      case "reading_note.draft" -> {
+        for (String key : List.of("claims", "questions")) {
+          boundedArray(payload.path(key), 0, 50);
+          for (JsonNode row : payload.path(key)) text(row, 5000);
+        }
+        require(
+            payload.path("source_refs").isArray() && !payload.path("source_refs").isEmpty(),
+            "笔记缺少来源");
+        if (payload.hasNonNull("task_id"))
+          require(
+              payload.path("task_id").asText().equals(context.at("/subject/task_id").asText()),
+              "笔记任务不在主题内");
+      }
+      case "mentor_feedback.draft" -> {
+        text(payload.path("body"), 10000);
+        require(
+            payload.path("report_revision").isIntegralNumber()
+                && payload.path("report_revision").asInt() > 0,
+            "反馈版本无效");
+      }
+      default -> reject("未知动作");
+    }
+  }
+
+  private void validatePlan(JsonNode payload, ObjectNode context) {
+    boundedArray(payload.path("tasks"), 1, 20);
+    Map<String, List<String>> edges = new HashMap<>();
+    for (JsonNode task : payload.path("tasks")) {
+      require(
+          task.isObject()
+              && fieldsWithin(
+                  task,
+                  Set.of(
+                      "local_key",
+                      "stage_id",
+                      "title",
+                      "description",
+                      "type",
+                      "due_at",
+                      "acceptance_criteria",
+                      "depends_on_local_keys",
+                      "existing_dependency_ids")),
+          "任务条目包含未知字段");
+      text(task.path("local_key"), 80);
+      text(task.path("title"), 200);
+      if (task.has("type"))
+        require(
+            task.path("type").isTextual()
+                && Set.of("reading", "experiment", "writing", "other")
+                    .contains(task.path("type").asText()),
+            "任务类型无效");
+      if (task.has("description"))
+        require(
+            task.path("description").isTextual()
+                && task.path("description").asText().length() <= 5000,
+            "任务描述无效");
+      dateTime(task.path("due_at"), true);
+      if (task.has("acceptance_criteria")) {
+        boundedArray(task.path("acceptance_criteria"), 0, 50);
+        for (JsonNode value : task.path("acceptance_criteria")) text(value, 1000);
+      }
+      require(!edges.containsKey(task.path("local_key").asText()), "重复local_key");
+      List<String> deps = new ArrayList<>();
+      if (task.has("depends_on_local_keys")) {
+        boundedArray(task.path("depends_on_local_keys"), 0, 20);
+        for (JsonNode dep : task.path("depends_on_local_keys")) {
+          text(dep, 80);
+          deps.add(dep.asText());
+        }
+      }
+      edges.put(task.path("local_key").asText(), deps);
+      if (task.has("existing_dependency_ids")) {
+        boundedArray(task.path("existing_dependency_ids"), 0, 100);
+        for (JsonNode dep : task.path("existing_dependency_ids"))
+          require(find(context.path("tasks"), "id", dep.asText()) != null, "已有依赖不在授权范围内");
+      }
+    }
+    Set<String> visited = new HashSet<>();
+    for (String key : edges.keySet()) visit(key, edges, new HashSet<>(), visited);
+  }
+
+  private void visit(
+      String key, Map<String, List<String>> edges, Set<String> visiting, Set<String> visited) {
+    require(edges.containsKey(key), "依赖键不存在");
+    require(!visiting.contains(key), "任务依赖成环");
+    if (!visited.add(key)) return;
+    visiting.add(key);
+    for (String dep : edges.get(key)) visit(dep, edges, visiting, visited);
+    visiting.remove(key);
+  }
+
+  private void scanRefs(JsonNode node, ObjectNode context, ArrayNode evidence) {
+    if (node.isObject()) {
+      var fields = node.fields();
+      while (fields.hasNext()) {
+        var entry = fields.next();
+        if ("source_refs".equals(entry.getKey())) {
+          require(entry.getValue().isArray(), "引用必须是数组");
+          for (JsonNode ref : entry.getValue()) validateRef(ref, context, evidence);
+        } else scanRefs(entry.getValue(), context, evidence);
+      }
+    } else if (node.isArray()) for (JsonNode child : node) scanRefs(child, context, evidence);
+  }
+
+  private void validateRef(JsonNode ref, ObjectNode context, ArrayNode evidence) {
+    String id = ref.path("source_id").asText();
+    int revision = ref.path("source_revision").asInt();
+    boolean allowed = false;
+    for (JsonNode source : context.path("source_versions"))
+      if (id.equals(source.path("source_id").asText())
+          && revision == source.path("revision").asInt()) allowed = true;
+    require(allowed, "引用不在快照来源范围内");
+    text(ref.path("quote"), 300);
+    String kind = ref.at("/locator/kind").asText();
+    require(
+        switch (kind) {
+          case "pdf_page" -> ref.at("/locator/page").asInt() > 0;
+          case "docx_paragraph" -> ref.at("/locator/paragraph").asInt() > 0;
+          case "record_field" -> !ref.at("/locator/field").asText().isBlank();
+          default -> false;
+        },
+        "引用定位无效");
+    for (JsonNode chunk : evidence) {
+      if (id.equals(chunk.path("source_id").asText())
+          && revision == chunk.path("source_revision").asInt()
+          && Objects.equals(ref.path("locator"), chunk.path("locator"))
+          && (!ref.hasNonNull("chunk_id") || ref.path("chunk_id").equals(chunk.path("chunk_id")))
+          && chunk.path("text").asText().contains(ref.path("quote").asText())) return;
+    }
+    reject("引用原文或位置无法核验");
+  }
+
+  private static boolean fieldsWithin(JsonNode node, Set<String> allowed) {
+    var names = node.fieldNames();
+    while (names.hasNext()) if (!allowed.contains(names.next())) return false;
+    return true;
+  }
+
+  private static boolean contains(JsonNode rows, String value) {
+    for (JsonNode row : rows) if (value.equals(row.asText())) return true;
+    return false;
+  }
+
+  private static JsonNode find(JsonNode rows, String key, String value) {
+    for (JsonNode row : rows) if (value.equals(row.path(key).asText())) return row;
+    return null;
+  }
+
+  private static void boundedArray(JsonNode node, int min, int max) {
+    require(node.isArray() && node.size() >= min && node.size() <= max, "数组数量或类型无效");
+  }
+
+  private static void text(JsonNode node, int max) {
+    require(
+        node.isTextual() && !node.asText().isBlank() && node.asText().length() <= max, "文本类型或长度无效");
+  }
+
+  private static void dateTime(JsonNode value, boolean optional) {
+    if (optional && (value.isMissingNode() || value.isNull())) return;
+    try {
+      OffsetDateTime.parse(value.asText());
+    } catch (RuntimeException e) {
+      reject("日期必须带时区");
+    }
+  }
+
+  private static void require(boolean ok, String message) {
+    if (!ok) reject(message);
+  }
+
+  private static void reject(String message) {
+    throw new AgentFailure("MODEL_OUTPUT_INVALID", message, false);
+  }
+}

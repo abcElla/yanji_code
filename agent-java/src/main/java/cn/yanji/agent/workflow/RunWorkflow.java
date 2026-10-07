@@ -1,0 +1,508 @@
+package cn.yanji.agent.workflow;
+
+import cn.yanji.agent.backend.*;
+import cn.yanji.agent.contract.*;
+import cn.yanji.agent.model.ModelGateway;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** One attempt owns one scope and one lease. No business writes or user approval tools. */
+public final class RunWorkflow {
+  private static final Logger LOG = LoggerFactory.getLogger(RunWorkflow.class);
+  private final BackendClient backend;
+  private final ModelGateway model;
+  private final OutputGuard guard;
+  private final BusinessPolicy policy;
+  private final ObjectMapper json;
+  private final ScheduledExecutorService heartbeats;
+  private final ExecutorService models;
+  private final Duration heartbeatInterval, budget;
+  private final String workerId;
+  private final MeterRegistry metrics;
+  private final boolean researchLoopEnabled;
+  private final Duration planningBudget;
+  private final ExecutorService planners;
+
+  public RunWorkflow(
+      BackendClient backend,
+      ModelGateway model,
+      OutputGuard guard,
+      BusinessPolicy policy,
+      ObjectMapper json,
+      ScheduledExecutorService heartbeats,
+      ExecutorService models,
+      Duration heartbeatInterval,
+      Duration budget,
+      String workerId,
+      MeterRegistry metrics) {
+    this(
+        backend,
+        model,
+        guard,
+        policy,
+        json,
+        heartbeats,
+        models,
+        heartbeatInterval,
+        budget,
+        workerId,
+        metrics,
+        false,
+        Duration.ofSeconds(10),
+        models);
+  }
+
+  public RunWorkflow(
+      BackendClient backend,
+      ModelGateway model,
+      OutputGuard guard,
+      BusinessPolicy policy,
+      ObjectMapper json,
+      ScheduledExecutorService heartbeats,
+      ExecutorService models,
+      Duration heartbeatInterval,
+      Duration budget,
+      String workerId,
+      MeterRegistry metrics,
+      boolean researchLoopEnabled,
+      Duration planningBudget,
+      ExecutorService planners) {
+    this.backend = backend;
+    this.model = model;
+    this.guard = guard;
+    this.policy = policy;
+    this.json = json;
+    this.heartbeats = heartbeats;
+    this.models = models;
+    this.heartbeatInterval = heartbeatInterval;
+    this.budget = budget;
+    this.workerId = workerId;
+    this.metrics = metrics;
+    this.researchLoopEnabled = researchLoopEnabled;
+    this.planningBudget = planningBudget;
+    this.planners = planners;
+    if (planningBudget.isNegative()
+        || planningBudget.isZero()
+        || planningBudget.compareTo(Duration.ofSeconds(12)) > 0)
+      throw new IllegalArgumentException("Planning budget must be (0,12s]");
+  }
+
+  public void execute(String runId) {
+    long start = System.nanoTime(), deadline = start + budget.toNanos();
+    Lease lease = null;
+    ScheduledFuture<?> heartbeat = null;
+    AtomicReference<AgentFailure> leaseFailure = new AtomicReference<>();
+    boolean finalizing = false;
+    String kind = "unknown", outcome = "failed";
+    try {
+      ObjectNode claim = backend.claim(runId, workerId);
+      if (!"running".equals(claim.path("status").asText())) {
+        outcome = "skipped";
+        return;
+      }
+      if (claim.path("attempt").asInt() < 1 || claim.path("lease_token").asText().isBlank())
+        throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "认领响应缺少有效租约", false);
+      lease = new Lease(runId, claim.path("attempt").asInt(), claim.path("lease_token").asText());
+      Lease owned = lease;
+      heartbeat =
+          heartbeats.scheduleWithFixedDelay(
+              () -> {
+                try {
+                  backend.heartbeat(owned);
+                } catch (AgentFailure e) {
+                  leaseFailure.compareAndSet(null, e);
+                } catch (RuntimeException e) {
+                  leaseFailure.compareAndSet(
+                      null, new AgentFailure("HEARTBEAT_FAILED", "无法确认运行租约", true, true));
+                }
+              },
+              heartbeatInterval.toMillis(),
+              heartbeatInterval.toMillis(),
+              TimeUnit.MILLISECONDS);
+      ObjectNode context = backend.context(lease);
+      if (!runId.equals(context.path("run_id").asText()))
+        throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "上下文运行ID不匹配", false);
+      kind =
+          BusinessPolicy.KINDS.contains(context.path("kind").asText())
+              ? context.path("kind").asText()
+              : "unknown";
+      backend.event(lease, "context", "context", "completed", "已读取授权上下文");
+      check(deadline, leaseFailure);
+      ObjectNode draft = policy.preflight(context);
+      ArrayNode ruleRisks = policy.risks(context);
+      boolean loop = researchLoopEnabled && Set.of("research_qa", "stage_plan").contains(kind);
+      ModelCallBudget calls = new ModelCallBudget(2);
+      boolean retrievalDegraded = false;
+      boolean generated = false;
+      ArrayNode evidence = json.createArrayNode();
+      if (draft == null) {
+        if (loop) {
+          ResearchPlan plan;
+          calls.reserve();
+          backend.event(lease, "plan", "plan", "running", "正在选择受限证据检索需求");
+          try {
+            plan = plan(context, deadline, leaseFailure);
+            check(deadline, leaseFailure);
+            backend.event(
+                lease,
+                "plan-completed",
+                "plan",
+                "completed",
+                "已确定" + plan.queries().size() + "类证据检索需求");
+          } catch (AgentFailure failure) {
+            check(deadline, leaseFailure);
+            if (failure.ownershipLost()
+                || Set.of("MODEL_AUTH_FAILED", "MODEL_ACCESS_DENIED", "WORKER_INTERRUPTED")
+                    .contains(failure.code())) throw failure;
+            plan = fallbackPlan(context);
+            backend.event(lease, "plan-degraded", "plan", "completed", "规划未完成，已降级为受限关键词检索");
+            metrics.counter("yanji.agent.planning.fallback", "kind", kind).increment();
+          }
+          var found =
+              new EvidenceRetriever(json, policy, backend)
+                  .retrieve(plan, context, lease, () -> check(deadline, leaseFailure));
+          evidence = found.chunks();
+          retrievalDegraded = found.lexicalFallback();
+          metrics.counter("yanji.agent.search.calls", "kind", kind).increment(found.searches());
+        } else evidence = retrieve(lease, context, deadline, leaseFailure);
+        backend.event(lease, "retrieve", "retrieve", "completed", "检索并筛选授权证据");
+        if (evidence.isEmpty() && !(loop && "stage_plan".equals(kind)))
+          draft =
+              policy.fallback(
+                  "insufficient_evidence", "当前授权资料未检索到足够证据，暂无法给出可核验结论。", "与当前问题相关的已授权来源");
+        else if (loop
+            && "stage_plan".equals(kind)
+            && !ResearchOutputPolicy.rulesLocated(context, evidence)) {
+          draft =
+              policy.fallback(
+                  "needs_input",
+                  "导师阶段规则缺少当前可引用来源，暂不生成任务建议。",
+                  "导师规则的source_id/source_revision与可检索规则原文");
+        } else {
+          backend.event(lease, "generate", "generate", "running", "正在生成带来源的科研建议");
+          calls.reserve();
+          draft =
+              generate(
+                  context,
+                  loop ? EvidenceRetriever.modelView(evidence) : evidence,
+                  ruleRisks,
+                  deadline,
+                  leaseFailure);
+          generated = true;
+        }
+      }
+      check(deadline, leaseFailure);
+      ObjectNode result;
+      try {
+        policy.retainRuleObservations(draft, ruleRisks);
+        result = guard.prepare(draft, context, evidence, lease.attempt());
+        if (loop) ResearchOutputPolicy.validate(result, context);
+      } catch (AgentFailure invalid) {
+        if (!generated || !"MODEL_OUTPUT_INVALID".equals(invalid.code()) || calls.remaining() == 0)
+          throw invalid;
+        // One fresh generation, using only the original authorized inputs. Never invent refs,
+        // replay rejected model text, reset the deadline, or retry business callbacks here.
+        check(deadline, leaseFailure);
+        backend.event(lease, "regenerate", "generate", "running", "输出未通过校验，重新生成一次");
+        metrics.counter("yanji.agent.regeneration", "kind", kind).increment();
+        calls.reserve();
+        draft = generate(context, evidence, ruleRisks, deadline, leaseFailure);
+        check(deadline, leaseFailure);
+        policy.retainRuleObservations(draft, ruleRisks);
+        result = guard.prepare(draft, context, evidence, lease.attempt());
+      }
+      if (loop && retrievalDegraded)
+        ((ObjectNode) result.path("result"))
+            .withArray("limitations")
+            .add("语义检索暂不可用，本次使用后端提供的关键词检索证据。");
+      revalidateSources(result, lease, deadline, leaseFailure);
+      backend.event(lease, "validate", "validate", "completed", "输出结构、引用与建议范围已校验");
+      check(deadline, leaseFailure);
+      backend.heartbeat(lease); // final ownership check, including cancellation
+      check(deadline, leaseFailure);
+      finalizing = true;
+      backend.finalizeRun(lease, result);
+      outcome = result.at("/result/outcome").asText();
+      LOG.info(
+          "run={} attempt={} kind={} outcome={} model_calls_reserved={} research_loop={}",
+          runId,
+          lease.attempt(),
+          kind,
+          outcome,
+          2 - calls.remaining(),
+          loop);
+    } catch (AgentFailure failure) {
+      outcome = failure.ownershipLost() ? "ownership_lost" : "failed";
+      LOG.warn(
+          "run={} attempt={} code={}", runId, lease == null ? 0 : lease.attempt(), failure.code());
+      // A transient finalize failure is ambiguous: never replace its potentially committed result
+      // with fail.
+      if (lease != null
+          && !failure.ownershipLost()
+          && leaseFailure.get() == null
+          && !(finalizing && failure.retryable())) {
+        try {
+          backend.fail(lease, failure.code(), failure.getMessage(), failure.retryable());
+        } catch (AgentFailure callback) {
+          LOG.warn("run={} failure_callback_code={}", runId, callback.code());
+        }
+      }
+    } catch (RuntimeException failure) {
+      LOG.error("run={} code=AGENT_EXECUTION_FAILED", runId);
+      if (lease != null && !finalizing && leaseFailure.get() == null) {
+        try {
+          backend.fail(lease, "AGENT_EXECUTION_FAILED", "Agent内部处理失败", true);
+        } catch (RuntimeException ignored) {
+          LOG.warn("run={} code=FAIL_CALLBACK_UNAVAILABLE", runId);
+        }
+      }
+    } finally {
+      if (heartbeat != null) heartbeat.cancel(false);
+      metrics
+          .timer("yanji.agent.run", "kind", kind, "outcome", outcome)
+          .record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+    }
+  }
+
+  private ObjectNode generate(
+      ObjectNode context,
+      ArrayNode evidence,
+      ArrayNode ruleRisks,
+      long deadline,
+      AtomicReference<AgentFailure> leaseFailure) {
+    check(deadline, leaseFailure);
+    ObjectNode modelContext = context.deepCopy();
+    for (String field :
+        List.of(
+            "requested_by",
+            "lab_id",
+            "student_id",
+            "run_id",
+            "snapshot_id",
+            "business_versions",
+            "source_versions")) modelContext.remove(field);
+    Future<ObjectNode> generation =
+        models.submit(
+            () -> {
+              try (var scope =
+                  org.slf4j.MDC.putCloseable("run_id", context.path("run_id").asText())) {
+                return model.generate(modelContext, evidence, ruleRisks);
+              }
+            });
+    try {
+      while (true) {
+        check(deadline, leaseFailure);
+        try {
+          return generation.get(
+              Math.min(
+                  100, Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))),
+              TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ignored) {
+          /* Poll ownership and the original deadline on both generations. */
+        }
+      }
+    } catch (ExecutionException e) {
+      if (e.getCause() instanceof AgentFailure failure) throw failure;
+      throw new AgentFailure("MODEL_UNAVAILABLE", "模型生成失败", true);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AgentFailure("WORKER_INTERRUPTED", "运行已中断", true, true);
+    } finally {
+      if (!generation.isDone()) generation.cancel(true);
+    }
+  }
+
+  private ResearchPlan plan(
+      ObjectNode context, long deadline, AtomicReference<AgentFailure> failures) {
+    check(deadline, failures);
+    long softDeadline = Math.min(deadline, System.nanoTime() + planningBudget.toNanos());
+    Future<ResearchPlan> future;
+    try {
+      future =
+          planners.submit(
+              () -> {
+                try (var scope =
+                    org.slf4j.MDC.putCloseable("run_id", context.path("run_id").asText())) {
+                  return model.plan(PlanningContext.build(context, json));
+                }
+              });
+    } catch (RejectedExecutionException busy) {
+      throw new AgentFailure("PLANNER_BUSY", "规划通道繁忙", true);
+    }
+    try {
+      while (true) {
+        check(deadline, failures);
+        long remaining = softDeadline - System.nanoTime();
+        if (remaining <= 0) throw new AgentFailure("PLANNER_TIMEOUT", "规划超过短时预算", true);
+        try {
+          return new ResearchPlanGuard()
+              .parse(
+                  json.valueToTree(
+                      future.get(
+                          Math.min(100, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining))),
+                          TimeUnit.MILLISECONDS)));
+        } catch (TimeoutException waiting) {
+          /* Keep checking ownership. */
+        }
+      }
+    } catch (ExecutionException failed) {
+      if (failed.getCause() instanceof AgentFailure failure) throw failure;
+      throw new AgentFailure("PLANNER_UNAVAILABLE", "规划未完成", true);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AgentFailure("WORKER_INTERRUPTED", "运行已中断", true, true);
+    } finally {
+      if (!future.isDone()) future.cancel(true);
+    }
+  }
+
+  private ResearchPlan fallbackPlan(ObjectNode context) {
+    String query = context.at("/input/question").asText();
+    if (query.isBlank()) query = context.at("/stage/title").asText();
+    if (query.isBlank()) query = "实验 结果 方法 问题 研究";
+    // A code-controlled fallback is data for search, never a tool instruction.
+    return new ResearchPlan(
+        "受限关键词降级",
+        List.of(
+            new ResearchPlan.Query(query.substring(0, Math.min(120, query.length())), "原问题关键词")));
+  }
+
+  private ArrayNode retrieve(
+      Lease lease, ObjectNode context, long deadline, AtomicReference<AgentFailure> leaseFailure) {
+    if ("weekly_report".equals(context.path("kind").asText()))
+      return retrieveWeeklyFacts(lease, context, deadline, leaseFailure);
+    ArrayNode chunks = json.createArrayNode();
+    Set<String> seen = new HashSet<>();
+    String query = context.at("/input/question").asText();
+    if (query.isBlank()) query = context.at("/stage/title").asText();
+    if (query.isBlank()) query = context.at("/paper/title").asText();
+    if (query.isBlank()) query = "实验 结果 方法 问题 研究";
+    List<String> queries = new ArrayList<>();
+    queries.add(query.substring(0, Math.min(500, query.length())));
+    // Current backend is lexical. One bounded broad query helps Chinese full-sentence inputs
+    // without changing ACL.
+    if (!query.equals("实验 结果 方法 问题 研究")) queries.add("实验 结果 方法 问题 研究");
+    for (String searchText : queries) {
+      check(deadline, leaseFailure);
+      ObjectNode request =
+          json.createObjectNode()
+              .put("query", searchText)
+              .put("top_k", Math.max(1, Math.min(6, context.at("/limits/search_top_k").asInt(6))));
+      if (context.at("/subject/stage_id").isTextual())
+        request.set("stage_id", context.at("/subject/stage_id"));
+      ObjectNode result = backend.search(lease, request);
+      if (!result.path("chunks").isArray())
+        throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "检索响应缺少chunks数组", false);
+      for (JsonNode row : result.path("chunks")) {
+        String key =
+            row.path("source_id").asText()
+                + ":"
+                + row.path("source_revision").asInt()
+                + ":"
+                + row.path("chunk_id").asText();
+        if (chunks.size() < 10 && policy.evidenceInBusinessScope(row, context) && seen.add(key))
+          chunks.add(row.deepCopy());
+      }
+    }
+    return chunks;
+  }
+
+  private ArrayNode retrieveWeeklyFacts(
+      Lease lease, ObjectNode context, long deadline, AtomicReference<AgentFailure> failures) {
+    ArrayNode chunks = json.createArrayNode();
+    if (context.path("confirmed_experiments").size() + context.path("confirmed_notes").size() > 10)
+      throw new AgentFailure("CONTEXT_TOO_LARGE", "本周记录超过单次证据预算，请缩小任务范围", false);
+    Set<String> seen = new HashSet<>();
+    for (String group : List.of("confirmed_experiments", "confirmed_notes")) {
+      String field = group.equals("confirmed_experiments") ? "results" : "claims";
+      for (JsonNode row : context.path(group)) {
+        String sourceId = row.path("source_id").asText();
+        int revision = row.path("source_revision").asInt();
+        if (!seen.add(sourceId + ":" + revision + ":" + field)) continue;
+        check(deadline, failures);
+        ObjectNode locator =
+            json.createObjectNode().put("kind", "record_field").put("field", field);
+        ObjectNode scopeProbe =
+            json.createObjectNode()
+                .put("source_id", sourceId)
+                .put("source_revision", revision)
+                .put("text", "scope-check");
+        scopeProbe.set("locator", locator);
+        if (!policy.evidenceInBusinessScope(scopeProbe, context))
+          throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "本周已确认记录不在授权来源快照内", false);
+        ObjectNode source = backend.source(lease, sourceId, revision, locator);
+        if (!sourceId.equals(source.path("source_id").asText())
+            || revision != source.path("source_revision").asInt()
+            || !locator.equals(source.path("locator")))
+          throw new AgentFailure("SOURCE_STALE", "已确认记录的来源或版本无法核验", false);
+        ObjectNode chunk =
+            json.createObjectNode()
+                .put("source_id", sourceId)
+                .put("source_revision", revision)
+                .put("text", source.path("excerpt").asText());
+        chunk.set("locator", locator);
+        chunk.putNull("chunk_id");
+        if (policy.evidenceInBusinessScope(chunk, context)) chunks.add(chunk);
+      }
+    }
+    return chunks;
+  }
+
+  private void revalidateSources(
+      JsonNode node, Lease lease, long deadline, AtomicReference<AgentFailure> failures) {
+    Set<String> checked = new HashSet<>();
+    revalidateSources(node, lease, deadline, failures, checked);
+  }
+
+  private void revalidateSources(
+      JsonNode node,
+      Lease lease,
+      long deadline,
+      AtomicReference<AgentFailure> failures,
+      Set<String> checked) {
+    if (node.isObject() && node.has("source_id") && node.has("quote")) {
+      String key =
+          node.path("source_id").asText()
+              + ":"
+              + node.path("source_revision").asInt()
+              + ":"
+              + node.path("locator")
+              + ":"
+              + node.path("quote").asText();
+      if (checked.add(key)) {
+        check(deadline, failures);
+        ObjectNode source =
+            backend.source(
+                lease,
+                node.path("source_id").asText(),
+                node.path("source_revision").asInt(),
+                (ObjectNode) node.path("locator"));
+        if (!source.path("source_id").equals(node.path("source_id"))
+            || !source.path("source_revision").equals(node.path("source_revision"))
+            || !source.path("excerpt").asText().contains(node.path("quote").asText()))
+          throw new AgentFailure("SOURCE_STALE", "引用来源已变化或引文无法回查", false);
+      }
+    }
+    if (node.isContainerNode())
+      for (JsonNode child : node) revalidateSources(child, lease, deadline, failures, checked);
+  }
+
+  private void check(long deadline, AtomicReference<AgentFailure> failures) {
+    if (failures.get() != null)
+      throw new AgentFailure(
+          failures.get().code(), "续租失败，停止旧attempt", failures.get().retryable(), true);
+    if (Thread.currentThread().isInterrupted())
+      throw new AgentFailure("WORKER_INTERRUPTED", "运行已中断", true, true);
+    if (System.nanoTime() >= deadline)
+      throw new AgentFailure("RUN_BUDGET_EXCEEDED", "运行超过时间预算", true);
+  }
+}

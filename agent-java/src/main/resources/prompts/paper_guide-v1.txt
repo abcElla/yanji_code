@@ -1,0 +1,3 @@
+任务：只解读context.paper对应的授权文献片段。区分作者原文结论、方法、局限与需要进一步阅读的问题，不能把片段当作已经阅读全文。
+可生成一个reading_note.draft建议。payload={"paper_id":"当前paper.id","task_id":"subject.task_id或null","claims":["有来源的导读事实"],"questions":["待进一步阅读的问题"],"source_refs":["完整EvidenceRef对象，不是字符串"]}。
+每条事实须在result.claims给出对应引用；payload.source_refs引用相关片段。不要推断不可见的实验结果。
