@@ -1,21 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'data.dart';
+import 'design_system.dart';
 import 'models.dart';
 import 'screens.dart';
 import 'registration.dart';
 import 'research_assistant.dart';
+import 'guidance_page.dart';
+import 'progress_page.dart';
 
-const _ink = Color(0xFF1F1D2B);
 const _violet = Color(0xFF6C4CF1);
-const _canvas = Color(0xFFF4F6FA);
 
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: '/login',
     routes: [
+      GoRoute(
+          path: '/progress', builder: (context, state) => const ProgressPage()),
+      GoRoute(
+          path: '/guidance', builder: (context, state) => const GuidancePage()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
           path: '/register',
@@ -74,33 +80,10 @@ class YanjiApp extends ConsumerWidget {
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: '研迹',
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: _violet, surface: _canvas),
-        scaffoldBackgroundColor: _canvas,
-        textTheme: ThemeData.light()
-            .textTheme
-            .apply(bodyColor: _ink, displayColor: _ink),
-        appBarTheme: const AppBarTheme(
-            backgroundColor: _canvas, foregroundColor: _ink, elevation: 0),
-        cardTheme: const CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(20))),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none),
-          enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: Color(0xFFE7E8EF))),
-        ),
-      ),
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: ResearchDesign.theme(),
       routerConfig: ref.watch(routerProvider),
     );
   }

@@ -1,6 +1,17 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 
+String readableExcerpt(dynamic value) {
+  final text = displayValue(value);
+  try {
+    final parsed = jsonDecode(text);
+    if (parsed is List && parsed.every((item) => item is String)) {
+      return parsed.map((item) => '• $item').join('\n');
+    }
+  } on FormatException {/* Normal prose needs no conversion. */}
+  return text;
+}
+
 List<Map<String, dynamic>> objectRows(dynamic value) => value is List
     ? value
         .whereType<Map>()
@@ -41,7 +52,7 @@ String runKindLabel(dynamic value) =>
       'paper_guide': '论文导读',
       'risk_brief': '风险分析'
     }[value] ??
-    'Agent 运行';
+    'AI 分析';
 
 String beijingTime(dynamic value) {
   final text = value is String ? value : '';
@@ -68,7 +79,7 @@ String eventStatusLabel(dynamic value) =>
 String eventStepLabel(dynamic value) =>
     const {
       'claimed': '已领取任务',
-      'context': '读取授权材料',
+      'context': '了解当前进展',
       'retrieve': '检索证据',
       'generate': '生成建议',
       'validate': '校验结果',
@@ -122,9 +133,12 @@ String sourceLocation(dynamic value) {
           'title': '标题',
           'description': '说明',
           'text': '正文',
-          'content': '正文'
+          'content': '正文',
+          'requirements': '需要准备的材料',
+          'acceptance_criteria': '验收要求',
+          'phase': '适用阶段'
         }[value['field']] ??
-        '记录字段：${displayValue(value['field'])}';
+        '相关内容';
   }
   return '位置未知';
 }
@@ -140,7 +154,7 @@ String executionReceiptLabel(dynamic value) {
       '记录';
   final state = value['status'] == 'draft' ? '草稿已创建' : '处理结果已返回';
   final ids = stringRows(value['resource_ids']);
-  return '$type$state${ids.isEmpty ? '' : ' · 记录编号：${ids.join('、')}'}';
+  return '$type$state${ids.length > 1 ? ' · 共 ${ids.length} 项' : ''}';
 }
 
 String reanalysisHint(dynamic kind) =>
@@ -162,16 +176,19 @@ class SourceReferences extends StatelessWidget {
         children: [
           if (invalidObjectRows(sources)) const Text('引用数据格式异常，暂无法核验来源'),
           for (final source in objectRows(sources))
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SelectableText(
-                        '来源：${displayValue(source['source_id'])} · 版本 ${displayValue(source['source_revision'])}'),
-                    SelectableText('定位：${sourceLocation(source['locator'])}'),
-                    SelectableText('“${displayValue(source['quote'])}”'),
-                  ]),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              leading: const Icon(Icons.menu_book_outlined, size: 20),
+              title: const Text('查看原文依据', style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                  '${source['title'] ?? source['source_title'] ?? '相关材料'} · ${sourceLocation(source['locator'])}'),
+              children: [
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: SelectableText('“${displayValue(source['quote'])}”',
+                        style: const TextStyle(fontSize: 14, height: 1.7)))
+              ],
             )
         ],
       );
@@ -200,15 +217,24 @@ class AgentResultCards extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (result['outcome'] == 'insufficient_evidence') const Text('材料不足'),
       if (result['outcome'] == 'needs_input') const Text('需要补充材料'),
-      section('分析与下一步', [SelectableText(displayValue(result['summary']))]),
+      section('接下来怎么做', [
+        for (final paragraph in displayValue(result['summary'])
+            .split(RegExp(r'\n\s*\n|\n'))
+            .where((text) => text.trim().isNotEmpty))
+          Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: SelectableText(paragraph.trim(),
+                  style: const TextStyle(fontSize: 15, height: 1.8))),
+      ]),
       const SizedBox(height: 12),
-      section('已有依据', [
+      section('我参考了这些材料', [
         if (invalidObjectRows(result['claims']))
           const Text('依据数据格式异常，请刷新或联系维护人员')
         else if (claims.isEmpty)
           const Text('没有可核验依据'),
         for (final claim in claims) ...[
-          SelectableText(displayValue(claim['text'])),
+          SelectableText(readableExcerpt(claim['text']),
+              style: const TextStyle(height: 1.7)),
           SourceReferences(claim['source_refs']),
           const SizedBox(height: 12),
         ],

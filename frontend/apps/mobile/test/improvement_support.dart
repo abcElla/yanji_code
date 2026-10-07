@@ -7,10 +7,14 @@ import 'package:yanji_mobile/src/models.dart';
 
 class TestSession extends SessionController {
   TestSession(super.ref,
-      {String id = 'student-real', bool mentor = false, bool enabled = true}) {
+      {String id = 'student-real',
+      bool mentor = false,
+      bool enabled = true,
+      List<dynamic> memberships = const []}) {
     state = AsyncData(Session(
         user: {'id': id, 'display_name': '真实学生'},
         roles: [mentor ? 'mentor' : 'student'],
+        memberships: memberships,
         collaborationEnabled: enabled));
   }
   void clear() {
@@ -37,13 +41,15 @@ void rejectData(RequestOptions r, RequestInterceptorHandler h, int status,
 ProviderContainer testContainer(ApiClient api,
         {bool mentor = false,
         String? selected = 'student-real',
-        bool enabled = true}) =>
+        bool enabled = true,
+        List<dynamic> memberships = const []}) =>
     ProviderContainer(overrides: [
       apiClientProvider.overrideWithValue(api),
       sessionProvider.overrideWith((ref) => TestSession(ref,
           id: mentor ? 'mentor-real' : 'student-real',
           mentor: mentor,
-          enabled: enabled)),
+          enabled: enabled,
+          memberships: memberships)),
       roleProvider
           .overrideWith((ref) => mentor ? UserRole.mentor : UserRole.student),
       selectedStudentProvider.overrideWith((ref) => selected),

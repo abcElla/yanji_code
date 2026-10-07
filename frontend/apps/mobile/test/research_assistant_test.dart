@@ -10,6 +10,104 @@ import 'package:go_router/go_router.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets(
+      'history refreshes a completed run when returning from its detail',
+      (tester) async {
+    final api = ApiClient('http://localhost');
+    var finished = false;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      expect(r.method, 'GET');
+      resolveData(r, h, {
+        'runs': [
+          {
+            'id': 'saved-id',
+            'kind': 'research_qa',
+            'status': finished ? 'succeeded' : 'queued',
+            'created_at': '2026-10-07T07:00:00Z',
+            'input': {}
+          }
+        ]
+      });
+    }));
+    final container = testContainer(api);
+    addTearDown(container.dispose);
+    final router = GoRouter(initialLocation: '/history', routes: [
+      GoRoute(path: '/history', builder: (_, s) => const AgentHistoryScreen()),
+      GoRoute(
+          path: '/agent',
+          builder: (context, s) => Scaffold(
+              body: TextButton(
+                  onPressed: () {
+                    finished = true;
+                    context.pop();
+                  },
+                  child: const Text('完成后返回')))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: container, child: MaterialApp.router(routerConfig: router)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile).first);
+    await tester.pumpAndSettle();
+    await tapText(tester, '完成后返回');
+    expect(find.textContaining('分析已完成'), findsOneWidget);
+    expect(find.textContaining('等待处理'), findsNothing);
+  });
+  testWidgets(
+      'returning from a run refreshes the recent status without creating another run',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = ApiClient('http://localhost');
+    var finished = false;
+    var creates = 0;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if (r.method == 'POST') {
+        creates++;
+        resolveData(r, h, {'run_id': 'saved-id', 'status': 'queued'});
+      } else if (r.path == '/agent-runs') {
+        resolveData(r, h, {
+          'runs': [
+            {
+              'id': 'saved-id',
+              'kind': 'research_qa',
+              'status': finished ? 'succeeded' : 'queued',
+              'created_at': '2026-10-07T07:00:00Z',
+              'input': {'question': 'test'}
+            }
+          ]
+        });
+      } else {
+        resolveData(r, h, {'stages': []});
+      }
+    }));
+    final container = testContainer(api);
+    addTearDown(container.dispose);
+    final router = GoRouter(initialLocation: '/assistant', routes: [
+      GoRoute(
+          path: '/assistant',
+          builder: (_, s) => const ResearchAssistantScreen()),
+      GoRoute(
+          path: '/agent',
+          builder: (context, s) => Scaffold(
+              body: TextButton(
+                  onPressed: () {
+                    finished = true;
+                    context.pop();
+                  },
+                  child: const Text('完成后返回')))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: container, child: MaterialApp.router(routerConfig: router)));
+    await tester.pumpAndSettle();
+    await tapText(tester, '分析下一步');
+    await tapText(tester, '完成后返回');
+    await tester.ensureVisible(find.text('最近运行'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('分析已完成'), findsOneWidget);
+    expect(find.textContaining('等待处理'), findsNothing);
+    expect(creates, 1);
+  });
   testWidgets('mentor selected stage displays goal and sends exact plan scope',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -43,7 +141,7 @@ void main() {
         container,
         const ResearchAssistantScreen(
             stageId: 'stage-real', question: '制定下一步'));
-    expect(find.text('分析对象：学生甲'), findsOneWidget);
+    expect(find.text('正在帮助：学生甲'), findsOneWidget);
     expect(find.text('阶段目标：核验实验结果'), findsOneWidget);
     await tapText(tester, '生成阶段任务建议');
     expect(posted, {
@@ -89,6 +187,7 @@ void main() {
     await tapText(tester, '分析下一步');
     expect(creates, 0);
     expect(find.textContaining('请输入科研问题'), findsOneWidget);
+    expect(find.textContaining('Invalid argument'), findsNothing);
   });
   testWidgets('mentor must select student and stage before requesting plan',
       (tester) async {

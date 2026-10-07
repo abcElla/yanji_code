@@ -90,10 +90,14 @@ class _ResearchAssistantScreenState
         throw const ApiFailure('运行响应缺少 run_id');
       }
       setState(() => historyRevision++);
-      context
+      await context
           .push('/agent?run_id=${Uri.encodeQueryComponent(created['run_id'])}');
+      if (mounted && epoch == current) setState(() => historyRevision++);
     } catch (e) {
-      if (mounted && epoch == current) setState(() => error = e.toString());
+      if (mounted && epoch == current) {
+        setState(() =>
+            error = e is ArgumentError ? e.message.toString() : e.toString());
+      }
     } finally {
       if (mounted && epoch == current) setState(() => busy = false);
     }
@@ -147,11 +151,14 @@ class _ResearchAssistantScreenState
         : <Map<String, dynamic>>[];
     final names = students.where((s) => s['id'] == studentId);
     return Scaffold(
-        appBar: AppBar(title: const Text('科研下一步'), actions: [
+        appBar: AppBar(title: const Text('AI 科研导师'), actions: [
           IconButton(
               tooltip: '运行历史',
               onPressed: enabled && studentId != null && !busy
-                  ? () => context.push('/agent-runs')
+                  ? () async {
+                      await context.push('/agent-runs');
+                      if (mounted) setState(() => historyRevision++);
+                    }
                   : null,
               icon: const Icon(Icons.history)),
         ]),
@@ -160,7 +167,7 @@ class _ResearchAssistantScreenState
           if (mentor && studentId == null) const Text('请先从总览或工作页面选择学生。'),
           if (studentId != null)
             Text(
-                '分析对象：${mentor ? (names.isEmpty ? studentId : names.first['display_name'] ?? studentId) : session?.name}'),
+                '正在帮助：${mentor ? (names.isEmpty ? '当前学生' : names.first['display_name'] ?? '当前学生') : session?.name}'),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
               initialValue: validStage,
@@ -181,7 +188,7 @@ class _ResearchAssistantScreenState
                       setState(() => stageId = value == '' ? null : value)),
           if (stages.isLoading) const LinearProgressIndicator(),
           if (stages.hasError) ...[
-            Text('阶段加载失败：${stages.error}'),
+            const Text('培养阶段暂时没有加载成功，请重试。'),
             TextButton(
                 onPressed: busy
                     ? null
@@ -327,8 +334,11 @@ class _AgentHistoryScreenState extends ConsumerState<AgentHistoryScreen> {
                 subtitle: Text(
                     '${runStatusLabel(row['status'])} · ${beijingTime(row['created_at'])}\n${row['input'] is Map ? displayValue(row['input']['question']) : ''}'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push(
-                    '/agent?run_id=${Uri.encodeQueryComponent(row['id'])}'))),
+                onTap: () async {
+                  await context.push(
+                      '/agent?run_id=${Uri.encodeQueryComponent(row['id'])}');
+                  if (mounted) setState(reset);
+                })),
       if (busy) const LinearProgressIndicator(),
       if (error != null) ...[
         Text('运行历史加载失败：$error'),
@@ -339,7 +349,10 @@ class _AgentHistoryScreenState extends ConsumerState<AgentHistoryScreen> {
             onPressed: busy ? null : load, child: const Text('加载更多')),
       if (widget.embedded)
         TextButton(
-            onPressed: () => context.push('/agent-runs'),
+            onPressed: () async {
+              await context.push('/agent-runs');
+              if (mounted) setState(reset);
+            },
             child: const Text('查看全部运行历史')),
     ];
     if (widget.embedded) {

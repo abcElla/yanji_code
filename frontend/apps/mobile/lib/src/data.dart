@@ -34,6 +34,44 @@ class ApiFailure implements Exception {
   String toString() => message;
 }
 
+Future<void> verifyReadableRunSources(ApiClient api, dynamic data) async {
+  final refs = <String, Map<String, dynamic>>{};
+  void collect(dynamic node) {
+    if (node is Map) {
+      if (node['source_id'] is String &&
+          node['source_revision'] is num &&
+          node['locator'] is Map) {
+        final key =
+            '${node['source_id']}:${node['source_revision']}:${jsonEncode(node['locator'])}';
+        refs[key] = Map<String, dynamic>.from(node);
+      }
+      for (final child in node.values) {
+        collect(child);
+      }
+    } else if (node is List) {
+      for (final child in node) {
+        collect(child);
+      }
+    }
+  }
+
+  collect(data);
+  for (final reference in refs.values) {
+    try {
+      await api.get('/sources/${reference['source_id']}', query: {
+        'revision': reference['source_revision'],
+        'locator': jsonEncode(reference['locator']),
+      });
+    } on ApiFailure catch (e) {
+      if ([403, 404].contains(e.status)) {
+        throw const ApiFailure('本次分析包含当前账号无权查看的材料，请使用当前身份重新发起分析',
+            status: 403, code: 'RUN_SOURCE_FORBIDDEN');
+      }
+      rethrow;
+    }
+  }
+}
+
 class ApiClient {
   ApiClient(String url)
       : dio = Dio(BaseOptions(
@@ -150,10 +188,17 @@ class ApiClient {
           'limit': 100,
         if (cursor != null) 'cursor': cursor
       });
-      if (page[collection] is! List) {
+      // The deployed notification route uses `notifications`; the published
+      // contract uses `items`. Keep both shapes while the server is aligned.
+      final pageCollection = path == '/notifications' &&
+              page[collection] == null &&
+              page['notifications'] is List
+          ? 'notifications'
+          : collection;
+      if (page[pageCollection] is! List) {
         throw ApiFailure('后端列表缺少 $collection 字段');
       }
-      items.addAll((page[collection] as List)
+      items.addAll((page[pageCollection] as List)
           .map((v) => Map<String, dynamic>.from(v as Map)));
       cursor = page['next_cursor'] as String?;
       if (cursor != null && !seen.add(cursor)) {
@@ -187,6 +232,7 @@ class ApiClient {
       {String method = 'POST'}) async {
     // Only these implemented routes support replaying the original result.
     final supportsReplay = path == '/agent-runs' ||
+        path == '/guidance' ||
         RegExp(r'^/(tasks/[^/]+/transition|stages/[^/]+/submit|weekly-reports/[^/]+/submit|agent-runs/[^/]+/retry|proposals/[^/]+/approve)$')
             .hasMatch(path);
     if (!supportsReplay) return request(method, path, body: body);

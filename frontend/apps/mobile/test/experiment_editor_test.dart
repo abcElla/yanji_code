@@ -7,6 +7,24 @@ import 'package:yanji_mobile/src/data.dart';
 import 'improvement_support.dart';
 
 void main() {
+  test('experiment settings can be recorded without losing previous parameters',
+      () {
+    final body = experimentDraftBody(
+        purpose: '检查数据',
+        results: '没有重复编号',
+        reflection: '继续检查图片',
+        environment: 'Python 3.12；按物品编号分组',
+        stepsText: '提取编号\n比较交集',
+        existing: {
+          'version': 2,
+          'parameters': {'seed': 42},
+          'steps': ['旧步骤'],
+          'file_ids': ['file']
+        });
+    expect(body['parameters'], {'seed': 42, '运行环境与设置': 'Python 3.12；按物品编号分组'});
+    expect(body['steps'], ['提取编号', '比较交集']);
+    expect(body['file_ids'], ['file']);
+  });
   testWidgets('failed readback prevents confirm using write-response version',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -90,9 +108,9 @@ void main() {
     await tapText(tester, '保存草稿');
     expect(requests.where((r) => r.contains('/confirm')), isEmpty);
     expect(requests, contains('GET /experiments/exp-real'));
-    expect(find.text('状态：草稿 · 版本 7'), findsOneWidget);
+    expect(find.text('状态：草稿'), findsOneWidget);
     await tapText(tester, '确认这份记录');
-    expect(find.text('状态：草稿 · 版本 7'), findsOneWidget);
+    expect(find.text('状态：草稿'), findsOneWidget);
     expect(find.textContaining('确认未完成'), findsOneWidget);
     expect(find.text('返回科研下一步，重新分析'), findsNothing);
   });

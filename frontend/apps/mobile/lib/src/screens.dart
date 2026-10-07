@@ -10,6 +10,8 @@ import 'package:uuid/uuid.dart';
 import 'data.dart';
 import 'models.dart';
 import 'widgets.dart';
+import 'design_system.dart';
+import 'reminder_presentation.dart';
 import 'mentor_onboarding.dart';
 import 'agent_result_cards.dart';
 import 'experiment_editor.dart';
@@ -299,18 +301,29 @@ class OverviewScreen extends ConsumerWidget {
                                     icon: Icons.warning_amber,
                                     tint: const Color(0xFFD45A3A)))
                           ])),
-                      for (final risk in d['risks'] as List? ?? [])
+                      for (final risk in readableRisks(d))
                         Card(
                             child: ListTile(
-                                title: Text(_text(risk['message'] ??
-                                    const {
-                                      'task_overdue': '任务逾期'
-                                    }[risk['type']] ??
-                                    risk['type'] ??
-                                    '任务逾期')),
-                                subtitle: risk['task_id'] == null
+                                leading: const Icon(Icons.schedule_outlined,
+                                    color: Color(0xFFD45A3A)),
+                                title: Text(risk['title'].toString()),
+                                subtitle: const Text('已超过截止时间，请检查进展'),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: risk['task_id'] is! String
                                     ? null
-                                    : Text('相关任务：${risk['task_id']}'))),
+                                    : () => perform(context, () async {
+                                          final task = await ref
+                                              .read(apiClientProvider)
+                                              .get('/tasks/${risk['task_id']}');
+                                          ref
+                                                  .read(selectedTaskProvider
+                                                      .notifier)
+                                                  .state =
+                                              ResearchTask.fromJson(task);
+                                          if (context.mounted) {
+                                            context.push('/task');
+                                          }
+                                        }))),
                     ]);
                   }),
               const SizedBox(height: 18),
@@ -329,11 +342,18 @@ class OverviewScreen extends ConsumerWidget {
               const SizedBox(height: 22),
               Card(
                   child: ListTile(
-                title: const Text('科研下一步'),
-                subtitle: const Text('根据当前阶段与已确认材料，分析接下来该做什么'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/assistant'),
-              )),
+                      leading: const Icon(Icons.flag_outlined),
+                      title: const Text('科研进度'),
+                      subtitle: const Text('查看阶段目标和需要完成的事项'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/progress'))),
+              ResearchHero(
+                  title: mentor ? '把握学生进展，安排下一步指导' : '理清当前进展，找到下一步',
+                  description: mentor
+                      ? '汇总学生的任务、周报和材料，帮你找到需要优先关注的问题。'
+                      : '结合你的任务、文献和实验记录，帮你梳理还缺什么、接下来做什么。',
+                  action: '科研下一步',
+                  onTap: () => context.push('/assistant')),
               TextButton.icon(
                   onPressed: () => context.push('/agent-runs'),
                   icon: const Icon(Icons.history),
@@ -400,97 +420,128 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
       return ListView(
           padding: _pagePadding, children: const [MentorConnectionCard()]);
     }
-    return ListView(padding: _pagePadding, children: [
-      Text('工作', style: Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height: 18),
-      if (mentor)
-        RemoteView(
-            value: ref.watch(studentsProvider),
-            retry: () => ref.invalidate(studentsProvider),
-            builder: (rows) => DropdownButton<String>(
-                isExpanded: true,
-                value: rows.any(
-                        (s) => s['id'] == ref.watch(selectedStudentProvider))
-                    ? ref.watch(selectedStudentProvider)
-                    : null,
-                hint: const Text('选择学生'),
-                items: rows
-                    .map((s) => DropdownMenuItem(
-                        value: _text(s['id']),
-                        child: Text(_text(s['display_name']))))
-                    .toList(),
-                onChanged: (id) =>
-                    ref.read(selectedStudentProvider.notifier).state = id)),
-      SegmentedButton<int>(segments: const [
-        ButtonSegment(value: 0, label: Text('任务')),
-        ButtonSegment(value: 1, label: Text('周报'))
-      ], selected: {
-        tab
-      }, onSelectionChanged: (s) => setState(() => tab = s.first)),
-      const SizedBox(height: 18),
-      if (tab == 0) ...[
-        const TaskList(),
-        if (!mentor)
-          OutlinedButton.icon(
-              onPressed: busy
-                  ? null
-                  : () => perform(context, () async {
-                        final title = await askText(context, '新建个人任务');
-                        if (title == null) return;
-                        setState(() => busy = true);
-                        try {
-                          await ref.read(apiClientProvider).write('/tasks', {
-                            'student_id':
-                                ref.read(sessionProvider).valueOrNull!.id,
-                            'title': title,
-                            'type': 'other'
-                          });
-                          ref.invalidate(tasksProvider);
-                          ref.invalidate(dashboardProvider);
-                        } finally {
-                          if (mounted) setState(() => busy = false);
-                        }
-                      }),
-              icon: const Icon(Icons.add),
-              label: const Text('新建个人任务'))
-      ],
-      if (tab == 1) ...[
-        RemoteView(
-            value: ref.watch(reportsProvider),
-            retry: () => ref.invalidate(reportsProvider),
-            builder: (rows) => Column(children: [
-                  if (rows.isEmpty) _empty('暂无周报'),
-                  ...rows.map((r) => Card(
-                      child: ListTile(
-                          title: Text('${r['week_start']} 周报'),
-                          subtitle: Text(_text(r['status'])),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () {
-                            ref.read(selectedReportProvider.notifier).state =
-                                _text(r['id']);
-                            context.push('/report');
-                          })))
-                ])),
-        if (!mentor)
-          OutlinedButton(
-              onPressed: busy
-                  ? null
-                  : () => perform(context, () async {
-                        setState(() => busy = true);
-                        try {
-                          final r = await ref.read(apiClientProvider).write(
-                              '/weekly-reports', {'week_start': currentWeek()});
-                          ref.invalidate(reportsProvider);
-                          ref.read(selectedReportProvider.notifier).state =
-                              _text(r['id']);
-                          if (context.mounted) context.push('/report');
-                        } finally {
-                          if (mounted) setState(() => busy = false);
-                        }
-                      }),
-              child: const Text('新建本周周报'))
-      ],
-    ]);
+    return RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(tasksProvider);
+          ref.invalidate(reportsProvider);
+          ref.invalidate(taskProvider);
+          ref.invalidate(reportProvider);
+          if (mentor) ref.invalidate(studentsProvider);
+          ref.invalidate(dashboardProvider);
+          await Future.wait([
+            ref.read(tasksProvider.future),
+            ref.read(reportsProvider.future),
+          ]);
+        },
+        child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: _pagePadding,
+            children: [
+              Text('工作', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 18),
+              if (mentor)
+                RemoteView(
+                    value: ref.watch(studentsProvider),
+                    retry: () => ref.invalidate(studentsProvider),
+                    builder: (rows) => DropdownButton<String>(
+                        isExpanded: true,
+                        value: rows.any((s) =>
+                                s['id'] == ref.watch(selectedStudentProvider))
+                            ? ref.watch(selectedStudentProvider)
+                            : null,
+                        hint: const Text('选择学生'),
+                        items: rows
+                            .map((s) => DropdownMenuItem(
+                                value: _text(s['id']),
+                                child: Text(_text(s['display_name']))))
+                            .toList(),
+                        onChanged: (id) => ref
+                            .read(selectedStudentProvider.notifier)
+                            .state = id)),
+              SegmentedButton<int>(segments: const [
+                ButtonSegment(value: 0, label: Text('任务')),
+                ButtonSegment(value: 1, label: Text('周报'))
+              ], selected: {
+                tab
+              }, onSelectionChanged: (s) => setState(() => tab = s.first)),
+              const SizedBox(height: 18),
+              if (tab == 0) ...[
+                const TaskList(),
+                if (!mentor)
+                  OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => perform(context, () async {
+                                final title = await askText(context, '新建个人任务');
+                                if (title == null) return;
+                                setState(() => busy = true);
+                                try {
+                                  await ref
+                                      .read(apiClientProvider)
+                                      .write('/tasks', {
+                                    'student_id': ref
+                                        .read(sessionProvider)
+                                        .valueOrNull!
+                                        .id,
+                                    'title': title,
+                                    'type': 'other'
+                                  });
+                                  ref.invalidate(tasksProvider);
+                                  ref.invalidate(dashboardProvider);
+                                } finally {
+                                  if (mounted) setState(() => busy = false);
+                                }
+                              }),
+                      icon: const Icon(Icons.add),
+                      label: const Text('新建个人任务'))
+              ],
+              if (tab == 1) ...[
+                RemoteView(
+                    value: ref.watch(reportsProvider),
+                    retry: () => ref.invalidate(reportsProvider),
+                    builder: (rows) => Column(children: [
+                          if (rows.isEmpty) _empty('暂无周报'),
+                          ...rows.map((r) => Card(
+                              child: ListTile(
+                                  title: Text('${r['week_start']} 周报'),
+                                  subtitle: Text(const {
+                                        'draft': '草稿',
+                                        'submitted': '待导师审阅',
+                                        'reviewed': '已阅',
+                                        'changes_requested': '需要修改'
+                                      }[r['status']] ??
+                                      '待处理'),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () {
+                                    ref
+                                        .read(selectedReportProvider.notifier)
+                                        .state = _text(r['id']);
+                                    context.push('/report');
+                                  })))
+                        ])),
+                if (!mentor)
+                  OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => perform(context, () async {
+                                setState(() => busy = true);
+                                try {
+                                  final r = await ref
+                                      .read(apiClientProvider)
+                                      .write('/weekly-reports',
+                                          {'week_start': currentWeek()});
+                                  ref.invalidate(reportsProvider);
+                                  ref
+                                      .read(selectedReportProvider.notifier)
+                                      .state = _text(r['id']);
+                                  if (context.mounted) context.push('/report');
+                                } finally {
+                                  if (mounted) setState(() => busy = false);
+                                }
+                              }),
+                      child: const Text('新建本周周报'))
+              ],
+            ]));
   }
 }
 
@@ -610,7 +661,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                     Text(_text(p['title']),
                                         style: const TextStyle(
                                             fontWeight: FontWeight.bold)),
-                                    Text('解析状态：${p['ingest_status']}'),
+                                    Text(
+                                        const {
+                                              'ready': '可以阅读',
+                                              'queued': '正在准备',
+                                              'parsing': '正在处理',
+                                              'indexing': '正在整理',
+                                              'failed': '处理失败，请重试'
+                                            }[p['ingest_status']] ??
+                                            '正在准备',
+                                        style: TextStyle(
+                                            color: p['ingest_status'] == 'ready'
+                                                ? const Color(0xFF168568)
+                                                : p['ingest_status'] == 'failed'
+                                                    ? const Color(0xFFD45A3A)
+                                                    : const Color(0xFF717180))),
                                     OutlinedButton.icon(
                                         onPressed: p['ingest_status'] !=
                                                     'ready' ||
@@ -678,6 +743,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         const MentorConnectionCard(),
       if (session != null && ref.watch(roleProvider) == UserRole.mentor)
         const MentorApplicationsCard(),
+      if (session != null && ref.watch(roleProvider) == UserRole.mentor)
+        Card(
+            child: ListTile(
+                leading: const Icon(Icons.school_outlined),
+                title: const Text('科研指导'),
+                subtitle: const Text('整理指导经验和阶段要求'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/guidance'))),
       if (session != null &&
           session.roles.contains('student') &&
           session.roles.contains('mentor'))
@@ -784,6 +857,12 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                     child: const Text('提交验收')),
                               if (!mentor &&
                                   task.stageId == null &&
+                                  task.createdBy != null &&
+                                  task.createdBy ==
+                                      ref
+                                          .watch(sessionProvider)
+                                          .valueOrNull
+                                          ?.id &&
                                   [
                                     TaskStatus.inProgress,
                                     TaskStatus.blocked,
@@ -865,7 +944,12 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                   style: Theme.of(context)
                                       .textTheme
                                       .headlineSmall),
-                              Text('状态：${r['status']}'),
+                              Text('状态：${const {
+                                    'draft': '草稿',
+                                    'submitted': '待导师审阅',
+                                    'reviewed': '已阅',
+                                    'changes_requested': '需要修改'
+                                  }[r['status']] ?? '待处理'}'),
                               const SizedBox(height: 18),
                               for (final section in const {
                                 'done_items': '已完成',
@@ -968,8 +1052,11 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                 Card(
                                     child: ListTile(
                                         title: Text(_text(review['body'])),
-                                        subtitle:
-                                            Text(_text(review['decision'])))),
+                                        subtitle: Text(const {
+                                              'reviewed': '导师已阅',
+                                              'changes_requested': '请补充修改'
+                                            }[review['decision']] ??
+                                            '导师反馈'))),
                               if (mentor && r['status'] == 'submitted') ...[
                                 for (final decision in const {
                                   'reviewed': '发布反馈',
@@ -1014,6 +1101,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
     with WidgetsBindingObserver {
   Map<String, dynamic>? run;
   List<Map<String, dynamic>> events = [], proposals = [];
+  Map<String, String> proposalTaskTitles = {};
   String? error;
   bool busy = false;
   Timer? timer;
@@ -1056,6 +1144,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
       run = null;
       events = [];
       proposals = [];
+      proposalTaskTitles = {};
       input = null;
       targetRunId = null;
       busy = false;
@@ -1100,6 +1189,8 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
     try {
       final latest = await api.get('/agent-runs/$id');
       if (!mounted || epoch != pollEpoch || id != targetRunId) return;
+      await verifyReadableRunSources(api, latest['result']);
+      if (!mounted || epoch != pollEpoch || id != targetRunId) return;
       final progress = await api.runEvents(id);
       if (!mounted || epoch != pollEpoch || id != targetRunId) return;
       final rows = await api.list('/proposals', query: {'run_id': id});
@@ -1120,10 +1211,39 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
         }
       }
       if (!mounted || epoch != pollEpoch || id != targetRunId) return;
+      await verifyReadableRunSources(api, suggestions);
+      if (!mounted || epoch != pollEpoch || id != targetRunId) return;
+      final titles = <String, String>{};
+      void collectTaskIds(dynamic value) {
+        if (value is Map) {
+          if (value['task_id'] is String) titles[value['task_id']] = '';
+          for (final nested in value.values) {
+            collectTaskIds(nested);
+          }
+        } else if (value is List) {
+          for (final nested in value) {
+            collectTaskIds(nested);
+          }
+        }
+      }
+
+      for (final suggestion in suggestions) {
+        collectTaskIds(suggestion['payload']);
+      }
+      for (final taskId in titles.keys.toList()) {
+        final task = await api.get('/tasks/$taskId');
+        if (!mounted || epoch != pollEpoch || id != targetRunId) return;
+        final title = task['title'];
+        if (title is! String || title.trim().isEmpty) {
+          throw const ApiFailure('相关任务暂时无法读取，请重新加载后再确认建议。');
+        }
+        titles[taskId] = title;
+      }
       setState(() {
         run = latest;
         events = progress;
         proposals = suggestions;
+        proposalTaskTitles = titles;
         error = null;
       });
       if (['queued', 'running'].contains(latest['status'])) {
@@ -1137,9 +1257,11 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
             events = [];
             proposals = [];
           }
-          error = e is ApiFailure && [403, 404].contains(e.status)
-              ? '运行不存在或无权访问，请返回运行历史'
-              : e.toString();
+          error = e is ApiFailure && e.code == 'RUN_SOURCE_FORBIDDEN'
+              ? e.message
+              : e is ApiFailure && [403, 404].contains(e.status)
+                  ? '运行不存在或无权访问，请返回运行历史'
+                  : e.toString();
         });
       }
     }
@@ -1210,6 +1332,11 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
       if (!mounted || epoch != accessEpoch) return;
       ref.invalidate(reportsProvider);
       ref.invalidate(tasksProvider);
+      if (approve) {
+        ref.invalidate(reportProvider);
+        ref.invalidate(taskProvider);
+        ref.invalidate(dashboardProvider);
+      }
       await poll();
     } finally {
       if (mounted && epoch == accessEpoch) setState(() => busy = false);
@@ -1237,7 +1364,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
     final canReanalyse =
         subject?['student_id'] is String && original?['question'] is String;
     return Scaffold(
-        appBar: AppBar(title: const Text('Agent 运行详情')),
+        appBar: AppBar(title: const Text('AI 分析与建议')),
         body: ListView(padding: _pagePadding, children: [
           Text(
               run == null
@@ -1248,7 +1375,6 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
                           : '正在创建运行')
                   : '运行状态：${runStatusLabel(run!['status'])}',
               style: Theme.of(context).textTheme.headlineSmall),
-          if (run?['status'] != null) Text(runStatusLabel(run!['status'])),
           if (busy) const LinearProgressIndicator(),
           if (run?['status'] == 'queued')
             const Text('正在等待处理，可稍后从运行历史查看。若长时间未开始，请联系维护人员。'),
@@ -1266,13 +1392,18 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
             OutlinedButton(
                 onPressed: busy ? null : () => perform(context, retryRun),
                 child: const Text('重新运行')),
-          for (final event in events)
-            ListTile(
-                title: Text(event['message'] is String &&
-                        (event['message'] as String).isNotEmpty
-                    ? event['message'] as String
-                    : eventStepLabel(event['step'] ?? event['type'])),
-                subtitle: Text(eventStatusLabel(event['status']))),
+          if (events.isNotEmpty)
+            ExpansionTile(
+              title: const Text('查看处理过程'),
+              initiallyExpanded: ['queued', 'running'].contains(run?['status']),
+              children: [
+                for (final event in events)
+                  ListTile(
+                      title:
+                          Text(eventStepLabel(event['step'] ?? event['type'])),
+                      subtitle: Text(eventStatusLabel(event['status'])))
+              ],
+            ),
           if (run?['result'] is Map) AgentResultCards(run!['result']),
           if (run != null &&
               !['queued', 'running'].contains(run!['status'])) ...[
@@ -1307,7 +1438,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
                         children: [
                           Text(proposalActionLabel(p['action_type'])),
                           Text(_text(p['reason'])),
-                          ProposalContent(p),
+                          ProposalContent(p, taskTitles: proposalTaskTitles),
                           Text('状态：${proposalStatusLabel(p['status'])}'),
                           if (p['status'] == 'pending')
                             Row(children: [

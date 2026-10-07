@@ -14,10 +14,12 @@ class ResearchTask {
     this.criteria = const [],
     this.version = 1,
     this.stageId,
+    this.createdBy,
   });
 
   final String id;
   final String? stageId;
+  final String? createdBy;
   final String title;
   final String type;
   final TaskStatus status;
@@ -30,6 +32,7 @@ class ResearchTask {
   factory ResearchTask.fromJson(Map<String, dynamic> json) => ResearchTask(
         id: json['id'] as String,
         stageId: json['stage_id'] as String?,
+        createdBy: json['created_by'] as String?,
         title: json['title'] as String? ?? '',
         type: const {
               'reading': '阅读',

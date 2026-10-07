@@ -5,8 +5,9 @@ import 'models.dart';
 import 'agent_result_cards.dart';
 
 class ProposalContent extends StatelessWidget {
-  const ProposalContent(this.proposal, {super.key});
+  const ProposalContent(this.proposal, {this.taskTitles = const {}, super.key});
   final Map<String, dynamic> proposal;
+  final Map<String, String> taskTitles;
   @override
   Widget build(BuildContext context) {
     final payload =
@@ -48,7 +49,19 @@ class ProposalContent extends StatelessWidget {
             if (labels.containsKey(entry.key)) ...[
               Text(labels[entry.key]!,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
-              ...content(entry.value),
+              ...content(entry.key == 'task_id'
+                  ? taskTitles[entry.value.toString()] ?? '相关任务暂时无法读取，请重新加载'
+                  : ['due_at', 'new_due_at'].contains(entry.key)
+                      ? beijingTime(entry.value)
+                      : entry.key == 'type'
+                          ? const {
+                                'reading': '阅读',
+                                'experiment': '实验',
+                                'writing': '写作',
+                                'other': '其他'
+                              }[entry.value] ??
+                              '其他'
+                          : entry.value),
             ]
         ];
       }
@@ -62,7 +75,7 @@ class ProposalContent extends StatelessWidget {
       SourceReferences(proposal['source_refs']),
       if (proposal['execution_receipt'] != null)
         SelectableText(
-            '执行回执：${executionReceiptLabel(proposal['execution_receipt'])}'),
+            '保存结果：${executionReceiptLabel(proposal['execution_receipt'])}'),
     ]);
   }
 }

@@ -31,7 +31,8 @@ void main() {
           ]),
     ], child: const MaterialApp(home: Scaffold(body: OverviewScreen()))));
     await tester.pumpAndSettle();
-    expect(find.text('任务逾期'), findsOneWidget);
+    expect(find.text('有任务需要处理'), findsOneWidget);
+    expect(find.text('已超过截止时间，请检查进展'), findsOneWidget);
     await tester.tap(find.byTooltip('消息'));
     await tester.pumpAndSettle();
     expect(find.text('阶段审阅'), findsOneWidget);

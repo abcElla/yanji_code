@@ -9,6 +9,26 @@ import 'package:yanji_mobile/src/screens.dart';
 import 'package:yanji_mobile/src/widgets.dart';
 
 void main() {
+  test(
+      'notification list supports the deployed notifications envelope across pages',
+      () async {
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      final second = r.queryParameters['cursor'] == 'page-2';
+      h.resolve(Response(requestOptions: r, statusCode: 200, data: {
+        'code': 0,
+        'data': {
+          'notifications': [
+            {'id': second ? 'n2' : 'n1'}
+          ],
+          'next_cursor': second ? null : 'page-2'
+        },
+        'message': 'success'
+      }));
+    }));
+    expect(
+        (await api.list('/notifications')).map((n) => n['id']), ['n1', 'n2']);
+  });
   testWidgets('reschedule preview identifies affected task and new due date',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
@@ -20,9 +40,12 @@ void main() {
         ]
       },
       'source_refs': [],
+    }, taskTitles: {
+      'task-to-change': '比较垃圾分类识别方法'
     }))));
-    expect(find.text('task-to-change'), findsOneWidget);
-    expect(find.text('2026-10-09T12:00:00+08:00'), findsOneWidget);
+    expect(find.text('比较垃圾分类识别方法'), findsOneWidget);
+    expect(find.text('task-to-change'), findsNothing);
+    expect(find.textContaining('2026-10-09 12:00'), findsOneWidget);
   });
   testWidgets('failed AI retry creates a new run and keeps original input',
       (tester) async {
@@ -160,6 +183,7 @@ void main() {
               ],
             }
           },
+        '/sources/s' => {'id': 's', 'revision': 1, 'excerpt': '支持结论的原文'},
         _ => throw StateError(r.path),
       };
       h.resolve(Response(requestOptions: r, data: {'code': 0, 'data': data}));
@@ -174,6 +198,9 @@ void main() {
     ], child: const MaterialApp(home: AgentRunScreen())));
     await tester.pumpAndSettle();
     expect(find.textContaining('实际将保存的笔记内容'), findsWidgets);
+    await tester.ensureVisible(find.text('查看原文依据'));
+    await tester.tap(find.text('查看原文依据'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('支持结论的原文'), findsWidgets);
   });
 }

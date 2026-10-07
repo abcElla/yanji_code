@@ -9,6 +9,8 @@ Map<String, dynamic> experimentDraftBody(
         {required String purpose,
         required String results,
         required String reflection,
+        String? environment,
+        String? stepsText,
         String? taskId,
         String visibility = 'private',
         Map<String, dynamic>? existing}) =>
@@ -16,10 +18,21 @@ Map<String, dynamic> experimentDraftBody(
       'purpose': purpose.trim(),
       'results': results.trim(),
       'reflection': reflection.trim(),
-      'parameters': existing?['parameters'] is Map
-          ? existing!['parameters']
-          : <String, dynamic>{},
-      'steps': existing?['steps'] is List ? existing!['steps'] : <String>[],
+      'parameters': {
+        if (existing?['parameters'] is Map)
+          for (final entry in (existing!['parameters'] as Map).entries)
+            if (environment == null || entry.key != '运行环境与设置')
+              entry.key.toString(): entry.value,
+        if (environment != null && environment.trim().isNotEmpty)
+          '运行环境与设置': environment.trim(),
+      },
+      'steps': stepsText == null
+          ? (existing?['steps'] is List ? existing!['steps'] : <String>[])
+          : stepsText
+              .split('\n')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList(),
       'file_ids':
           existing?['file_ids'] is List ? existing!['file_ids'] : <String>[],
       if (existing != null) 'expected_version': existing['version'],
@@ -47,7 +60,9 @@ class _ExperimentEditorScreenState
     extends ConsumerState<ExperimentEditorScreen> {
   final purpose = TextEditingController(),
       results = TextEditingController(),
-      reflection = TextEditingController();
+      reflection = TextEditingController(),
+      environment = TextEditingController(),
+      steps = TextEditingController();
   List<Map<String, dynamic>> records = [];
   Map<String, dynamic>? record;
   String visibility = 'private';
@@ -61,7 +76,7 @@ class _ExperimentEditorScreenState
   @override
   void initState() {
     super.initState();
-    for (final c in [purpose, results, reflection]) {
+    for (final c in [purpose, results, reflection, environment, steps]) {
       c.addListener(() {
         if (!loadingFields && mounted) setState(() => dirty = true);
       });
@@ -72,7 +87,7 @@ class _ExperimentEditorScreenState
   @override
   void dispose() {
     epoch++;
-    for (final c in [purpose, results, reflection]) {
+    for (final c in [purpose, results, reflection, environment, steps]) {
       c.dispose();
     }
     super.dispose();
@@ -87,6 +102,11 @@ class _ExperimentEditorScreenState
     purpose.text = displayValue(value?['purpose']);
     results.text = displayValue(value?['results']);
     reflection.text = displayValue(value?['reflection']);
+    environment.text = value?['parameters'] is Map
+        ? displayValue(value!['parameters']['运行环境与设置'])
+        : '';
+    steps.text =
+        value?['steps'] is List ? (value!['steps'] as List).join('\n') : '';
     visibility = value?['visibility']?.toString() ?? 'private';
     dirty = false;
     conflict = false;
@@ -185,6 +205,8 @@ class _ExperimentEditorScreenState
           purpose: purpose.text,
           results: results.text,
           reflection: reflection.text,
+          environment: environment.text,
+          stepsText: steps.text,
           taskId: widget.taskId,
           visibility: visibility,
           existing: record);
@@ -324,8 +346,7 @@ class _ExperimentEditorScreenState
                   child: const Text('新建实验记录')),
             if (!readOnly || record != null) ...[
               if (record != null)
-                Text(
-                    '状态：${record!['status'] == 'confirmed' ? '已确认' : '草稿'} · 版本 ${record!['version']}'),
+                Text('状态：${record!['status'] == 'confirmed' ? '已确认' : '草稿'}'),
               const SizedBox(height: 12),
               TextField(
                   controller: purpose,
@@ -334,6 +355,27 @@ class _ExperimentEditorScreenState
                   maxLines: 2,
                   maxLength: 5000,
                   decoration: const InputDecoration(labelText: '实验目的')),
+              const SizedBox(height: 16),
+              TextField(
+                  controller: environment,
+                  readOnly: readOnly,
+                  enabled: !busy && enabled,
+                  minLines: 2,
+                  maxLines: 5,
+                  maxLength: 5000,
+                  decoration: const InputDecoration(
+                      labelText: '运行环境与设置',
+                      hintText: '写清使用的软件、数据划分和主要参数，方便以后复查。')),
+              const SizedBox(height: 16),
+              TextField(
+                  controller: steps,
+                  readOnly: readOnly,
+                  enabled: !busy && enabled,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: 20000,
+                  decoration: const InputDecoration(labelText: '操作步骤（每行一步）')),
+              const SizedBox(height: 16),
               TextField(
                   controller: results,
                   readOnly: readOnly,
@@ -341,6 +383,7 @@ class _ExperimentEditorScreenState
                   maxLines: 5,
                   maxLength: 20000,
                   decoration: const InputDecoration(labelText: '实验结果（确认前必填）')),
+              const SizedBox(height: 16),
               TextField(
                   controller: reflection,
                   readOnly: readOnly,

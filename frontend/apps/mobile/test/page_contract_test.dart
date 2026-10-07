@@ -7,6 +7,7 @@ import 'package:yanji_mobile/src/data.dart';
 import 'package:yanji_mobile/src/models.dart';
 import 'package:yanji_mobile/src/mentor_onboarding.dart';
 import 'package:yanji_mobile/src/screens.dart';
+import 'improvement_support.dart';
 
 void main() {
   testWidgets('AI uses created run_id and detail can_approve', (tester) async {
@@ -70,16 +71,46 @@ void main() {
           dueLabel: '',
           description: '')),
       roleProvider.overrideWith((ref) => UserRole.student),
+      sessionProvider.overrideWith((ref) => TestSession(ref)),
       taskProvider.overrideWith((ref, id) async => ResearchTask.fromJson({
             'id': id,
             'title': '个人任务',
             'status': 'submitted',
+            'created_by': 'student-real',
             'stage_id': null
           })),
     ], child: const MaterialApp(home: TaskDetailScreen())));
     await tester.pumpAndSettle();
     expect(find.text('完成个人任务'), findsOneWidget);
   });
+
+  for (final creator in ['mentor-real', null]) {
+    testWidgets(
+        'unstaged task is not personal without verified ownership ($creator)',
+        (tester) async {
+      await tester.pumpWidget(ProviderScope(overrides: [
+        sessionProvider.overrideWith((ref) => TestSession(ref)),
+        roleProvider.overrideWith((ref) => UserRole.student),
+        selectedTaskProvider.overrideWith((ref) => const ResearchTask(
+            id: 'assigned',
+            title: '导师任务',
+            type: '实验',
+            status: TaskStatus.inProgress,
+            dueLabel: '',
+            description: '')),
+        taskProvider.overrideWith((ref, id) async => ResearchTask.fromJson({
+              'id': id,
+              'title': '导师任务',
+              'status': 'in_progress',
+              'stage_id': null,
+              'created_by': creator
+            })),
+      ], child: const MaterialApp(home: TaskDetailScreen())));
+      await tester.pumpAndSettle();
+      expect(find.text('完成个人任务'), findsNothing);
+      expect(find.text('提交验收'), findsOneWidget);
+    });
+  }
 
   testWidgets('student can resume a blocked staged task', (tester) async {
     await tester.pumpWidget(ProviderScope(overrides: [

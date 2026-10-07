@@ -64,6 +64,9 @@ void main() {
     addTearDown(c.dispose);
     await mountPage(tester, c, const AgentRunScreen(runId: 'one'));
     expect(find.text('运行状态：分析已完成'), findsOneWidget);
+    expect(find.text('已领取任务'), findsNothing);
+    await tester.tap(find.text('查看处理过程'));
+    await tester.pumpAndSettle();
     expect(find.text('已领取任务'), findsOneWidget);
     expect(find.text('已完成'), findsOneWidget);
     expect(find.textContaining('缺少分析参数'), findsNothing);
@@ -91,7 +94,7 @@ void main() {
     }))));
     expect(find.textContaining('实验结果'), findsOneWidget);
     expect(find.textContaining('周报草稿已创建'), findsOneWidget);
-    expect(find.textContaining('report1'), findsOneWidget);
+    expect(find.textContaining('report1'), findsNothing);
     expect(find.textContaining('resource_ids'), findsNothing);
   });
   testWidgets('weekly item citations are displayed independently',
@@ -116,7 +119,9 @@ void main() {
       },
       'source_refs': []
     }))));
-    expect(find.textContaining('item-source'), findsOneWidget);
+    expect(find.textContaining('item-source'), findsNothing);
+    await tester.tap(find.text('查看原文依据'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('独立条目引用'), findsOneWidget);
   });
   testWidgets('reading note payload citations remain visible', (tester) async {
@@ -137,7 +142,9 @@ void main() {
       },
       'source_refs': []
     }))));
-    expect(find.textContaining('note-source'), findsOneWidget);
+    expect(find.textContaining('note-source'), findsNothing);
+    await tester.tap(find.text('查看原文依据'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('笔记独立引用'), findsOneWidget);
   });
 }

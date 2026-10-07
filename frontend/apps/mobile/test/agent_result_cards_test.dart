@@ -28,8 +28,10 @@ void main() {
       'limitations': ['样本不足']
     })))));
     expect(find.text('材料不足'), findsOneWidget);
+    await tester.tap(find.text('查看原文依据'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('完整引用'), findsOneWidget);
-    expect(find.textContaining('source1'), findsOneWidget);
+    expect(find.textContaining('source1'), findsNothing);
     expect(find.text('测试集结果'), findsOneWidget);
     expect(find.text('样本不足'), findsOneWidget);
   });
