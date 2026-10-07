@@ -11,6 +11,51 @@ import org.springframework.mock.env.MockEnvironment;
 
 class RetrievalTest {
   @Test
+  void paperGuideIncludesBodyEvenWhenOnlyTitleMatchesAndRemainsBounded() {
+    var embedding = mock(EmbeddingService.class);
+    var cache = mock(SearchCache.class);
+    when(embedding.model()).thenReturn("qa-model");
+    when(cache.get(anyString())).thenReturn(new SearchCache.Lookup(null, "disabled"));
+    var service = new RetrievalService(embedding, cache, new MockEnvironment());
+    var chunks = new ArrayList<Map<String, Object>>();
+    for (int i = 1; i <= 5; i++)
+      chunks.add(
+          map(
+              "id",
+              "c" + i,
+              "source_id",
+              "paper",
+              "source_revision",
+              1,
+              "chunk_id",
+              "paragraph:" + i,
+              "locator",
+              map("kind", "docx_paragraph", "paragraph", i),
+              "text",
+              i == 1 ? "Guide Method title" : "正文原文段落" + i));
+    Collections.reverse(chunks);
+    var result =
+        service.search(
+            "actor",
+            map("kind", "paper_guide"),
+            map(),
+            chunks,
+            map("query", "Guide Method", "top_k", 3, "source_kinds", List.of("paper")));
+    assertThat(list(result.get("chunks")).stream().map(c -> str(obj(c), "text")))
+        .containsExactly("Guide Method title", "正文原文段落2", "正文原文段落3");
+    assertThat(result.get("coverage_complete")).isEqualTo(false);
+    assertThat(result.get("retrieval_mode")).isEqualTo("lexical");
+    var regular =
+        service.search(
+            "actor",
+            map("kind", "research_qa"),
+            map(),
+            chunks,
+            map("query", "Guide Method", "top_k", 3));
+    assertThat(list(regular.get("chunks"))).hasSize(1);
+  }
+
+  @Test
   void vectorOnlyHitsAreReturnedAndCacheKeysChangeWithScopeAndVersions() throws Exception {
     var embedding = mock(EmbeddingService.class);
     var cache = mock(SearchCache.class);

@@ -578,6 +578,87 @@ class BackendIntegrationTest {
   }
 
   @Test
+  void largeWeeklyContextKeepsOmittedEvidenceSearchableAndSnapshotStable() throws Exception {
+    var sourceQueries = new LinkedHashMap<String, String>();
+    for (char suffix = 'a'; suffix <= 'l'; suffix++) {
+      String purpose = "budgetrecord" + suffix;
+      var record =
+          call(
+              "POST",
+              "/api/v1/experiments",
+              studentToken,
+              map("purpose", purpose, "results", "已完成"),
+              201);
+      var confirmed =
+          call(
+              "POST",
+              "/api/v1/experiments/" + str(record, "id") + "/confirm",
+              studentToken,
+              map("expected_version", 1),
+              200);
+      sourceQueries.put(str(confirmed, "source_id"), purpose);
+    }
+    var today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+    String week =
+        today
+            .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .toString();
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "weekly_report",
+                    "subject",
+                    map("student_id", student),
+                    "input",
+                    map("week_start", week)),
+                202,
+                "bounded-week"),
+            "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    var context = internal("/runs/" + run + "/context", null, 200, attempt, lease);
+    assertThat(list(context.get("confirmed_experiments"))).hasSize(10);
+    var coverage = obj(context.get("record_coverage"));
+    assertThat(num(coverage, "total_records")).isEqualTo(12);
+    assertThat(num(coverage, "omitted_records")).isEqualTo(2);
+    assertThat(coverage.get("partial")).isEqualTo(true);
+    assertThat(list(context.get("source_versions"))).hasSize(12);
+    var included =
+        list(context.get("confirmed_experiments")).stream()
+            .map(r -> str(obj(r), "source_id"))
+            .toList();
+    String omitted =
+        sourceQueries.keySet().stream()
+            .filter(s -> !included.contains(s))
+            .findFirst()
+            .orElseThrow();
+    var search =
+        internal(
+            "/runs/" + run + "/search",
+            map("query", sourceQueries.get(omitted), "top_k", 10, "source_ids", List.of(omitted)),
+            200,
+            attempt,
+            lease);
+    assertThat(list(search.get("chunks")).stream().map(c -> str(obj(c), "source_id")))
+        .contains(omitted);
+    assertThat(list(search.get("chunks")).stream().map(c -> str(obj(c), "source_id")))
+        .allMatch(omitted::equals);
+    internal(
+        "/runs/" + run + "/search",
+        map("query", "实验", "source_ids", List.of(uid())),
+        404,
+        attempt,
+        lease);
+    assertThat(internal("/runs/" + run + "/context", null, 200, attempt, lease)).isEqualTo(context);
+  }
+
+  @Test
   void revokeScopeBlocksCachedRunReplayAndCallbacks() throws Exception {
     boolean liveRedis = Boolean.getBoolean("verify.local.rag");
     if (liveRedis)
@@ -634,6 +715,181 @@ class BackendIntegrationTest {
     } finally {
       if (liveRedis) environment.getPropertySources().remove("qa-search-cache");
     }
+  }
+
+  @Test
+  void changedTaskFactsRejectOldContextAndSearch() throws Exception {
+    var task =
+        call(
+            "POST",
+            "/api/v1/tasks",
+            studentToken,
+            map("student_id", student, "title", "任务事实"),
+            201);
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "research_qa",
+                    "subject",
+                    map("student_id", student),
+                    "input",
+                    map("question", "当前任务")),
+                202,
+                "task-facts"),
+            "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    internal("/runs/" + run + "/context", null, 200, attempt, lease);
+    call(
+        "PATCH",
+        "/api/v1/tasks/" + str(task, "id"),
+        studentToken,
+        map("expected_version", 1, "title", "修改后的任务事实"),
+        200);
+    var error = internal("/runs/" + run + "/context", null, 409, attempt, lease);
+    assertThat(error.get("error_code")).isEqualTo("CONTEXT_STALE");
+    internal("/runs/" + run + "/search", map("query", "任务"), 409, attempt, lease);
+  }
+
+  @Test
+  void paperGuideSearchDoesNotMixAnotherAuthorizedPaper() throws Exception {
+    var paperIds = new ArrayList<String>();
+    var sourceIds = new ArrayList<String>();
+    for (int i = 0; i < 2; i++) {
+      String paperId = uid(), sourceId = uid(), fileId = uid();
+      paperIds.add(paperId);
+      sourceIds.add(sourceId);
+      db.insert(
+          "files",
+          map(
+              "id",
+              fileId,
+              "lab_id",
+              lab,
+              "owner_id",
+              student,
+              "client_upload_id",
+              uid(),
+              "purpose",
+              "paper",
+              "object_key",
+              "qa/" + uid(),
+              "sha256",
+              hash("fixture"),
+              "size",
+              1,
+              "mime",
+              "application/pdf",
+              "upload_status",
+              "uploaded",
+              "scan_status",
+              "clean"));
+      db.insert(
+          "papers",
+          map(
+              "id",
+              paperId,
+              "lab_id",
+              lab,
+              "owner_id",
+              student,
+              "title",
+              "Guide title",
+              "file_id",
+              fileId,
+              "visibility",
+              "private",
+              "ingest_status",
+              "ready",
+              "source_id",
+              null,
+              "version",
+              1));
+      db.insert(
+          "sources",
+          map(
+              "id",
+              sourceId,
+              "lab_id",
+              lab,
+              "owner_id",
+              student,
+              "kind",
+              "paper",
+              "entity_id",
+              paperId,
+              "visibility",
+              "private",
+              "active_revision",
+              1));
+      db.update("papers", map("id", paperId, "source_id", sourceId));
+      db.insert(
+          "source_revisions",
+          map(
+              "source_id",
+              sourceId,
+              "revision",
+              1,
+              "content_hash",
+              hash("Guide body"),
+              "locator_scheme",
+              "docx_paragraph",
+              "text_snapshot",
+              "Guide body"));
+      for (int paragraph = 1; paragraph <= 3; paragraph++)
+        db.insert(
+            "chunks",
+            map(
+                "source_id",
+                sourceId,
+                "source_revision",
+                1,
+                "chunk_id",
+                "paragraph:" + paragraph,
+                "text",
+                paragraph == 1 ? "Guide title" : "正文位置" + paragraph,
+                "locator",
+                map("kind", "docx_paragraph", "paragraph", paragraph)));
+    }
+    String run =
+        str(
+            call(
+                "POST",
+                "/api/v1/agent-runs",
+                studentToken,
+                map(
+                    "kind",
+                    "paper_guide",
+                    "subject",
+                    map("student_id", student, "paper_id", paperIds.get(0)),
+                    "input",
+                    map()),
+                202,
+                "primary-paper"),
+            "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    var result =
+        internal(
+            "/runs/" + run + "/search", map("query", "Guide", "top_k", 6), 200, attempt, lease);
+    assertThat(list(result.get("chunks"))).hasSize(3);
+    assertThat(list(result.get("chunks")).stream().map(c -> str(obj(c), "source_id")))
+        .allMatch(sourceIds.get(0)::equals);
+    assertThat(result.get("coverage_complete")).isEqualTo(true);
+    internal(
+        "/runs/" + run + "/search",
+        map("query", "Guide", "source_ids", List.of(sourceIds.get(1))),
+        404,
+        attempt,
+        lease);
+    internal("/runs/" + run + "/sources/" + sourceIds.get(1), null, 404, attempt, lease);
   }
 
   @Test

@@ -46864,6 +46864,7 @@
           "Agent 内部接口"
         ],
         "summary": "Context",
+        "description": "最多内联10条已确认实验与笔记，record_coverage披露总数、省略数量和可补读来源。其余快照来源可用search.source_ids定向检索。paper_guide快照仅包含当前文献和其已确认笔记。任务事实变化后旧快照返回409 CONTEXT_STALE。规则引用只支持要求，不能证明任务状态或日期。",
         "operationId": "context_internal_v1_runs__id__context_get",
         "parameters": [
           {
@@ -54306,6 +54307,12 @@
       },
       "SearchIn": {
         "properties": {
+          "source_ids": {
+            "type": "array",
+            "items": {"type": "string", "format": "uuid"},
+            "maxItems": 10,
+            "description": "可选：只检索当前运行快照内的指定来源，便于补读未内联的记录。快照外来源返回404。"
+          },
           "query": {
             "type": "string",
             "maxLength": 500,

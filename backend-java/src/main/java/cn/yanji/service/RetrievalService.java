@@ -29,7 +29,7 @@ public class RetrievalService {
     // Called only after live ACL, scope, lease and snapshot/version validation.
     // Include authorization scope, immutable content/index versions and model identity in the key.
     String key =
-        "yanji:search:v1:"
+        "yanji:search:v2:"
             + hash(
                 json(
                     map(
@@ -136,9 +136,36 @@ public class RetrievalService {
         }
     }
     var hits = new ArrayList<Map<String, Object>>();
-    for (var c : ranked.subList(0, Math.min(top, ranked.size()))) {
+    var selected = new LinkedHashMap<String, Map<String, Object>>();
+    boolean paperCoverage =
+        eq(run.get("kind"), "paper_guide")
+            && (list(query.get("source_kinds")).isEmpty()
+                || list(query.get("source_kinds")).equals(List.of("paper")));
+    if (paperCoverage) {
+      // Include opening body positions even when a generic guide query only matches the title.
+      // These are coverage samples, not assertions that the whole paper has been read.
+      eligible.stream()
+          .sorted(
+              Comparator.<Map<String, Object>>comparingInt(
+                      c -> {
+                        var locator = obj(c.get("locator"));
+                        Object position =
+                            locator.getOrDefault("page", locator.getOrDefault("paragraph", 0));
+                        return position instanceof Number n ? n.intValue() : 0;
+                      })
+                  .thenComparing(c -> str(c, "chunk_id")))
+          .limit(Math.min(3, top))
+          .forEach(c -> selected.put(str(c, "id"), c));
+    }
+    for (var c : ranked) {
+      if (selected.size() >= top) break;
+      selected.putIfAbsent(str(c, "id"), c);
+    }
+    for (var c : selected.values()) {
       var hit = pick(c, "source_id", "source_revision", "chunk_id", "text", "locator");
-      hit.put("score", scores.get(str(c, "id")));
+      hit.put("score", scores.getOrDefault(str(c, "id"), 0.0));
+      hit.put(
+          "selection_basis", paperCoverage ? "paper_coverage_and_relevance" : "query_relevance");
       hits.add(hit);
     }
     var result =
@@ -153,6 +180,10 @@ public class RetrievalService {
             indexed,
             "eligible_chunks",
             eligible.size(),
+            "returned_chunks",
+            hits.size(),
+            "coverage_complete",
+            paperCoverage && !eligible.isEmpty() && hits.size() == eligible.size(),
             "cache_status",
             cached.status());
     if (fallback == null && !cached.status().equals("unavailable")) cache.put(key, result);

@@ -215,6 +215,16 @@ public class InternalAgentService {
             "SOURCE_STALE",
             "上下文来源已变化");
       }
+      for (Object raw : list(existing.get("business_versions"))) {
+        var version = obj(raw);
+        if (!eq(version.get("type"), "task")) continue;
+        var task = db.get("tasks", str(version, "id"));
+        require(
+            task != null && eq(task.get("version"), version.get("version")),
+            409,
+            "CONTEXT_STALE",
+            "任务事实已变化，请创建新的运行");
+      }
       return saved;
     }
     var tasks =
@@ -231,6 +241,15 @@ public class InternalAgentService {
         db.query("sources", "WHERE lab_id=? AND revoked_at IS NULL", run.get("lab_id")).stream()
             .filter(s -> visibleSource(run, actor, s))
             .filter(s -> stageId == null || stageSource(s, stageId, run))
+            .filter(
+                s -> {
+                  if (!eq(run.get("kind"), "paper_guide")) return true;
+                  String paperId = str(obj(run.get("subject")), "paper_id");
+                  if (eq(s.get("kind"), "paper")) return eq(s.get("entity_id"), paperId);
+                  if (!Set.of("note", "reading_note").contains(str(s, "kind"))) return false;
+                  var note = db.get("reading_notes", str(s, "entity_id"));
+                  return note != null && eq(note.get("paper_id"), paperId);
+                })
             .sorted(Comparator.comparing(s -> str(s, "id")))
             .toList();
     Instant start = null, end = null;
@@ -284,15 +303,48 @@ public class InternalAgentService {
       }
       relevant.add(s);
     }
+    String primaryPaper = str(obj(run.get("subject")), "paper_id");
     relevant.sort(
         Comparator.<Map<String, Object>, Boolean>comparing(
+                s -> !(eq(s.get("kind"), "paper") && eq(s.get("entity_id"), primaryPaper)))
+            .thenComparing(
                 s -> !Set.of("rule", "experiment", "note", "reading_note").contains(str(s, "kind")))
             .thenComparing(s -> str(s, "id")));
+    int totalRecords = experiments.size() + notes.size();
+    int totalSources = relevant.size();
     relevant = new ArrayList<>(relevant.subList(0, Math.min(200, relevant.size())));
     Set<String> ids = new HashSet<>();
     relevant.forEach(s -> ids.add(str(s, "id")));
     experiments.removeIf(e -> !ids.contains(str(e, "source_id")));
     notes.removeIf(e -> !ids.contains(str(e, "source_id")));
+    var coverage = ContextRecords.select(experiments, notes);
+    int excluded = totalRecords - experiments.size() - notes.size();
+    coverage.put("total_records", totalRecords);
+    coverage.put("omitted_records", totalRecords - num(coverage, "included_records"));
+    coverage.put("partial", totalRecords > num(coverage, "included_records"));
+    coverage.put("excluded_by_source_limit", excluded);
+    coverage.put("omitted_records_searchable", excluded == 0);
+    coverage.put("source_scope_truncated", totalSources > relevant.size());
+    var inlineIds = new HashSet<>(list(coverage.remove("selected_ids")));
+    coverage.put(
+        "omitted_sources",
+        relevant.stream()
+            .filter(s -> Set.of("experiment", "note", "reading_note").contains(str(s, "kind")))
+            .filter(s -> !inlineIds.contains(s.get("id")))
+            .map(
+                s ->
+                    map(
+                        "source_id",
+                        s.get("id"),
+                        "source_revision",
+                        s.get("active_revision"),
+                        "kind",
+                        s.get("kind"),
+                        "record_id",
+                        s.get("entity_id")))
+            .toList());
+    experiments.removeIf(e -> !inlineIds.contains(e.get("source_id")));
+    notes.removeIf(e -> !inlineIds.contains(e.get("source_id")));
     var sourceVersions =
         relevant.stream()
             .map(s -> map("source_id", s.get("id"), "revision", s.get("active_revision")))
@@ -355,6 +407,13 @@ public class InternalAgentService {
             experiments,
             "confirmed_notes",
             notes,
+            "record_coverage",
+            coverage,
+            "evidence_policy",
+            map(
+                "task_facts_basis", "tasks_and_business_versions",
+                "rule_sources_support", "requirements_only",
+                "partial_records_require_disclosure", true),
             "existing_report_version",
             report == null ? 0 : report.get("version"),
             "source_versions",
@@ -362,7 +421,13 @@ public class InternalAgentService {
             "business_versions",
             business,
             "limits",
-            map("search_top_k", 10, "max_proposals", 20),
+            map(
+                "search_top_k",
+                10,
+                "max_proposals",
+                20,
+                "max_inline_records",
+                ContextRecords.LIMIT),
             "stage",
             stage == null
                 ? null
@@ -589,9 +654,24 @@ public class InternalAgentService {
             "阶段不在当前范围");
       }
       var eligible = new ArrayList<Map<String, Object>>();
+      var sourceIds = list(b.get("source_ids"));
+      for (Object sourceId : sourceIds)
+        require(
+            list(c.get("source_versions")).stream()
+                .anyMatch(v -> eq(obj(v).get("source_id"), sourceId)),
+            404,
+            "NOT_FOUND",
+            "来源不在当前运行快照中");
       for (Object raw : list(c.get("source_versions"))) {
         var sv = obj(raw);
+        if (!sourceIds.isEmpty() && !sourceIds.contains(sv.get("source_id"))) continue;
         var s = db.get("sources", str(sv, "source_id"));
+        // A guide must not mistake another authorized paper for its subject paper.
+        if (eq(r.get("kind"), "paper_guide")) {
+          String paperId = str(obj(r.get("subject")), "paper_id");
+          if (eq(s.get("kind"), "paper") && !eq(s.get("entity_id"), paperId)) continue;
+          if (list(b.get("source_kinds")).isEmpty() && !eq(s.get("kind"), "paper")) continue;
+        }
         if (!list(b.get("source_kinds")).isEmpty()
             && !list(b.get("source_kinds")).contains(s.get("kind"))) continue;
         if (stage != null && !stageSource(s, stage, r)) continue;
