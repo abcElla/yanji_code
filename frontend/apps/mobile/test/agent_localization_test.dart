@@ -8,6 +8,20 @@ import 'package:yanji_mobile/src/widgets.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets('an independent note is not displayed as a failed task lookup',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: ProposalContent({
+      'payload': {
+        'paper_id': 'paper',
+        'task_id': null,
+        'claims': ['原文摘录']
+      }
+    }))));
+    expect(find.text('未关联任务'), findsOneWidget);
+    expect(find.textContaining('相关任务暂时无法读取'), findsNothing);
+  });
   testWidgets('history uses Beijing time and safely handles unknown dates',
       (tester) async {
     final api = ApiClient('http://localhost');

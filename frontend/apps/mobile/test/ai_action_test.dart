@@ -39,6 +39,7 @@ void main() {
                     kind: mentor ? 'risk_brief' : 'research_qa',
                     stageId: 'stage-real',
                     paperId: 'paper-real',
+                    reportId: mentor ? 'report-real' : null,
                     question: '核对材料',
                     action: '开始分析'))),
         GoRoute(
@@ -61,8 +62,11 @@ void main() {
         'stage_id': 'stage-real',
         'paper_id': 'paper-real'
       });
-      expect(writes.single.data['input'],
-          mentor ? {'horizon_days': 7} : {'question': '核对材料'});
+      expect(
+          writes.single.data['input'],
+          mentor
+              ? {'horizon_days': 7, 'report_id': 'report-real'}
+              : {'question': '核对材料'});
       await tapText(tester, '返回分析');
       expect(find.text('材料不足，请补充后重新分析'), findsOneWidget);
       container.read(selectedStudentProvider.notifier).state = 'different';

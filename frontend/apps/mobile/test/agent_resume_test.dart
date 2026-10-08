@@ -42,6 +42,9 @@ void main() {
         container: container,
         child: const MaterialApp(home: AgentRunScreen(runId: 'live'))));
     await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('正在加载运行'), findsOneWidget);
+    expect(find.text('请返回对应功能重新分析。'), findsNothing);
+    expect(find.text('运行状态：状态暂不支持'), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump(const Duration(milliseconds: 50));

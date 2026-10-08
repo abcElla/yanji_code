@@ -6,6 +6,30 @@ import 'package:yanji_mobile/src/paper_reader.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets(
+      'mentor reads full note as text without an inner editing viewport',
+      (tester) async {
+    final api = ApiClient('http://localhost');
+    final lines = List.generate(12, (i) => '第${i + 1}项阅读结论：核对条件，保留未知事项。');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      resolveData(r, h, {
+        'id': 'note',
+        'paper_id': 'paper',
+        'version': 2,
+        'status': 'confirmed',
+        'claims': lines,
+        'questions': ['真实功率如何确认？'],
+        'source_refs': []
+      });
+    }));
+    final container = testContainer(api, mentor: true);
+    addTearDown(container.dispose);
+    await mountPage(tester, container,
+        const ReadingNoteScreen(paperId: 'paper', noteId: 'note'));
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text(lines.join('\n')), findsOneWidget);
+    expect(find.text('保存阅读笔记'), findsNothing);
+  });
   testWidgets('paper reader follows notes cursor and keeps earlier notes',
       (tester) async {
     final api = ApiClient('http://localhost');

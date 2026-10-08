@@ -51,7 +51,9 @@ class ProposalContent extends StatelessWidget {
               Text(labels[entry.key]!,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               ...content(entry.key == 'task_id'
-                  ? taskTitles[entry.value.toString()] ?? '相关任务暂时无法读取，请重新加载'
+                  ? entry.value == null
+                      ? '未关联任务'
+                      : taskTitles[entry.value.toString()] ?? '相关任务暂时无法读取，请重新加载'
                   : ['due_at', 'new_due_at'].contains(entry.key)
                       ? beijingTime(entry.value)
                       : entry.key == 'type'

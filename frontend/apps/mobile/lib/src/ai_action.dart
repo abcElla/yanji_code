@@ -12,13 +12,14 @@ class AiActionPanel extends ConsumerStatefulWidget {
       required this.kind,
       this.stageId,
       this.paperId,
+      this.reportId,
       this.question,
       this.description = '结合已保存的任务、记录和材料分析。建议需要你核对后确认。',
       this.enabled = true,
       this.action = '开始分析',
       super.key});
   final String title, kind, action;
-  final String? stageId, paperId, question;
+  final String? stageId, paperId, reportId, question;
   final String description;
   final bool enabled;
   @override
@@ -57,6 +58,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stageId != widget.stageId ||
         oldWidget.paperId != widget.paperId ||
+        oldWidget.reportId != widget.reportId ||
         oldWidget.question != widget.question ||
         oldWidget.kind != widget.kind) {
       epoch++;
@@ -92,7 +94,10 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
             if (widget.paperId != null) 'paper_id': widget.paperId
           },
           'input': widget.kind == 'risk_brief'
-              ? {'horizon_days': 7}
+              ? {
+                  'horizon_days': 7,
+                  if (widget.reportId != null) 'report_id': widget.reportId
+                }
               : widget.kind == 'weekly_report'
                   ? {'week_start': currentWeek()}
                   : widget.kind == 'paper_guide'

@@ -446,34 +446,44 @@ class _ReadingNoteScreenState extends ConsumerState<ReadingNoteScreen> {
                 title: record?['status'] == 'confirmed' ? '已确认的阅读记录' : '整理阅读收获',
                 icon: Icons.edit_note,
                 color: ResearchDesign.blue,
-                child: const Text('结论与问题分别记录，每行一条。保存后核对，再确认供周报与 AI 使用。')),
+                child: Text(readOnly
+                    ? '这是学生保存的阅读结论与待解问题。你可以对照原文查看，再用 AI 检查理解是否有遗漏。'
+                    : '结论与问题分别记录，每行一条。保存后核对，再确认供周报与 AI 使用。')),
             ResearchPanel(
                 title: '重点结论',
                 icon: Icons.lightbulb_outline,
                 color: ResearchDesign.teal,
-                child: TextField(
-                    key: const ValueKey('note-claims'),
-                    controller: claims,
-                    enabled: enabled,
-                    readOnly: readOnly,
-                    minLines: 3,
-                    maxLines: 8,
-                    maxLength: 20000,
-                    decoration: const InputDecoration(
-                        labelText: '阅读结论', hintText: '写下方法、结果和适用条件，每行一条'))),
+                child: readOnly
+                    ? Text(claims.text.isEmpty ? '暂未填写阅读结论。' : claims.text,
+                        style: const TextStyle(height: 1.7))
+                    : TextField(
+                        key: const ValueKey('note-claims'),
+                        controller: claims,
+                        enabled: enabled,
+                        readOnly: readOnly,
+                        minLines: 3,
+                        maxLines: 8,
+                        maxLength: 20000,
+                        decoration: const InputDecoration(
+                            labelText: '阅读结论', hintText: '写下方法、结果和适用条件，每行一条'))),
             ResearchPanel(
                 title: '待解问题',
                 icon: Icons.help_outline,
                 color: ResearchDesign.orange,
-                child: TextField(
-                    controller: questions,
-                    enabled: enabled,
-                    readOnly: readOnly,
-                    minLines: 2,
-                    maxLines: 6,
-                    maxLength: 20000,
-                    decoration: const InputDecoration(
-                        labelText: '还有哪些疑问', hintText: '记录需要继续查证或向导师请教的问题'))),
+                child: readOnly
+                    ? Text(
+                        questions.text.isEmpty ? '暂未记录待解问题。' : questions.text,
+                        style: const TextStyle(height: 1.7))
+                    : TextField(
+                        controller: questions,
+                        enabled: enabled,
+                        readOnly: readOnly,
+                        minLines: 2,
+                        maxLines: 6,
+                        maxLength: 20000,
+                        decoration: const InputDecoration(
+                            labelText: '还有哪些疑问',
+                            hintText: '记录需要继续查证或向导师请教的问题'))),
             if (objectRows(record?['source_refs']).isNotEmpty)
               ResearchPanel(
                   title: '原文依据',

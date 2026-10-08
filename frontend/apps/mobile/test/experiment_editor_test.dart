@@ -7,6 +7,35 @@ import 'package:yanji_mobile/src/data.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets('saved steps keep existing numbering without duplicate prefixes',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: ExperimentSavedSummary(record: {
+      'steps': ['1. 核对单位', '2、计算费用', '比较结果'],
+    }))));
+    expect(find.text('1. 核对单位'), findsOneWidget);
+    expect(find.text('2、计算费用'), findsOneWidget);
+    expect(find.text('3. 比较结果'), findsOneWidget);
+    expect(find.textContaining('1. 1.'), findsNothing);
+  });
+  testWidgets('saved record presents parameters and steps without raw JSON',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: ExperimentSavedSummary(record: {
+      'parameters': {'随机种子': 42, '运行环境与设置': '功率8瓦'},
+      'steps': ['核对单位', '计算费用'],
+      'file_ids': ['private-file-id']
+    }))));
+    expect(find.text('随机种子：42'), findsOneWidget);
+    expect(find.text('运行环境与设置：功率8瓦'), findsOneWidget);
+    expect(find.text('1. 核对单位'), findsOneWidget);
+    expect(find.text('2. 计算费用'), findsOneWidget);
+    expect(find.text('已关联 1 个文件'), findsOneWidget);
+    expect(find.textContaining('private-file-id'), findsNothing);
+    expect(find.textContaining('{"'), findsNothing);
+  });
   test('experiment settings can be recorded without losing previous parameters',
       () {
     final body = experimentDraftBody(

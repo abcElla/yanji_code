@@ -10,6 +10,162 @@ import 'package:yanji_mobile/src/screens.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets('task submission attaches confirmed shared experiment results',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = ApiClient('http://localhost');
+    Map<String, dynamic>? submitted;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      dynamic data;
+      if (r.path == '/experiments') {
+        expect(r.queryParameters['task_id'], 'task');
+        data = {
+          'experiments': [
+            {'id': 'record', 'status': 'confirmed', 'visibility': 'mentors'}
+          ]
+        };
+      } else if (r.path == '/experiments/record') {
+        data = {
+          'status': 'confirmed',
+          'visibility': 'mentors',
+          'task_id': 'task',
+          'purpose': '核对台灯费用',
+          'results': '理论费用差为0.288元。',
+          'source_id': 'source',
+          'source_revision': 2
+        };
+      } else if (r.path == '/tasks/task/transition') {
+        submitted = Map<String, dynamic>.from(r.data as Map);
+        data = {};
+      } else {
+        throw StateError(r.path);
+      }
+      h.resolve(Response(
+          requestOptions: r, statusCode: 200, data: {'code': 0, 'data': data}));
+    }));
+    await tester.pumpWidget(ProviderScope(overrides: [
+      apiClientProvider.overrideWithValue(api),
+      roleProvider.overrideWith((ref) => UserRole.student),
+      selectedTaskProvider.overrideWith((ref) => const ResearchTask(
+          id: 'task',
+          title: '台灯计算',
+          type: '实验',
+          status: TaskStatus.inProgress,
+          dueLabel: '',
+          description: '')),
+      taskProvider.overrideWith((ref, id) async => ResearchTask.fromJson({
+            'id': id,
+            'title': '台灯计算',
+            'type': 'experiment',
+            'status': 'in_progress',
+            'stage_id': 'stage',
+            'version': 4
+          })),
+    ], child: const MaterialApp(home: TaskDetailScreen())));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('提交验收'));
+    await tester.tap(find.text('提交验收'));
+    await tester.pumpAndSettle();
+    expect(find.text('核对台灯费用'), findsOneWidget);
+    await tester.tap(find.text('确认提交'));
+    await tester.pumpAndSettle();
+    expect(submitted?['evidence_refs'], [
+      {
+        'source_id': 'source',
+        'source_revision': 2,
+        'chunk_id': null,
+        'locator': {'kind': 'record_field', 'field': 'results'},
+        'quote': '理论费用差为0.288元。'
+      }
+    ]);
+    expect(submitted?['expected_version'], 4);
+  });
+  testWidgets('task shows student difficulty and mentor return comments',
+      (tester) async {
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      expect(r.path, '/tasks/task/events');
+      h.resolve(Response(requestOptions: r, statusCode: 200, data: {
+        'code': 0,
+        'data': {
+          'events': [
+            {
+              'from_status': 'blocked',
+              'to_status': 'blocked',
+              'comment': '导师确认新的截止时间'
+            },
+            {'to_status': 'blocked', 'comment': '学校实际电价尚未确认'},
+            {'to_status': 'in_progress', 'comment': '请补充单位换算过程'}
+          ]
+        }
+      }));
+    }));
+    await tester.pumpWidget(ProviderScope(overrides: [
+      apiClientProvider.overrideWithValue(api),
+      sessionProvider.overrideWith((ref) => TestSession(ref)),
+      selectedTaskProvider.overrideWith((ref) => const ResearchTask(
+          id: 'task',
+          title: '台灯估算',
+          type: '实验',
+          status: TaskStatus.inProgress,
+          dueLabel: '',
+          description: '')),
+      taskProvider.overrideWith((ref, id) async => ResearchTask.fromJson(
+          {'id': id, 'title': '台灯估算', 'status': 'in_progress'})),
+    ], child: const MaterialApp(home: TaskDetailScreen())));
+    await tester.pumpAndSettle();
+    expect(find.text('学校实际电价尚未确认'), findsOneWidget);
+    expect(find.text('调整安排'), findsOneWidget);
+    expect(find.text('请补充单位换算过程'), findsOneWidget);
+    expect(find.text('遇到困难'), findsWidgets);
+  });
+  for (final mentor in [false, true]) {
+    testWidgets('task difficulty and return keep a real reason ($mentor)',
+        (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final api = ApiClient('http://localhost');
+      Map<String, dynamic>? written;
+      api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+        written = Map<String, dynamic>.from(r.data as Map);
+        h.resolve(Response(
+            requestOptions: r,
+            statusCode: 200,
+            data: {'code': 0, 'message': 'success', 'data': {}}));
+      }));
+      await tester.pumpWidget(ProviderScope(overrides: [
+        apiClientProvider.overrideWithValue(api),
+        selectedTaskProvider.overrideWith((ref) => const ResearchTask(
+            id: 'task',
+            title: '台灯估算',
+            type: '实验',
+            status: TaskStatus.inProgress,
+            dueLabel: '',
+            description: '')),
+        roleProvider
+            .overrideWith((ref) => mentor ? UserRole.mentor : UserRole.student),
+        taskProvider.overrideWith((ref, id) async => ResearchTask.fromJson({
+              'id': id,
+              'title': '台灯估算',
+              'status': mentor ? 'submitted' : 'in_progress',
+              'stage_id': 'stage',
+              'version': 7
+            })),
+      ], child: const MaterialApp(home: TaskDetailScreen())));
+      await tester.pumpAndSettle();
+      final action = mentor ? '退回补充' : '遇到困难';
+      expect(find.text(action), findsOneWidget);
+      await tester.ensureVisible(find.text(action));
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '计算复核步骤还需要说明');
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(written?['to_status'], mentor ? 'in_progress' : 'blocked');
+      expect(written?['expected_version'], 7);
+      expect(written?['comment'], '计算复核步骤还需要说明');
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
   testWidgets('AI uses created run_id and detail can_approve', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final api = ApiClient('http://localhost');

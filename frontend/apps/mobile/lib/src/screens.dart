@@ -1191,14 +1191,99 @@ class TaskDetailScreen extends ConsumerStatefulWidget {
 
 class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   bool busy = false;
-  Future<void> transition(ResearchTask task, String status) async {
+  Future<void> transition(ResearchTask task, String status,
+      {String? comment, List<Map<String, dynamic>>? evidenceRefs}) async {
     setState(() => busy = true);
     try {
-      await ref.read(apiClientProvider).write('/tasks/${task.id}/transition',
-          {'expected_version': task.version, 'to_status': status});
+      await ref.read(apiClientProvider).write('/tasks/${task.id}/transition', {
+        'expected_version': task.version,
+        'to_status': status,
+        if (comment != null) 'comment': comment,
+        if (evidenceRefs != null) 'evidence_refs': evidenceRefs,
+      });
       ref.invalidate(taskProvider(task.id));
+      ref.invalidate(taskEventsProvider(task.id));
       ref.invalidate(tasksProvider);
       ref.invalidate(dashboardProvider);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> explainTransition(BuildContext context, ResearchTask task,
+      String status, String title) async {
+    final comment = await askText(context, title, lines: 4);
+    if (comment == null || !context.mounted) return;
+    await perform(context, () => transition(task, status, comment: comment));
+  }
+
+  Future<void> submitForReview(ResearchTask task) async {
+    if (busy) return;
+    if (task.stageId == null) return transition(task, 'submitted');
+    setState(() => busy = true);
+    try {
+      final api = ref.read(apiClientProvider);
+      final records =
+          await api.list('/experiments', query: {'task_id': task.id});
+      final refs = <Map<String, dynamic>>[];
+      final titles = <String>[];
+      for (final record in records) {
+        if (record['status'] != 'confirmed' ||
+            record['visibility'] == 'private') {
+          continue;
+        }
+        final detail = await api.get('/experiments/${record['id']}');
+        final results = detail['results']?.toString().trim() ?? '';
+        if (detail['task_id'] != task.id ||
+            detail['status'] != 'confirmed' ||
+            detail['visibility'] == 'private' ||
+            detail['source_id'] == null ||
+            detail['source_revision'] == null ||
+            results.isEmpty) {
+          continue;
+        }
+        refs.add({
+          'source_id': detail['source_id'],
+          'source_revision': detail['source_revision'],
+          'chunk_id': null,
+          'locator': {'kind': 'record_field', 'field': 'results'},
+          'quote': String.fromCharCodes(results.runes.take(240)),
+        });
+        titles.add(detail['purpose']?.toString() ?? '已确认实验记录');
+      }
+      if (!mounted) return;
+      if (refs.isEmpty && task.type == '实验') {
+        throw const ApiFailure('请先保存并确认这项任务的实验记录，选择向导师共享后再提交验收。');
+      }
+      if (refs.isNotEmpty) {
+        final accepted = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+                  title: const Text('提交任务成果'),
+                  content: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        const Text('这次会把下面的已确认记录提交给导师，作为验收依据。'),
+                        const SizedBox(height: 12),
+                        for (final title in titles)
+                          Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(title)),
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('再看看')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('确认提交'))
+                  ],
+                ));
+        if (accepted != true || !mounted) return;
+      }
+      await transition(task, 'submitted', evidenceRefs: refs);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1280,6 +1365,71 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                       ])),
                               if (task.blockingReason != null)
                                 Text(task.blockingReason!),
+                              RemoteView(
+                                value: ref.watch(taskEventsProvider(id)),
+                                retry: () =>
+                                    ref.invalidate(taskEventsProvider(id)),
+                                builder: (events) {
+                                  final comments = events
+                                      .where((e) =>
+                                          (e['comment']?.toString().trim() ??
+                                                  '')
+                                              .isNotEmpty)
+                                      .toList();
+                                  if (comments.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return ResearchPanel(
+                                    title: '任务沟通记录',
+                                    icon: Icons.forum_outlined,
+                                    color: ResearchDesign.teal,
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          for (final event in comments)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  bottom: 12),
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                        event['from_status'] ==
+                                                                event[
+                                                                    'to_status']
+                                                            ? '调整安排'
+                                                            : switch (event[
+                                                                'to_status']) {
+                                                                'blocked' =>
+                                                                  '遇到困难',
+                                                                'in_progress' =>
+                                                                  event['from_status'] ==
+                                                                          'submitted'
+                                                                      ? '导师退回补充'
+                                                                      : '开始或恢复任务',
+                                                                'completed' =>
+                                                                  '任务完成',
+                                                                'submitted' =>
+                                                                  '提交验收',
+                                                                _ => '任务更新',
+                                                              },
+                                                        style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color:
+                                                                ResearchDesign
+                                                                    .teal)),
+                                                    const SizedBox(height: 4),
+                                                    Text(event['comment']
+                                                        .toString()),
+                                                  ]),
+                                            ),
+                                        ]),
+                                  );
+                                },
+                              ),
                               if (!mentor &&
                                   [TaskStatus.todo, TaskStatus.blocked]
                                       .contains(task.status))
@@ -1299,11 +1449,19 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                 FilledButton(
                                     onPressed: busy
                                         ? null
-                                        : () => perform(
-                                            context,
-                                            () =>
-                                                transition(task, 'submitted')),
+                                        : () => perform(context,
+                                            () => submitForReview(task)),
                                     child: const Text('提交验收')),
+                              if (!mentor &&
+                                  [TaskStatus.todo, TaskStatus.inProgress]
+                                      .contains(task.status))
+                                OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () => explainTransition(context, task,
+                                            'blocked', '遇到了什么困难？'),
+                                    icon: const Icon(Icons.help_outline),
+                                    label: const Text('遇到困难')),
                               if (!mentor &&
                                   task.stageId == null &&
                                   task.createdBy != null &&
@@ -1333,6 +1491,14 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                             () =>
                                                 transition(task, 'completed')),
                                     child: const Text('验收通过')),
+                              if (mentor && task.status == TaskStatus.submitted)
+                                OutlinedButton.icon(
+                                    onPressed: busy
+                                        ? null
+                                        : () => explainTransition(context, task,
+                                            'in_progress', '请说明需要补充的内容'),
+                                    icon: const Icon(Icons.edit_note),
+                                    label: const Text('退回补充')),
                               if (task.status != TaskStatus.unsupported)
                                 OutlinedButton.icon(
                                     onPressed: busy
@@ -1424,6 +1590,10 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                             AiActionPanel(
                                 title: mentor ? 'AI 反馈建议' : 'AI 周报草稿',
                                 kind: mentor ? 'risk_brief' : 'weekly_report',
+                                reportId: mentor ? id : null,
+                                enabled: !mentor ||
+                                    ['submitted', 'changes_requested']
+                                        .contains(r['status']),
                                 description: mentor
                                     ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
                                     : '基于已确认的实验、笔记和任务提炼事实。请检查引用后，在分析详情中确认草稿建议。',
@@ -1585,11 +1755,18 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                                   ? null
                                                   : () => perform(context,
                                                           () async {
-                                                        final body =
-                                                            await askText(
-                                                                context,
-                                                                decision.value,
-                                                                lines: 4);
+                                                        final body = await askText(
+                                                            context,
+                                                            decision.value,
+                                                            initial: r['review_draft']
+                                                                    is Map
+                                                                ? (r['review_draft']
+                                                                            [
+                                                                            'body']
+                                                                        ?.toString() ??
+                                                                    '')
+                                                                : '',
+                                                            lines: 4);
                                                         if (body != null &&
                                                             ref.read(
                                                                     selectedReportProvider) ==
@@ -1895,7 +2072,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
         appBar: AppBar(title: const Text('AI 分析与建议')),
         body: ListView(padding: _pagePadding, children: [
           Text(
-              run == null
+              run?['status'] == null
                   ? (error != null
                       ? '运行未加载'
                       : targetRunId != null
@@ -1933,7 +2110,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
               ],
             ),
           if (run?['result'] is Map) AgentResultCards(run!['result']),
-          if (run != null &&
+          if (run?['status'] != null &&
               !['queued', 'running'].contains(run!['status'])) ...[
             if (canReanalyse)
               OutlinedButton(
@@ -1971,6 +2148,19 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
                           Text(_text(p['reason'])),
                           ProposalContent(p, taskTitles: proposalTaskTitles),
                           Text('状态：${proposalStatusLabel(p['status'])}'),
+                          if (p['status'] == 'pending' &&
+                              p['can_approve'] != true)
+                            Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 8),
+                                child: Text(
+                                    ref.watch(roleProvider) ==
+                                                UserRole.mentor &&
+                                            p['action_type'] ==
+                                                'reading_note.draft'
+                                        ? '阅读笔记由学生本人确认。你可以先查看导读，和学生讨论这些内容。'
+                                        : '这条建议目前不能确认，请核对当前账号和材料是否仍可使用。',
+                                    style: const TextStyle(height: 1.6))),
                           if (p['status'] == 'pending')
                             Row(children: [
                               Expanded(

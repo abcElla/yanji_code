@@ -173,6 +173,7 @@ class ApiClient {
       {Map<String, dynamic>? query}) async {
     final collection = const {
           '/tasks': 'tasks',
+          '/experiments': 'experiments',
           '/students': 'students',
           '/papers': 'papers',
           '/theses': 'items',
@@ -513,6 +514,13 @@ final taskProvider =
   }
   return ResearchTask.fromJson(
       await ref.watch(apiClientProvider).get('/tasks/$id'));
+});
+final taskEventsProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String>((ref, id) async {
+  if (ref.watch(sessionProvider).valueOrNull?.collaborationEnabled != true) {
+    return [];
+  }
+  return ref.watch(apiClientProvider).list('/tasks/$id/events');
 });
 final reportProvider =
     FutureProvider.family<Map<String, dynamic>, String>((ref, id) async {

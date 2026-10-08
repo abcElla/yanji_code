@@ -47,6 +47,60 @@ bool canConfirmExperiment(Map<String, dynamic>? record,
     record?['results'] is String &&
     (record!['results'] as String).trim().isNotEmpty;
 
+class ExperimentSavedSummary extends StatelessWidget {
+  const ExperimentSavedSummary({required this.record, super.key});
+  final Map<String, dynamic> record;
+
+  String readable(Object? value) {
+    if (value == null) return '未填写';
+    if (value is Map) {
+      return value.entries
+          .map((entry) => '${entry.key}：${readable(entry.value)}')
+          .join('\n');
+    }
+    if (value is List) return value.map(readable).join('、');
+    return value.toString();
+  }
+
+  String readableStep(Object? value, int index) {
+    final text = readable(value).trim();
+    return RegExp(r'^\d+\s*[.、．)）]').hasMatch(text)
+        ? text
+        : '${index + 1}. $text';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parameters = record['parameters'];
+    final steps = record['steps'];
+    final files = record['file_ids'];
+    return ResearchPanel(
+        title: '已保存的记录内容',
+        icon: Icons.fact_check_outlined,
+        color: ResearchDesign.teal,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (parameters is Map && parameters.isNotEmpty) ...[
+            const Text('环境与参数', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            for (final entry in parameters.entries)
+              Text('${entry.key}：${readable(entry.value)}'),
+            const SizedBox(height: 12),
+          ],
+          if (steps is List && steps.isNotEmpty) ...[
+            const Text('操作步骤', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            for (var index = 0; index < steps.length; index++)
+              Text(readableStep(steps[index], index)),
+            const SizedBox(height: 12),
+          ],
+          Text(files is List && files.isNotEmpty
+              ? '已关联 ${files.length} 个文件'
+              : '尚未关联附件'),
+        ]));
+  }
+}
+
 class ExperimentEditorScreen extends ConsumerStatefulWidget {
   const ExperimentEditorScreen(
       {required this.taskId, this.studentId, this.stageId, super.key});
@@ -445,11 +499,7 @@ class _ExperimentEditorScreenState
                 Text(
                     '可见范围：${visibility == 'private' ? '仅自己' : visibility == 'mentors' ? '导师' : '实验室'}（保留原设置）'),
               const Text('仅自己保存的记录不会自动共享；选择向导师共享后，导师可查看已确认的记录。'),
-              if (record != null) ...[
-                Text('参数：${displayValue(record!['parameters'])}'),
-                Text('步骤：${displayValue(record!['steps'])}'),
-                Text('关联文件：${displayValue(record!['file_ids'])}')
-              ],
+              if (record != null) ExperimentSavedSummary(record: record!),
               if (!readOnly) ...[
                 FilledButton(
                     onPressed: busy ||
