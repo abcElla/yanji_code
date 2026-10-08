@@ -83,6 +83,18 @@ public class Access {
     if (!active.add(id)) return false;
     try {
       String kind = str(row, "kind");
+      if (kind.equals("weekly_report")) {
+        var report = db.get("weekly_reports", str(row, "entity_id"));
+        if (report == null || !eq(report.get("student_id"), row.get("owner_id"))
+            || !eq(report.get("lab_id"), row.get("lab_id"))
+            || !canStudent(actor, str(report, "student_id"), str(report, "lab_id"), false)) return false;
+        var revision = db.one("weekly_report_revisions", "WHERE report_id=? AND revision=?",
+            report.get("id"), report.get("current_revision"));
+        var saved = db.one("source_revisions", "WHERE source_id=? AND revision=?", row.get("id"), row.get("active_revision"));
+        return revision != null && revision.get("submitted_at") != null
+            && saved != null && eq(obj(parse(str(saved, "text_snapshot"))).get("report_revision"), report.get("current_revision"))
+            && !eq(report.get("status"), "draft");
+      }
       if (kind.equals("paper")) return basicSource(actor, db.get("papers", str(row, "entity_id")));
       if (kind.equals("thesis_feedback")) {
         var feedback = db.get("thesis_feedback", str(row, "entity_id"));

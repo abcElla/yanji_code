@@ -15,6 +15,16 @@ public class AgentService {
   final RecordService records;
   final Contract contract;
 
+  static List<Object> mergeReportItems(Object saved, Object suggested) {
+    var merged = new ArrayList<Object>(list(saved));
+    var texts = new HashSet<String>();
+    for (Object item : merged) texts.add(str(obj(item), "text").trim());
+    for (Object item : list(suggested)) {
+      if (texts.add(str(obj(item), "text").trim())) merged.add(item);
+    }
+    return merged;
+  }
+
   public AgentService(
       Repository db,
       Access access,
@@ -58,7 +68,7 @@ public class AgentService {
     obj(r.get("input"))
         .forEach(
             (k, v) -> {
-              if ((Set.of("question", "week_start").contains(k) && v instanceof String)
+              if ((Set.of("question", "week_start", "report_id").contains(k) && v instanceof String)
                   || (k.equals("horizon_days") && v instanceof Number)) input.put(k, v);
             });
     out.put("subject", subject);
@@ -140,6 +150,13 @@ public class AgentService {
           422,
           "VALIDATION_ERROR",
           "horizon_days 必须为1至30");
+    if (kind.equals("risk_brief") && input.get("report_id") != null) {
+      var report = records.record(actor, "weekly_reports", str(input, "report_id"), false);
+      access.student(actor, student, lab, true);
+      require(eq(report.get("student_id"), student) && eq(report.get("lab_id"), lab)
+          && Set.of("submitted", "changes_requested").contains(str(report, "status")),
+          422, "VALIDATION_ERROR", "请选择当前学生已提交的周报");
+    }
     var r =
         db.insert(
             "agent_runs",
@@ -461,6 +478,10 @@ public class AgentService {
           require(eq(existing.get("status"), "draft"), 409, "INVALID_STATE", "周报已提交");
           var body = new LinkedHashMap<>(payload);
           body.remove("week_start");
+          // Adopting suggestions adds content; it must never erase student-written sections.
+          for (String section : List.of("done_items", "issues", "next_plan", "help_needed")) {
+            body.put(section, mergeReportItems(existing.get(section), payload.get(section)));
+          }
           body.put("expected_version", existing.get("version"));
           d =
               obj(

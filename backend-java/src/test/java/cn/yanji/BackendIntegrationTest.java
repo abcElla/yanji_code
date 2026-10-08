@@ -235,6 +235,8 @@ class BackendIntegrationTest {
     workers.processFileOnce();
     workers.processFileOnce();
     assertThat(call("GET", base, studentToken, null, 200).get("revisions")).isNotNull();
+    var readingStage = call("POST", "/api/v1/stages", mentorToken,
+        map("student_id", student, "title", "论文复核", "goal", "对照当前稿件与导师意见"), 201);
     var run =
         call(
             "POST",
@@ -244,7 +246,7 @@ class BackendIntegrationTest {
                 "kind",
                 "research_qa",
                 "subject",
-                map("student_id", student, "paper_id", r1.get("paper_id")),
+                map("student_id", student, "paper_id", r1.get("paper_id"), "stage_id", readingStage.get("id")),
                 "input",
                 map("question", "导师要求我补充哪些统计内容？")),
             202,
@@ -942,6 +944,89 @@ class BackendIntegrationTest {
   }
 
   @Test
+  void mentorFeedbackContextPinsSubmittedReportAndItsVersion() throws Exception {
+    var experiment = call("POST", "/api/v1/experiments", studentToken,
+        map("purpose", "核对费用", "results", "给定参数估算为0.72元", "visibility", "private"), 201);
+    var confirmed = call("POST", "/api/v1/experiments/" + str(experiment, "id") + "/confirm", studentToken,
+        map("expected_version", experiment.get("version")), 200, "feedback-confirm-record");
+    var report = call("POST", "/api/v1/weekly-reports", studentToken,
+        map("week_start", "2026-10-05", "done_items", List.of(map("id", uid(), "text", "给定参数估算为0.72元",
+            "origin", "human", "source_refs", List.of(map("source_id", confirmed.get("source_id"), "source_revision", 1,
+                "chunk_id", null, "locator", map("kind", "record_field", "field", "results"), "quote", "给定参数估算为0.72元")))), "issues",
+            List.of(map("id", uid(), "text", "实际电价尚未获取", "origin", "human"))), 201);
+    String reportId = str(report, "id");
+    call("POST", "/api/v1/weekly-reports/" + reportId + "/submit", studentToken,
+        map("expected_version", report.get("version")), 200, "feedback-submit");
+    var run = call("POST", "/api/v1/agent-runs", mentorToken,
+        map("kind", "risk_brief", "subject", map("student_id", student),
+            "input", map("horizon_days", 7, "report_id", reportId)), 202, "report-feedback");
+    String runId = str(run, "run_id");
+    var lease = internal("/runs/" + runId + "/claim", map("worker_id", "test"), 200, 0, null);
+    var context = internal("/runs/" + runId + "/context", null, 200,
+        num(lease, "attempt"), str(lease, "lease_token"));
+    var target = obj(context.get("weekly_report"));
+    assertThat(target.get("id")).isEqualTo(reportId);
+    assertThat(str(target, "status")).isEqualTo("submitted");
+    assertThat(list(target.get("issues"))).hasSize(1);
+    assertThat(obj(list(target.get("issues")).get(0))).doesNotContainKey("source_refs");
+    assertThat(target.get("source_id")).isNotNull();
+    assertThat(list(context.get("source_versions"))).hasSize(1);
+    assertThat(list(context.get("business_versions")))
+        .anySatisfy(raw -> assertThat(obj(raw)).containsEntry("type", "weekly_report").containsEntry("id", reportId));
+    assertThat(obj(list(target.get("done_items")).get(0))).doesNotContainKey("source_refs");
+    call("GET", "/api/v1/agent-runs/" + runId, mentorToken, null, 200);
+    call("GET", "/api/v1/experiments/" + str(experiment, "id"), mentorToken, null, 404);
+    call("GET", "/api/v1/sources/" + target.get("source_id"), mentorToken, null, 200);
+    var sourceRevision = db.one("source_revisions", "WHERE source_id=? AND revision=?", target.get("source_id"), target.get("source_revision"));
+    var sourceContent = obj(parse(str(sourceRevision, "text_snapshot")));
+    assertThat(str(sourceContent, "done_items")).isEqualTo("给定参数估算为0.72元");
+    assertThat(json(sourceContent)).doesNotContain("source_refs", "origin", "chunk_id");
+    var repeat = internal("/runs/" + runId + "/context", null, 200, num(lease, "attempt"), str(lease, "lease_token"));
+    assertThat(repeat.get("snapshot_id")).isEqualTo(context.get("snapshot_id"));
+  }
+
+  @Test
+  void agentConsumerClosesRevokedRequestsInsteadOfDispatchingForever() throws Exception {
+    var run = call("POST", "/api/v1/agent-runs", mentorToken,
+        map("kind", "risk_brief", "subject", map("student_id", student), "input", map("horizon_days", 7)),
+        202, "revoked-dispatch");
+    String runId = str(run, "run_id");
+    new TransactionTemplate(tm).execute(status -> {
+      var relation = db.one("mentorships", "WHERE mentor_id=? AND student_id=?", mentor, student);
+      relation.put("active", false);
+      db.update("mentorships", relation);
+      var event = db.query("outbox_events", "WHERE event_type='agent_run.requested'").stream()
+          .filter(e -> eq(obj(e.get("payload")).get("run_id"), runId)).findFirst().orElseThrow();
+      // This suite shares H2 data across tests. Put this fixture before prior queued fixtures.
+      event.put("created_at", "1900-01-01T00:00:00Z");
+      db.update("outbox_events", event);
+      return null;
+    });
+    workers.processAgentOnce();
+    var saved = db.get("agent_runs", runId);
+    assertThat(str(saved, "status")).isEqualTo("failed");
+    assertThat(str(obj(saved.get("error")), "code")).isEqualTo("SCOPE_REVOKED");
+    var event = db.query("outbox_events", "WHERE event_type='agent_run.requested'").stream()
+        .filter(e -> eq(obj(e.get("payload")).get("run_id"), runId)).findFirst().orElseThrow();
+    assertThat(event.get("published_at")).isNotNull();
+  }
+
+  @Test
+  void riskContextPreservesConfirmedRecordTaskAssociation() throws Exception {
+    var task = call("POST", "/api/v1/tasks", mentorToken, map("student_id", student, "title", "台灯计算"), 201);
+    var record = call("POST", "/api/v1/experiments", studentToken,
+        map("task_id", task.get("id"), "purpose", "核对台灯费用", "results", "计算完成，实测条件待确认", "visibility", "mentors"), 201);
+    call("POST", "/api/v1/experiments/" + str(record, "id") + "/confirm", studentToken, map("expected_version", 1), 200);
+    String run = str(call("POST", "/api/v1/agent-runs", mentorToken,
+        map("kind", "risk_brief", "subject", map("student_id", student), "input", map("horizon_days", 7)), 202, "risk-record-task"), "run_id");
+    var claim = internal("/runs/" + run + "/claim", map("worker_id", "qa"), 200, 0, null);
+    var context = internal("/runs/" + run + "/context", null, 200, num(claim, "attempt"), str(claim, "lease_token"));
+    var confirmed = list(context.get("confirmed_experiments")).stream().map(v -> obj(v))
+        .filter(v -> eq(v.get("id"), record.get("id"))).findFirst().orElseThrow();
+    assertThat(confirmed.get("task_id")).isEqualTo(task.get("id"));
+  }
+
+  @Test
   void largeWeeklyContextKeepsOmittedEvidenceSearchableAndSnapshotStable() throws Exception {
     var sourceQueries = new LinkedHashMap<String, String>();
     for (char suffix = 'a'; suffix <= 'l'; suffix++) {
@@ -1323,7 +1408,8 @@ class BackendIntegrationTest {
             "POST",
             "/api/v1/notes",
             studentToken,
-            map("paper_id", pid, "claims", List.of("结论")),
+            map("paper_id", pid, "claims", List.of("结论", "这是给定条件估算"),
+                "questions", List.of("实际电价待确认", "亮度档位待确认")),
             201);
     call(
         "POST",
@@ -1332,6 +1418,15 @@ class BackendIntegrationTest {
         map("expected_version", 1),
         200);
     call("GET", "/api/v1/notes/" + str(note, "id"), mentorToken, null, 200);
+    var noteSource = db.one("sources", "WHERE kind='note' AND entity_id=?", note.get("id"));
+    var noteRevision = db.one("source_revisions", "WHERE source_id=? AND revision=?", noteSource.get("id"), 1);
+    var readableSnapshot = obj(parse(str(noteRevision, "text_snapshot")));
+    assertThat(readableSnapshot.get("claims")).isEqualTo("结论\n这是给定条件估算");
+    assertThat(readableSnapshot.get("questions")).isEqualTo("实际电价待确认\n亮度档位待确认");
+    assertThat(readableSnapshot).doesNotContainKey("source_refs");
+    var readableChunks = db.query("chunks", "WHERE source_id=? AND source_revision=?", noteSource.get("id"), 1);
+    assertThat(readableChunks).extracting(c -> str(c, "text"))
+        .contains("结论\n这是给定条件估算", "实际电价待确认\n亮度档位待确认");
   }
 
   @Test
@@ -1388,6 +1483,22 @@ class BackendIntegrationTest {
           map("expected_version", 3),
           409);
     }
+  }
+
+  @Test
+  void confirmedExperimentSourceUsesReadableParametersAndSteps() throws Exception {
+    var record = call("POST", "/api/v1/experiments", studentToken,
+        map("purpose", "核对台灯参数", "parameters", map("功率", "8 W", "来源", "导师给定"),
+            "steps", List.of("换算千瓦", "核对费用"), "results", "理论费用差0.288元"), 201);
+    var confirmed = call("POST", "/api/v1/experiments/" + str(record,"id") + "/confirm", studentToken, map("expected_version",1), 200, "readable-experiment");
+    var source = db.one("source_revisions", "WHERE source_id=? AND revision=1", confirmed.get("source_id"));
+    var fields = obj(parse(str(source,"text_snapshot")));
+    assertThat(fields.get("parameters")).isInstanceOf(String.class);
+    assertThat(fields.get("steps")).isEqualTo("换算千瓦\n核对费用");
+    assertThat(fields).doesNotContainKey("file_ids");
+    assertThat(confirmed.get("parameters")).isEqualTo(map("功率", "8 W", "来源", "导师给定"));
+    assertThat(confirmed.get("steps")).isEqualTo(List.of("换算千瓦", "核对费用"));
+    assertThat(confirmed.get("source_revision")).isEqualTo(1);
   }
 
   @Test

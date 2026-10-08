@@ -81,6 +81,28 @@ public class RecordService {
         rev.get("file_ids"));
   }
 
+  Map<String, Object> experimentSourceContent(Map<String, Object> revision) {
+    var content = experimentContent(revision);
+    content.put("parameters", readableValue(content.get("parameters")));
+    content.put("steps", readableValue(content.get("steps")));
+    content.remove("file_ids");
+    return content;
+  }
+
+  private String readableValue(Object value) {
+    if (value instanceof Map<?, ?> fields)
+      return fields.entrySet().stream().map(e -> e.getKey() + "：" + readableValue(e.getValue()))
+          .collect(java.util.stream.Collectors.joining("\n"));
+    if (value instanceof List<?> lines)
+      return lines.stream().map(this::readableValue).collect(java.util.stream.Collectors.joining("\n"));
+    return value == null ? "" : value.toString();
+  }
+
+  boolean experimentSourceMatches(Map<String, Object> revision, String saved) {
+    return json(experimentSourceContent(revision)).equals(saved)
+        || json(experimentContent(revision)).equals(saved);
+  }
+
   public Map<String, Object> data(String table, Map<String, Object> r, Integer n, boolean reviews) {
     var out = new LinkedHashMap<>(r);
     var rev = revision(table, r, n);
@@ -101,7 +123,7 @@ public class RecordService {
             var saved =
                 db.one("source_revisions", "WHERE source_id=? AND revision=?", s.get("id"), number);
             if (saved != null
-                && json(parse(str(saved, "text_snapshot"))).equals(json(experimentContent(rev)))) {
+                && experimentSourceMatches(rev, json(parse(str(saved, "text_snapshot"))))) {
               out.put("source_id", s.get("id"));
               out.put("source_revision", number);
               break;
@@ -251,6 +273,40 @@ public class RecordService {
     return data(table, r, null, false);
   }
 
+  Map<String, Object> reportSourceContent(Map<String, Object> report) {
+    var content = obj(revision("weekly_reports", report, null).get("content"));
+    var readable = map("report_revision", report.get("current_revision"));
+    for (String section : SECTIONS)
+      readable.put(section, String.join("\n", list(content.get(section)).stream().map(raw -> str(obj(raw), "text")).toList()));
+    return readable;
+  }
+
+  Map<String, Object> noteSourceContent(Map<String, Object> revision) {
+    return map("claims", String.join("\n", list(revision.get("claims")).stream().map(Object::toString).toList()),
+        "questions", String.join("\n", list(revision.get("questions")).stream().map(Object::toString).toList()));
+  }
+
+  public Map<String, Object> publishedReportSource(Map<String, Object> report) {
+    var rev = revision("weekly_reports", report, null);
+    require(rev.get("submitted_at") != null, 409, "CONTEXT_STALE", "周报当前修订尚未提交");
+    var source = db.one("sources", "WHERE kind='weekly_report' AND entity_id=?", report.get("id"));
+    if (source == null)
+      source = db.insert("sources", map("lab_id", report.get("lab_id"), "owner_id", report.get("student_id"),
+          "kind", "weekly_report", "entity_id", report.get("id"), "visibility", "mentors",
+          "active_revision", 1));
+    String snapshot = json(reportSourceContent(report));
+    var prior = db.one("source_revisions", "WHERE source_id=? AND revision=?", source.get("id"), source.get("active_revision"));
+    if (prior == null || !snapshot.equals(str(prior, "text_snapshot"))) {
+      if (prior != null) source.put("active_revision", num(source, "active_revision") + 1);
+      source.put("revoked_at", null);
+      db.update("sources", source);
+      var saved = db.insert("source_revisions", map("source_id", source.get("id"), "revision", source.get("active_revision"),
+          "content_hash", hash(snapshot), "locator_scheme", "record_field", "text_snapshot", snapshot));
+      chunks(saved);
+    }
+    return source;
+  }
+
   public void chunks(Map<String, Object> sourceRev) {
     var fields = obj(parse(str(sourceRev, "text_snapshot")));
     int seq = 0;
@@ -390,7 +446,11 @@ public class RecordService {
             access.referencesReadable(actor, rev.get("source_refs")), 404, "NOT_FOUND", "对象不存在");
       if (table.equals("weekly_reports") && !eq(actor, r.get("student_id")))
         require(rev.get("submitted_at") != null, 404, "NOT_FOUND", "周报修订尚未发布");
-      return data(table, r, requested, true);
+      var detail = data(table, r, requested, true);
+      if (table.equals("weekly_reports") && !eq(actor, r.get("student_id")))
+        detail.put("review_draft", db.one("mentor_review_drafts",
+            "WHERE report_id=? AND report_revision=? AND mentor_id=?", r.get("id"), rev.get("revision"), actor));
+      return detail;
     }
     db.version(r, b);
     String lab = str(r, "lab_id");
@@ -507,8 +567,8 @@ public class RecordService {
       String snapshot =
           json(
               table.equals("experiments")
-                  ? experimentContent(rev)
-                  : pick(rev, "claims", "questions", "source_refs"));
+                  ? experimentSourceContent(rev)
+                  : noteSourceContent(rev));
       var sr =
           db.one(
               "source_revisions",

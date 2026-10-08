@@ -373,6 +373,10 @@ public class BackgroundWorkers {
   @Scheduled(fixedDelay = 2000)
   public void agents() {
     if (!enabled()) return;
+    processAgentOnce();
+  }
+
+  public void processAgentOnce() {
     Map<String, Object> event = null;
     Integer dispatchStatus = null;
     try {
@@ -388,6 +392,11 @@ public class BackgroundWorkers {
           && run.get("lease_expiry") != null
           && !before(run.get("lease_expiry"))) {
         finish(event, false, 30);
+        return;
+      }
+      if (!Boolean.TRUE.equals(tx.execute(s -> internal.requesterStillAuthorized(run)))) {
+        failRun(id, "SCOPE_REVOKED", "访问范围或引用材料已变化，请从当前页面重新分析", false);
+        finish(event, true, 0);
         return;
       }
       if (env.getProperty("yanji.agent-execution-mode", "external").equals("internal")) {

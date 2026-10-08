@@ -43,6 +43,10 @@ public class InternalAgentService {
     };
   }
 
+  public boolean requesterStillAuthorized(Map<String, Object> run) {
+    return access.runReadable(str(run, "requested_by"), run);
+  }
+
   String scope(Map<String, Object> r) {
     String actor = str(r, "requested_by");
     var user = db.get("users", actor);
@@ -105,6 +109,12 @@ public class InternalAgentService {
   boolean visibleSource(Map<String, Object> r, String actor, Map<String, Object> s) {
     if (!access.source(actor, s) || !eq(s.get("lab_id"), r.get("lab_id"))) return false;
     String kind = str(s, "kind");
+    if (kind.equals("weekly_report")) {
+      var report = db.get("weekly_reports", str(s, "entity_id"));
+      var saved = db.one("source_revisions", "WHERE source_id=? AND revision=?", s.get("id"), s.get("active_revision"));
+      return report != null && eq(report.get("student_id"), r.get("student_id"))
+          && saved != null && json(records.reportSourceContent(report)).equals(str(saved, "text_snapshot"));
+    }
     if (kind.equals("thesis_feedback")) {
       var feedback = db.get("thesis_feedback", str(s, "entity_id"));
       var revision =
@@ -145,10 +155,13 @@ public class InternalAgentService {
       var rev = records.revision(table, item, null);
       var expected =
           kind.equals("experiment")
-              ? records.experimentContent(rev)
-              : pick(rev, "claims", "questions", "source_refs");
+              ? records.experimentSourceContent(rev)
+              : records.noteSourceContent(rev);
       try {
-        return json(expected).equals(json(parse(str(sr, "text_snapshot"))));
+        String saved = json(parse(str(sr, "text_snapshot")));
+        return json(expected).equals(saved)
+            || (kind.equals("experiment") && records.experimentSourceMatches(rev, saved))
+            || (!kind.equals("experiment") && json(pick(rev, "claims", "questions", "source_refs")).equals(saved));
       } catch (Exception e) {
         return false;
       }
@@ -174,6 +187,21 @@ public class InternalAgentService {
 
   boolean stageSource(Map<String, Object> s, String stage, Map<String, Object> r) {
     String kind = str(s, "kind");
+    // An explicitly selected paper and its feedback remain readable alongside a stage.
+    // visibleSource and the run snapshot still enforce ownership, revision and mentor ACL.
+    String selectedPaper = str(obj(r.get("subject")), "paper_id");
+    if (eq(r.get("kind"), "research_qa") && selectedPaper != null) {
+      if (kind.equals("paper") && eq(s.get("entity_id"), selectedPaper)) return true;
+      if (kind.equals("thesis_feedback")) {
+        var feedback = db.get("thesis_feedback", str(s, "entity_id"));
+        var revision = feedback == null ? null : db.get("thesis_revisions", str(feedback, "revision_id"));
+        return revision != null && eq(revision.get("paper_id"), selectedPaper);
+      }
+      if (Set.of("note", "reading_note").contains(kind)) {
+        var note = db.get("reading_notes", str(s, "entity_id"));
+        if (note != null && eq(note.get("paper_id"), selectedPaper)) return true;
+      }
+    }
     if (kind.equals("thesis_feedback")) return false;
     if (kind.equals("rule")) {
       var st = db.get("stages", stage);
@@ -256,9 +284,19 @@ public class InternalAgentService {
             .stream()
             .filter(t -> stageId == null || eq(t.get("stage_id"), stageId))
             .toList();
+    String feedbackReportId = eq(run.get("kind"), "risk_brief") ? str(obj(run.get("input")), "report_id") : null;
+    var feedbackReport = feedbackReportId == null ? null : records.record(actor, "weekly_reports", feedbackReportId, false);
+    Map<String, Object> feedbackSource = null;
+    if (feedbackReport != null) {
+      require(eq(feedbackReport.get("student_id"), run.get("student_id"))
+          && Set.of("submitted", "changes_requested").contains(str(feedbackReport, "status")),
+          409, "CONTEXT_STALE", "周报已变化，请重新发起分析");
+      feedbackSource = records.publishedReportSource(feedbackReport);
+    }
     var sources =
         db.query("sources", "WHERE lab_id=? AND revoked_at IS NULL", run.get("lab_id")).stream()
             .filter(s -> visibleSource(run, actor, s))
+            .filter(s -> feedbackReportId == null || (eq(s.get("kind"), "weekly_report") && eq(s.get("entity_id"), feedbackReportId)))
             .filter(s -> stageId == null || stageSource(s, stageId, run))
             .filter(
                 s -> {
@@ -313,6 +351,7 @@ public class InternalAgentService {
               pick(
                   data,
                   "id",
+                  "task_id",
                   "revision",
                   "purpose",
                   "parameters",
@@ -327,6 +366,7 @@ public class InternalAgentService {
               pick(
                   data,
                   "id",
+                  "task_id",
                   "paper_id",
                   "revision",
                   "claims",
@@ -390,7 +430,7 @@ public class InternalAgentService {
     if (stage != null)
       business.add(map("type", "stage", "id", stage.get("id"), "version", stage.get("version")));
     var report =
-        week == null
+        feedbackReport != null ? feedbackReport : week == null
             ? null
             : db.one(
                 "weekly_reports",
@@ -473,6 +513,17 @@ public class InternalAgentService {
             null,
             "paper",
             null);
+    if (feedbackReport != null) {
+      var selectedReport = records.data("weekly_reports", feedbackReport, null, false);
+      // The submitted report is the publication boundary. Its inherited citations may
+      // point to private student records; do not grant those records to the mentor.
+      for (String section : RecordService.SECTIONS)
+        selectedReport.put(section, list(selectedReport.get(section)).stream()
+            .map(raw -> pick(obj(raw), "id", "text", "origin")).toList());
+      selectedReport.put("source_id", feedbackSource.get("id"));
+      selectedReport.put("source_revision", feedbackSource.get("active_revision"));
+      c.put("weekly_report", selectedReport);
+    }
     String paperId = str(obj(run.get("subject")), "paper_id");
     if (paperId != null) {
       var paper = db.get("papers", paperId);

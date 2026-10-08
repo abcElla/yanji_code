@@ -2,6 +2,7 @@
 param([switch]$ServicesOnly)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'process-control.ps1')
+. (Join-Path $PSScriptRoot 'adb-probe.ps1')
 $configPath=Join-Path $PSScriptRoot 'runtime.local.json'
 if (-not (Test-Path -LiteralPath $configPath)) { throw '请先复制 scripts/runtime.example.json 为 runtime.local.json 并填写本机路径。' }
 $cfg=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -90,11 +91,17 @@ try {
     $backendJar=Join-Path $cfg.backend_root 'target/backend-java-1.0.0.jar'
     $agentJar=Join-Path $cfg.agent_root 'target/yanji-agent-0.1.0.jar'
     foreach ($jar in @($backendJar,$agentJar)) { if (-not (Test-Path -LiteralPath $jar)) { throw "缺少编译后的程序：$jar，请先构建。" } }
-    Ensure-Service '后端' 8000 $cfg.java @('-Xms128m','-Xmx512m','-jar',(Quote-Argument $backendJar),'--spring.profiles.active=mysql,local') $cfg.backend_root @($backendJar) ($cfg.backend_url+'/health/ready')
+    Ensure-Service '后端' 8000 $cfg.java @('-Xms128m','-Xmx512m','-jar',(Quote-Argument $backendJar),'--spring.profiles.active=mysql,local') $cfg.backend_root @($backendJar) ($cfg.backend_url+'/health/live')
     Ensure-Service 'Agent' 8091 $cfg.java @('-Xms96m','-Xmx384m','-jar',(Quote-Argument $agentJar)) $cfg.agent_root @($agentJar) ($cfg.agent_url+'/actuator/health')
+    $readyDeadline=[datetime]::UtcNow.AddSeconds(90)
+    while (-not (Test-Http ($cfg.backend_url+'/health/ready'))) {
+        if ([datetime]::UtcNow -ge $readyDeadline) { throw '各端进程已启动，但后端后台队列尚未就绪，请查看 scripts/logs/后端.log。' }
+        Start-Sleep -Milliseconds 500
+    }
     if (-not $ServicesOnly) {
-        $avdName=& $cfg.adb -s $cfg.serial emu avd name 2>$null
-        if ($LASTEXITCODE -ne 0) {
+        $avdProbe=Invoke-YanjiAdbProbe -Executable $cfg.adb -Arguments @('-s',$cfg.serial,'emu','avd','name')
+        $avdName=$avdProbe.Output
+        if ($avdProbe.ExitCode -ne 0) {
             if ($cfg.serial -notmatch '^emulator-(\d+)$') { throw '模拟器设备编号无效。' }
             $emulatorPort=[int]$Matches[1]
             if ($emulatorPort -lt 5554 -or $emulatorPort -gt 5682 -or $emulatorPort % 2 -ne 0) { throw '模拟器需要5554到5682之间的偶数端口。' }
@@ -112,8 +119,8 @@ try {
                 $qemu=Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'qemu-system*' -and $_.ParentProcessId -eq $emulatorProcess.Id -and $_.CreationDate.ToUniversalTime() -ge $emulatorProcess.StartTime.ToUniversalTime().AddSeconds(-1) } | Select-Object -First 1
                 if ($qemu) { $script:records=@($script:records | Where-Object name -ne '模拟器')+@(New-YanjiProcessRecord $qemu.ProcessId '模拟器');Save-State }
                 Start-Sleep -Seconds 2
-                $boot=& $cfg.adb -s $cfg.serial shell getprop sys.boot_completed 2>$null
-                if ($boot -match '^1') { break }
+                $bootProbe=Invoke-YanjiAdbProbe -Executable $cfg.adb -Arguments @('-s',$cfg.serial,'shell','getprop','sys.boot_completed')
+                if ($bootProbe.ExitCode -eq 0 -and $bootProbe.Output -match '^1') { break }
                 if ([datetime]::UtcNow -gt $bootDeadline) { throw '模拟器启动超时，请查看 scripts/logs/emulator-error.log。' }
             } while ($true)
         } elseif (-not (@($avdName) -contains $cfg.avd)) { throw '目标设备不是研迹模拟器，未操作其他设备。' }

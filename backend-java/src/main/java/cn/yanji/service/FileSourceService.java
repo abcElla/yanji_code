@@ -287,6 +287,10 @@ public class FileSourceService {
     var s = access.found(db.get("sources", id));
     require(access.source(actor, s), 404, "NOT_FOUND", "来源不存在");
     String title = str(s, "kind");
+    if (eq(s.get("kind"), "weekly_report")) {
+      var report = db.get("weekly_reports", str(s, "entity_id"));
+      title = report == null ? "学生周报" : report.get("week_start") + " 周报";
+    }
     if (eq(s.get("kind"), "paper")) title = str(paper(actor, str(s, "entity_id"), false), "title");
     int n = revision == null ? num(s, "active_revision") : revision;
     require(n >= 1 && n <= num(s, "active_revision"), 404, "NOT_FOUND", "修订不存在");

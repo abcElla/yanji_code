@@ -1,5 +1,6 @@
 ﻿$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'process-control.ps1')
+. (Join-Path $PSScriptRoot 'adb-probe.ps1')
 $runtimeDir=Join-Path $PSScriptRoot '.runtime'
 $statePath=Join-Path $runtimeDir 'processes.json'
 if (-not (Test-Path -LiteralPath $statePath)) { Write-Host '没有本脚本管理的服务需要关闭。';return }
@@ -16,8 +17,8 @@ try {
     })
     foreach ($record in $records) {
         if ($record.name -eq '前端') {
-            $name=& $cfg.adb -s $record.serial emu avd name 2>$null
-            if ($LASTEXITCODE -eq 0 -and @($name) -contains $record.avd) { & $cfg.adb -s $record.serial shell am force-stop $record.package }
+            $probe=Invoke-YanjiAdbProbe -Executable $cfg.adb -Arguments @('-s',$record.serial,'emu','avd','name')
+            if ($probe.ExitCode -eq 0 -and @($probe.Output) -contains $record.avd) { & $cfg.adb -s $record.serial shell am force-stop $record.package }
         } else {
             if (Test-YanjiProcessRecord $record) { Stop-YanjiRecordedProcess $record;Write-Host ($record.name+' 已关闭。') }
         }
