@@ -390,6 +390,22 @@ public final class RunWorkflow {
       Lease lease, ObjectNode context, long deadline, AtomicReference<AgentFailure> leaseFailure) {
     if ("weekly_report".equals(context.path("kind").asText()))
       return retrieveWeeklyFacts(lease, context, deadline, leaseFailure);
+    if ("risk_brief".equals(context.path("kind").asText())
+        && !context.at("/input/report_id").asText().isBlank())
+      return retrieveReportFacts(lease, context, deadline, leaseFailure);
+    if ("risk_brief".equals(context.path("kind").asText())) {
+      Set<String> riskyTasks = new HashSet<>();
+      for (JsonNode risk : policy.risks(context)) riskyTasks.add(risk.path("task_id").asText());
+      ObjectNode scoped = context.deepCopy();
+      for (String group : List.of("confirmed_experiments", "confirmed_notes")) {
+        ArrayNode records = json.createArrayNode();
+        for (JsonNode row : context.path(group)) {
+          if (riskyTasks.contains(row.path("task_id").asText())) records.add(row.deepCopy());
+        }
+        scoped.set(group, records);
+      }
+      return retrieveWeeklyFacts(lease, scoped, deadline, leaseFailure);
+    }
     ArrayNode chunks = json.createArrayNode();
     Set<String> seen = new HashSet<>();
     String query = context.at("/input/question").asText();
@@ -449,6 +465,34 @@ public final class RunWorkflow {
           .put(
               "coverage_complete",
               statsAvailable && coverageComplete && chunks.size() == eligibleChunks);
+    }
+    return chunks;
+  }
+
+  private ArrayNode retrieveReportFacts(
+      Lease lease, ObjectNode context, long deadline, AtomicReference<AgentFailure> failures) {
+    ArrayNode chunks = json.createArrayNode();
+    String sourceId = context.at("/weekly_report/source_id").asText();
+    int revision = context.at("/weekly_report/source_revision").asInt();
+    for (String field : List.of("done_items", "issues", "next_plan", "help_needed")) {
+      check(deadline, failures);
+      ObjectNode locator = json.createObjectNode().put("kind", "record_field").put("field", field);
+      ObjectNode probe =
+          json.createObjectNode()
+              .put("source_id", sourceId)
+              .put("source_revision", revision)
+              .put("text", "scope-check");
+      probe.set("locator", locator);
+      if (!policy.evidenceInBusinessScope(probe, context))
+        throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "当前周报不在授权来源快照内", false);
+      ObjectNode source = backend.source(lease, sourceId, revision, locator);
+      if (!sourceId.equals(source.path("source_id").asText())
+          || revision != source.path("source_revision").asInt()
+          || !locator.equals(source.path("locator")))
+        throw new AgentFailure("SOURCE_STALE", "周报内容或修订无法核验", false);
+      ObjectNode chunk = probe.deepCopy().put("text", source.path("excerpt").asText());
+      chunk.putNull("chunk_id");
+      if (policy.evidenceInBusinessScope(chunk, context)) chunks.add(chunk);
     }
     return chunks;
   }

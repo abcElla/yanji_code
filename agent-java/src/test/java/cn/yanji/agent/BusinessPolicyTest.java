@@ -9,6 +9,29 @@ import org.junit.jupiter.api.Test;
 
 class BusinessPolicyTest {
   @Test
+  void reportFeedbackRunsEvenWithoutTaskRisksAndUsesOnlyTheSelectedReport() {
+    var context = Fixtures.context("risk_brief");
+    context.withObject("/input").put("report_id", Fixtures.STAGE);
+    context
+        .putObject("weekly_report")
+        .put("id", Fixtures.STAGE)
+        .put("current_revision", 2)
+        .put("status", "submitted")
+        .put("source_id", Fixtures.SOURCE)
+        .put("source_revision", 1);
+    assertThat(policy.preflight(context)).isNull();
+    assertThat(policy.evidenceInBusinessScope(Fixtures.evidence().get(0), context)).isTrue();
+    var unrelated = Fixtures.evidence().get(0).deepCopy();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) unrelated).put("source_id", Fixtures.STUDENT);
+    context
+        .withArray("source_versions")
+        .addObject()
+        .put("source_id", Fixtures.STUDENT)
+        .put("revision", 1);
+    assertThat(policy.evidenceInBusinessScope(unrelated, context)).isFalse();
+  }
+
+  @Test
   void emptyWeeklyPeriodAsksForRecordsWithoutClaimingNoWorkWasDone() {
     var context = Fixtures.context("weekly_report");
     context.withObject("/input").put("week_start", "2026-10-05");
@@ -73,11 +96,13 @@ class BusinessPolicyTest {
         .withArray("tasks")
         .add(
             Fixtures.object(
-                "{\"id\":\"task-a\",\"version\":3,\"status\":\"blocked\",\"due_at\":\"2026-10-04T00:00:00Z\"}"));
+                "{\"id\":\"task-a\",\"title\":\"撰写台灯估算局限\",\"version\":3,\"status\":\"blocked\",\"due_at\":\"2026-10-04T00:00:00Z\"}"));
     var draft = policy.fallback("insufficient_evidence", "没有解释依据", "风险原因");
     policy.retainRuleObservations(draft, policy.risks(context));
     assertThat(draft.at("/result/summary").asText())
-        .contains("TASK_OVERDUE", "TASK_BLOCKED", "task-a", "版本3");
+        .contains("撰写台灯估算局限", "已逾期", "遇到困难")
+        .doesNotContain("TASK_OVERDUE", "TASK_BLOCKED", "task-a", "版本3");
+    assertThat(policy.risks(context).get(0).path("task_id").asText()).isEqualTo("task-a");
     assertThat(draft.at("/result/outcome").asText()).isEqualTo("insufficient_evidence");
     assertThat(draft.at("/result/claims")).isEmpty();
     assertThat(draft.path("proposal_drafts")).isEmpty();

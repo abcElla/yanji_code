@@ -16,6 +16,241 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 
 class OutputGuardTest {
   @Test
+  void paperMethodReadingPreservesMissingAttachmentAndInsufficientEvidence() {
+    var context = Fixtures.context("research_qa");
+    context.withObject("/input").put("question", "请结合这篇文献，解释关键方法、适用条件和局限，并说明与我的当前研究任务有什么关系。");
+    context.putObject("paper").put("source_id", Fixtures.SOURCE);
+    var evidence = Fixtures.evidence();
+    ((ObjectNode) evidence.get(0)).put("text", "计算方法详见尚未上传的附件，适用条件也在附件中。");
+    var answer = Fixtures.answer();
+    answer.withObject("/result").put("outcome", "insufficient_evidence");
+    answer.withObject("/result").putArray("claims");
+    answer.withObject("/result").withArray("missing_inputs").add("包含计算方法的附件");
+    var result = guard.prepare(answer, context, evidence, 1);
+    assertThat(result.at("/result/outcome").asText()).isEqualTo("insufficient_evidence");
+    assertThat(result.at("/result/missing_inputs").toString()).contains("包含计算方法的附件");
+    assertThat(result.at("/result/claims").isEmpty()).isTrue();
+  }
+
+  @Test
+  void paperMethodReadingUsesLocatedFormulaInsteadOfInventingAdmissionRequirements() {
+    var context = Fixtures.context("research_qa");
+    context.withObject("/input").put("question", "请结合这篇文献，解释关键方法、适用条件和局限，并说明与我的当前研究任务有什么关系。");
+    context.putObject("paper").put("source_id", Fixtures.SOURCE);
+    var evidence = Fixtures.evidence();
+    ((ObjectNode) evidence.get(0))
+        .put("text", "计算方法：功率除以1000，再乘使用时长和天数，得到kWh。适用条件：电价与功率为导师给定情景，真实值未知。");
+    var answer = Fixtures.answer();
+    answer.withObject("/result").put("outcome", "ok");
+    answer.withObject("/result").putArray("claims");
+    answer.withObject("/result").withArray("limitations").add("没有教材不能解读方法");
+    var result = guard.prepare(answer, context, evidence, 1);
+    assertThat(result.at("/result/claims").size()).isGreaterThan(0);
+    assertThat(result.at("/result/missing_inputs").isEmpty()).isTrue();
+    assertThat(result.at("/result/summary").asText()).contains("计算方法", "给定情景");
+    assertThat(result.at("/result/limitations").toString()).doesNotContain("教材", "任务书");
+    for (var claim : result.at("/result/claims"))
+      assertThat(evidence.get(0).path("text").asText())
+          .contains(claim.at("/source_refs/0/quote").asText());
+    context.withObject("/input").put("question", "这个估算能证明学校实际收费错误吗？");
+    answer.withObject("/result").put("outcome", "insufficient_evidence");
+    var openQuestion = guard.prepare(answer, context, evidence, 1);
+    assertThat(openQuestion.at("/result/outcome").asText()).isEqualTo("insufficient_evidence");
+    assertThat(openQuestion.at("/result/claims").isEmpty()).isTrue();
+  }
+
+  @Test
+  void aReadyPaperGuideDoesNotTurnModelInventionsIntoMandatoryMaterials() {
+    var context = Fixtures.context("paper_guide");
+    var answer = Fixtures.answer();
+    context.putObject("paper").put("id", Fixtures.STAGE).put("version", 1);
+    context.withArray("allowed_actions").add("reading_note.draft");
+    var proposal =
+        answer
+            .withArray("proposal_drafts")
+            .addObject()
+            .put("action_type", "reading_note.draft")
+            .put("reason", "核对笔记草稿");
+    proposal.putArray("source_refs").add(Fixtures.reference());
+    var payload = proposal.putObject("payload").put("paper_id", Fixtures.STAGE).putNull("task_id");
+    payload.putArray("claims").add("结果为10");
+    payload.putArray("questions").add("是否必须先提交宿舍配电审批？");
+    payload.putArray("source_refs").add(Fixtures.reference());
+    answer.withObject("/result").withArray("missing_inputs").add("电量计接线照片及宿舍管理规定");
+    answer.withObject("/result").withArray("limitations").add("必须研究多个宿舍楼才可以通过");
+    var result = guard.prepare(answer, context, Fixtures.evidence(), 1);
+    assertThat(result.at("/result/missing_inputs").isEmpty()).isTrue();
+    assertThat(result.at("/result/limitations").toString())
+        .doesNotContain("接线照片", "宿舍管理规定", "多个宿舍楼");
+    assertThat(result.at("/result/claims/0/text").asText()).isEqualTo("结果为10");
+    assertThat(result.at("/proposal_drafts/0/payload/questions").toString())
+        .doesNotContain("配电审批")
+        .contains("原文");
+  }
+
+  @Test
+  void riskReschedulingTargetsActualRisksAndFutureDatesWithinTheReviewWindow() {
+    var context = Fixtures.context("risk_brief");
+    context.withObject("/input").put("horizon_days", 7);
+    context.withArray("allowed_actions").add("task.reschedule_batch");
+    var task =
+        context
+            .withArray("tasks")
+            .addObject()
+            .put("id", Fixtures.STAGE)
+            .put("status", "in_progress")
+            .put("due_at", "2026-10-10T12:00:00Z");
+    context
+        .withArray("business_versions")
+        .addObject()
+        .put("type", "task")
+        .put("id", Fixtures.STAGE)
+        .put("version", 1);
+    var answer = Fixtures.answer();
+    var proposal =
+        answer
+            .withArray("proposal_drafts")
+            .addObject()
+            .put("action_type", "task.reschedule_batch")
+            .put("reason", "请导师确认新的安排");
+    proposal.putArray("source_refs").add(Fixtures.reference());
+    var item =
+        proposal
+            .putObject("payload")
+            .putArray("items")
+            .addObject()
+            .put("task_id", Fixtures.STAGE)
+            .put("new_due_at", "2026-10-10T12:00:00Z");
+    assertThatThrownBy(() -> guard.prepare(answer, context, Fixtures.evidence(), 1))
+        .isInstanceOf(AgentFailure.class);
+    task.put("due_at", "2026-10-01T12:00:00Z");
+    for (String invalid : new String[] {"2026-10-01T12:00:00Z", "2026-11-01T12:00:00Z"}) {
+      item.put("new_due_at", invalid);
+      assertThatThrownBy(() -> guard.prepare(answer, context, Fixtures.evidence(), 1))
+          .isInstanceOf(AgentFailure.class);
+    }
+    item.put("new_due_at", "2026-10-10T12:00:00Z");
+    assertThat(
+            guard
+                .prepare(answer, context, Fixtures.evidence(), 1)
+                .at("/proposal_drafts/0/payload/items/0/new_due_at")
+                .asText())
+        .isEqualTo("2026-10-10T12:00:00Z");
+  }
+
+  @Test
+  void reportFeedbackCannotPublishInventedEquipmentBrandsOrSchoolRequirements() {
+    var context = Fixtures.context("risk_brief");
+    context.withObject("/input").put("report_id", Fixtures.STAGE);
+    context
+        .putObject("weekly_report")
+        .put("id", Fixtures.STAGE)
+        .put("current_revision", 2)
+        .put("source_id", Fixtures.SOURCE)
+        .put("source_revision", 1);
+    context.withArray("allowed_actions").add("mentor_feedback.draft");
+    context
+        .withArray("business_versions")
+        .addObject()
+        .put("type", "weekly_report")
+        .put("id", Fixtures.STAGE)
+        .put("version", 3);
+    var evidence = Fixtures.evidence();
+    ((ObjectNode) evidence.get(0))
+        .putObject("locator")
+        .put("kind", "record_field")
+        .put("field", "issues");
+    for (String field : java.util.List.of("done_items", "next_plan", "help_needed")) {
+      var section = ((ObjectNode) evidence.get(0)).deepCopy();
+      section.putObject("locator").put("kind", "record_field").put("field", field);
+      section.putNull("chunk_id");
+      section.put(
+          "text",
+          switch (field) {
+            case "done_items" -> "完成了计算核对。";
+            case "next_plan" -> "核对后再安排测量。";
+            default -> "请导师确认电价查询渠道。";
+          });
+      evidence.add(section);
+    }
+    var reference = Fixtures.reference();
+    reference.putObject("locator").put("kind", "record_field").put("field", "issues");
+    var answer = Fixtures.answer();
+    ((ObjectNode) answer.at("/result/claims/0")).putArray("source_refs").add(reference);
+    answer.withObject("/result").withArray("limitations").add("必须买小米智能插座，并测量启动电流和温度。");
+    var proposal =
+        answer
+            .withArray("proposal_drafts")
+            .addObject()
+            .put("action_type", "mentor_feedback.draft")
+            .put("reason", "必须购买设备");
+    proposal.putArray("source_refs").add(reference);
+    proposal
+        .putObject("payload")
+        .put("report_id", Fixtures.STAGE)
+        .put("report_revision", 2)
+        .put("body", "请买小米设备，用万用表测量电流，并查询学校后勤官网电费公示栏。");
+    var out = guard.prepare(answer, context, evidence, 1);
+    assertThat(out.at("/proposal_drafts/0/payload/body").asText())
+        .contains("结果为10", "核对")
+        .doesNotContain("小米", "万用表", "后勤官网");
+    assertThat(out.at("/result/limitations").toString()).doesNotContain("小米", "温度", "启动电流");
+    assertThat(out.at("/proposal_drafts/0/payload/body").asText())
+        .contains("完成了计算核对", "核对后再安排测量", "请导师确认电价查询渠道");
+  }
+
+  @Test
+  void mentorFeedbackPinsReportAndRevisionInsteadOfAcceptingAnotherTarget() {
+    var context = Fixtures.context("risk_brief");
+    context.withObject("/input").put("report_id", Fixtures.STAGE);
+    context.putObject("weekly_report").put("id", Fixtures.STAGE).put("current_revision", 2);
+    context.withArray("allowed_actions").add("mentor_feedback.draft");
+    context
+        .withArray("business_versions")
+        .addObject()
+        .put("type", "weekly_report")
+        .put("id", Fixtures.STAGE)
+        .put("version", 3);
+    var answer = Fixtures.answer();
+    var proposal =
+        answer
+            .withArray("proposal_drafts")
+            .addObject()
+            .put("action_type", "mentor_feedback.draft")
+            .put("reason", "核对后反馈");
+    proposal.putArray("source_refs").add(Fixtures.reference());
+    proposal
+        .putObject("payload")
+        .put("report_id", Fixtures.STAGE)
+        .put("report_revision", 2)
+        .put("body", "请先说明参数来源，再安排重复验证。");
+    var prepared = guard.prepare(answer, context, Fixtures.evidence(), 1);
+    assertThat(prepared.path("proposal_drafts")).hasSize(1);
+    assertThat(prepared.at("/result/summary").asText())
+        .contains("这份周报", "反馈草稿")
+        .doesNotContain("调整安排");
+    var insufficient = Fixtures.answer();
+    insufficient
+        .withObject("/result")
+        .put("outcome", "insufficient_evidence")
+        .put("summary", "尚未找到当前周报，请重新提交。");
+    insufficient.withObject("/result").withArray("claims").removeAll();
+    assertThat(
+            guard
+                .prepare(insufficient, context, Fixtures.JSON.createArrayNode(), 1)
+                .at("/result/summary")
+                .asText())
+        .contains("尚未找到")
+        .doesNotContain("反馈草稿");
+    proposal.withObject("/payload").put("report_revision", 1);
+    assertThatThrownBy(() -> guard.prepare(answer, context, Fixtures.evidence(), 1))
+        .isInstanceOf(AgentFailure.class);
+    proposal.withObject("/payload").put("report_revision", 2).put("report_id", Fixtures.STUDENT);
+    assertThatThrownBy(() -> guard.prepare(answer, context, Fixtures.evidence(), 1))
+        .isInstanceOf(AgentFailure.class);
+  }
+
+  @Test
   void researchSummaryShowsVerifiedContentWithoutAcceptingModelSummary() {
     var answer = Fixtures.answer();
     answer.withObject("/result").put("summary", "已完成实际采集，结果已经证明有效");

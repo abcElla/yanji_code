@@ -37,7 +37,17 @@ public final class BusinessPolicy {
     if (kind.equals("research_qa") && context.at("/input/question").asText().isBlank())
       return fallback("needs_input", "请补充科研问题。", "问题内容");
     if (kind.equals("weekly_report")) return weekly(context);
-    if (kind.equals("risk_brief")) return noRisk(context);
+    if (kind.equals("risk_brief")) {
+      if (!context.at("/input/report_id").asText().isBlank()) {
+        JsonNode report = context.path("weekly_report");
+        if (!report.path("id").asText().equals(context.at("/input/report_id").asText())
+            || !Set.of("submitted", "changes_requested").contains(report.path("status").asText())
+            || report.path("source_id").asText().isBlank())
+          return fallback("needs_input", "当前周报尚未提交或已发生变化，请重新打开后分析。", "已提交的当前周报");
+        return null;
+      }
+      return noRisk(context);
+    }
     return null;
   }
 
@@ -148,6 +158,7 @@ public final class BusinessPolicy {
         if (task.path("id").asText().equals(rule.path("task_id").asText())) {
           observation.set("task_version", task.path("version"));
           observation.set("status", task.path("status"));
+          observation.put("task_title", task.path("title").asText("未命名任务"));
           break;
         }
       }
@@ -163,27 +174,23 @@ public final class BusinessPolicy {
     ObjectNode result = (ObjectNode) draft.path("result");
     // Do not repair invalid model output before the output guard can reject it.
     if (result.path("summary").asText().length() > 5000) return;
-    StringBuilder summary = new StringBuilder("任务状态规则检查：共发现" + risks.size() + "项。\n");
+    StringBuilder summary = new StringBuilder("当前有" + risks.size() + "项任务风险需要关注：\n");
     int shown = 0;
     for (JsonNode risk : risks) {
       String observation =
-          risk.path("rule").asText()
-              + "：任务"
-              + risk.path("task_id").asText()
-              + "，版本"
-              + risk.path("task_version").asText("未知")
-              + "，状态"
-              + risk.path("status").asText()
-              + (risk.has("due_at") ? "，截止" + risk.path("due_at").asText() : "")
-              + "，检查时间"
-              + risk.path("observed_at").asText()
+          "• "
+              + risk.path("task_title").asText("未命名任务")
+              + "："
+              + ("TASK_BLOCKED".equals(risk.path("rule").asText())
+                  ? "遇到困难，需要确认处理办法"
+                  : "已逾期，需要确认新的安排")
               + "。\n";
       if (summary.length() + observation.length() > 3000) break;
       summary.append(observation);
       shown++;
     }
     if (shown < risks.size()) summary.append("摘要展示前" + shown + "项，请在任务列表核对其余规则项。\n");
-    summary.append("上述是任务快照的确定性检查；研究原因与改进解释仍取决于可引用资料。\n解释：");
+    summary.append("以上来自当前任务状态。具体原因还需要结合学生记录确认。\n");
     String explanation = result.path("summary").asText();
     if (summary.length() + explanation.length() <= 5000) summary.append(explanation);
     else {
@@ -210,6 +217,10 @@ public final class BusinessPolicy {
         || chunk.path("text").asText().isBlank()) return false;
     if (kind.equals("paper_guide")) return source.equals(context.at("/paper/source_id").asText());
     if (kind.equals("risk_brief")) {
+      if (!context.at("/input/report_id").asText().isBlank())
+        return source.equals(context.at("/weekly_report/source_id").asText())
+            && chunk.path("source_revision").asInt()
+                == context.at("/weekly_report/source_revision").asInt();
       var riskyTasks = new java.util.HashSet<String>();
       for (JsonNode risk : risks(context)) riskyTasks.add(risk.path("task_id").asText());
       for (String group : List.of("confirmed_experiments", "confirmed_notes"))

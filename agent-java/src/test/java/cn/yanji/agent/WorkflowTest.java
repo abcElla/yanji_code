@@ -17,6 +17,45 @@ import org.junit.jupiter.api.*;
 
 class WorkflowTest {
   @Test
+  void reportFeedbackReadsEveryReportSectionEvenWhenSearchHasNoKeywordHits() {
+    var c = Fixtures.context("risk_brief");
+    c.withObject("/input").put("report_id", Fixtures.STAGE);
+    c.putObject("weekly_report")
+        .put("id", Fixtures.STAGE)
+        .put("status", "submitted")
+        .put("source_id", Fixtures.SOURCE)
+        .put("source_revision", 1)
+        .put("current_revision", 2);
+    when(backend.context(any())).thenReturn(c);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    when(backend.source(any(), anyString(), anyInt(), any()))
+        .thenAnswer(
+            inv -> {
+              var response =
+                  Fixtures.JSON
+                      .createObjectNode()
+                      .put("source_id", Fixtures.SOURCE)
+                      .put("source_revision", 1)
+                      .put("excerpt", "导师希望先核对量纲");
+              response.set("locator", inv.getArgument(3));
+              return response;
+            });
+    var answer = Fixtures.answer();
+    answer.withObject("/result").withArray("claims").removeAll();
+    when(model.generate(any(), any(), any())).thenReturn(answer);
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verify(model).generate(any(), argThat(e -> e.size() == 4), any());
+    for (String field : java.util.List.of("done_items", "issues", "next_plan", "help_needed"))
+      verify(backend)
+          .source(
+              any(),
+              eq(Fixtures.SOURCE),
+              eq(1),
+              argThat(l -> l.path("field").asText().equals(field)));
+    verify(backend, never()).search(any(), any());
+  }
+
+  @Test
   void staleTaskSnapshotStopsBeforeModelAndCannotFinalize() {
     when(backend.context(any())).thenThrow(new AgentFailure("CONTEXT_STALE", "任务已经更新", false));
     workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
@@ -177,9 +216,56 @@ class WorkflowTest {
             any(),
             argThat(
                 body ->
-                    body.at("/result/summary").asText().contains("TASK_OVERDUE")
+                    body.at("/result/summary").asText().contains("已逾期")
+                        && body.at("/result/summary").asText().contains("遇到困难")
+                        && !body.at("/result/summary").asText().contains("task-a")
                         && body.at("/result/claims").isEmpty()
                         && body.at("/result/outcome").asText().equals("insufficient_evidence")));
+  }
+
+  @Test
+  void riskReadsOnlyConfirmedRecordsAttachedToRiskyTasks() {
+    var context = Fixtures.context("risk_brief");
+    context
+        .withArray("tasks")
+        .add(
+            Fixtures.object(
+                "{\"id\":\"blocked-task\",\"title\":\"台灯费用\",\"version\":2,\"status\":\"blocked\"}"));
+    context
+        .withArray("confirmed_experiments")
+        .add(
+            Fixtures.object(
+                "{\"task_id\":\"blocked-task\",\"source_id\":\""
+                    + Fixtures.SOURCE
+                    + "\",\"source_revision\":1}"));
+    context
+        .withArray("confirmed_experiments")
+        .add(
+            Fixtures.object(
+                "{\"task_id\":\"unrelated-task\",\"source_id\":\"other-source\",\"source_revision\":1}"));
+    when(backend.context(any())).thenReturn(context);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    when(backend.source(any(), eq(Fixtures.SOURCE), eq(1), any()))
+        .thenAnswer(
+            inv -> {
+              var source =
+                  Fixtures.JSON
+                      .createObjectNode()
+                      .put("source_id", Fixtures.SOURCE)
+                      .put("source_revision", 1)
+                      .put("excerpt", "费用为0.72元，真实电价尚未确认。");
+              source.set("locator", inv.getArgument(3));
+              return source;
+            });
+    when(model.generate(any(), any(), any())).thenReturn(Fixtures.answer());
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verify(model, atLeastOnce())
+        .generate(
+            any(),
+            argThat(
+                rows -> rows.size() == 1 && rows.get(0).path("text").asText().contains("真实电价尚未确认")),
+            any());
+    verify(backend, never()).source(any(), eq("other-source"), anyInt(), any());
   }
 
   BackendClient backend = mock(BackendClient.class);

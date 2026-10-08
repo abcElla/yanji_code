@@ -8,6 +8,21 @@ import org.junit.jupiter.api.Test;
 
 class EvidenceCitationsTest {
   @Test
+  void legacyParameterJsonOffersExactValueExcerptsWithoutJsonWrappers() {
+    var evidence = Fixtures.evidence();
+    String original = "{\"运行环境与设置\":\"功率8 W。使用30天。\"}";
+    var row = (com.fasterxml.jackson.databind.node.ObjectNode) evidence.get(0);
+    row.put("text", original);
+    row.set("locator", Fixtures.object("{\"kind\":\"record_field\",\"field\":\"parameters\"}"));
+    var choices = EvidenceCitations.catalog(evidence);
+    assertThat(choices.get(0).path("quote").asText()).isEqualTo("功率8 W。");
+    for (var choice : choices) {
+      assertThat(original).contains(choice.path("quote").asText());
+      assertThat(choice.path("quote").asText()).doesNotContain("{", "\"运行环境与设置\"");
+    }
+  }
+
+  @Test
   void shortSentencesRemainWholeAndExact() {
     var evidence = Fixtures.evidence();
     String text =

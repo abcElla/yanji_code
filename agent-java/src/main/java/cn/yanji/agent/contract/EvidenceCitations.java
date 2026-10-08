@@ -1,6 +1,7 @@
 package cn.yanji.agent.contract;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.*;
 import java.util.*;
 
@@ -12,40 +13,65 @@ public final class EvidenceCitations {
     ArrayNode choices = JsonNodeFactory.instance.arrayNode();
     for (int i = 0; i < evidence.size(); i++) {
       JsonNode chunk = evidence.get(i);
-      String text = chunk.path("text").asText();
-      int start = 0;
-      for (int n = 1; start < text.length() && n <= 8; n++) {
-        int end = Math.min(text.length(), start + 140);
-        // Prefer whole short sentences; retain every original character and offset.
-        for (int cursor = start + 1; cursor <= end; cursor++) {
-          char c = text.charAt(cursor - 1);
-          if ("。！？!?".indexOf(c) >= 0
-              || (c == '.'
-                  && (cursor == text.length() || Character.isWhitespace(text.charAt(cursor))))) {
-            end = cursor;
-            break;
-          }
-        }
-        if (end == start + 140 && end < text.length()) {
-          for (int cursor = end; cursor > start + 100; cursor--) {
-            if (Character.isWhitespace(text.charAt(cursor - 1))) {
+      int n = 0;
+      for (String text : citationTexts(chunk)) {
+        int start = 0;
+        while (start < text.length() && ++n <= 8) {
+          int end = Math.min(text.length(), start + 140);
+          // Prefer whole short sentences; retain every original character and offset.
+          for (int cursor = start + 1; cursor <= end; cursor++) {
+            char c = text.charAt(cursor - 1);
+            if ("。！？!?".indexOf(c) >= 0
+                || (c == '.'
+                    && (cursor == text.length() || Character.isWhitespace(text.charAt(cursor))))) {
               end = cursor;
               break;
             }
           }
+          if (end == start + 140 && end < text.length()) {
+            for (int cursor = end; cursor > start + 100; cursor--) {
+              if (Character.isWhitespace(text.charAt(cursor - 1))) {
+                end = cursor;
+                break;
+              }
+            }
+          }
+          if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+          String quote = text.substring(start, end);
+          if (!quote.isBlank()) {
+            ObjectNode choice = choices.addObject().put("citation_id", "c" + (i + 1) + "_" + n);
+            choice.put("quote", quote);
+            for (String field : List.of("source_id", "source_revision", "chunk_id", "locator"))
+              if (chunk.has(field)) choice.set(field, chunk.get(field).deepCopy());
+          }
+          start = end;
         }
-        if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-        String quote = text.substring(start, end);
-        if (!quote.isBlank()) {
-          ObjectNode choice = choices.addObject().put("citation_id", "c" + (i + 1) + "_" + n);
-          choice.put("quote", quote);
-          for (String field : List.of("source_id", "source_revision", "chunk_id", "locator"))
-            if (chunk.has(field)) choice.set(field, chunk.get(field).deepCopy());
-        }
-        start = end;
       }
     }
     return choices;
+  }
+
+  private static List<String> citationTexts(JsonNode chunk) {
+    String text = chunk.path("text").asText();
+    if (!"record_field".equals(chunk.at("/locator/kind").asText())
+        || !Set.of("parameters", "steps", "claims", "questions")
+            .contains(chunk.at("/locator/field").asText())) return List.of(text);
+    try {
+      if (!new ObjectMapper().readTree(text).isContainerNode()) return List.of(text);
+      var values = new ArrayList<String>();
+      var strings = java.util.regex.Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"").matcher(text);
+      while (strings.find()) {
+        int after = strings.end();
+        while (after < text.length() && Character.isWhitespace(text.charAt(after))) after++;
+        if (after < text.length() && text.charAt(after) == ':') continue;
+        // Retain raw escaped bytes as an exact substring of immutable legacy text.
+        // Exclude keys and wrappers; never rewrite stored sources or old citations.
+        values.add(strings.group(1));
+      }
+      return values;
+    } catch (Exception ignored) {
+      return List.of(text);
+    }
   }
 
   public static boolean expand(ObjectNode output, ObjectNode context, ArrayNode evidence) {
@@ -105,7 +131,10 @@ public final class EvidenceCitations {
               + context.path("tasks").size()
               + "项任务。请先检查下面列出的材料和待补充内容。"
               + "具体安排由导师确认后生效。");
-    else if ("risk_brief".equals(kind)) {
+    else if ("risk_brief".equals(kind) && !context.at("/input/report_id").asText().isBlank()) {
+      if ("ok".equals(result.path("outcome").asText()))
+        result.put("summary", "已对照这份周报整理指导重点。请核对下方反馈草稿，确认后仍可修改文字，再向学生发布。");
+    } else if ("risk_brief".equals(kind)) {
       boolean detected = false;
       for (JsonNode task : context.path("tasks")) {
         if (Set.of("completed", "submitted").contains(task.path("status").asText())) continue;
@@ -151,20 +180,28 @@ public final class EvidenceCitations {
                 ? "根据这次读到的材料，先看下面几点：\n\n"
                 : "现有材料还不能完整回答你的问题，下面这些内容可供核对：\n\n");
     int shown = 0;
+    boolean feedbackHeading = false;
+    boolean manuscriptHeading = false;
     Set<String> seen = new HashSet<>();
     for (JsonNode claim : claims) {
       // Called after provenance validation. Never reuse the model's free-form summary.
       String text = displayText(claim.path("text").asText());
       if (text.isBlank() || !seen.add(text)) continue;
       if (shown == 5 || summary.length() + text.length() > 3000) break;
-      if (thesisFeedback(claim, context)) summary.append("导师对这份稿件的意见：\n");
+      if (thesisFeedback(claim, context) && !feedbackHeading) {
+        summary.append("导师对这份稿件的意见：\n");
+        feedbackHeading = true;
+      } else if (!thesisFeedback(claim, context) && feedbackHeading && !manuscriptHeading) {
+        summary.append("稿件中的相关内容：\n");
+        manuscriptHeading = true;
+      }
       summary.append("• ").append(text).append("\n\n");
       shown++;
     }
     if (shown < seen.size() || shown < claims.size()) summary.append("小结只展示部分内容，其余原文见下方。\n\n");
     summary.append(
         claims.stream().anyMatch(claim -> thesisFeedback(claim, context))
-            ? "下一步：对照这份稿件逐条核对导师意见，需要修改的地方逐项处理，并说明改了哪里；是否通过仍以导师意见为准。"
+            ? "下一步：结合这份稿件和导师意见，核对还有哪些待查证事项，再决定后续安排。"
             : "下一步：对照原文确认这些内容，再结合你的问题和导师要求决定需要补充什么。");
     if (!result.path("missing_inputs").isEmpty()) summary.append("需要补充的材料见下方，请先核对这些缺项。");
     return summary.toString();
@@ -181,6 +218,8 @@ public final class EvidenceCitations {
   }
 
   private static String displayText(String text) {
+    if (text.contains("Python Decimal") && text.matches("(?s).*Decimal\\(.*\\d\\h*\\R\\h*\\d.*"))
+      return "原文记录了 Python Decimal 计算过程，完整算式请展开下方原文查看。";
     if ("changes_requested".equals(text.trim())) return "原文标记：要求修改";
     if ("accepted".equals(text.trim())) return "原文标记：已接受";
     return text.replaceAll("(?<=[\\p{IsHan}，。；：！？、])\\h*\\R\\h*(?=[\\p{IsHan}，。；：！？、])", "")

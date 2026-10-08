@@ -2,6 +2,7 @@ package cn.yanji.agent.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.*;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /** Builds the provider input without changing the authorized backend snapshot. */
@@ -10,6 +11,23 @@ public final class ModelInputPlanner {
 
   public static ObjectNode prepare(ObjectNode context, ArrayNode evidence, ArrayNode risks) {
     ObjectNode selected = context.deepCopy();
+    if ("risk_brief".equals(context.path("kind").asText())
+        && risks.size() > 0
+        && context.at("/input/report_id").asText().isBlank()) {
+      try {
+        OffsetDateTime observed = OffsetDateTime.parse(risks.get(0).path("observed_at").asText());
+        int horizon = context.at("/input/horizon_days").asInt(7);
+        if (horizon > 0 && horizon <= 30) {
+          selected
+              .putObject("reschedule_window")
+              .put("observed_at", observed.toString())
+              .put("earliest_example", observed.plusDays(1).toString())
+              .put("latest_example", observed.plusDays(Math.max(1, horizon - 1)).toString());
+        }
+      } catch (RuntimeException ignored) {
+        // Missing observations cannot justify inventing a deadline window.
+      }
+    }
     if ("paper_guide".equals(context.path("kind").asText())) {
       ObjectNode subject = selected.withObject("/subject");
       if (!subject.hasNonNull("task_id")) subject.putNull("task_id");

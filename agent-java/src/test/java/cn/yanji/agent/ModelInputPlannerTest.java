@@ -7,6 +7,23 @@ import org.junit.jupiter.api.Test;
 
 class ModelInputPlannerTest {
   @Test
+  void riskInputProvidesLiteralFutureDeadlineChoicesFromObservationTime() {
+    var context = Fixtures.context("risk_brief");
+    context.withObject("/input").put("horizon_days", 7);
+    var risks =
+        Fixtures.JSON
+            .createArrayNode()
+            .add(
+                Fixtures.object("{\"observed_at\":\"2026-10-08T08:00:00Z\",\"task_id\":\"task\"}"));
+    var input = ModelInputPlanner.prepare(context, Fixtures.evidence(), risks);
+    assertThat(input.at("/context/reschedule_window/earliest_example").asText())
+        .isEqualTo("2026-10-09T08:00Z");
+    assertThat(input.at("/context/reschedule_window/latest_example").asText())
+        .isEqualTo("2026-10-14T08:00Z");
+    assertThat(context.has("reschedule_window")).isFalse();
+  }
+
+  @Test
   void researchAnswerUsesTheSameAuthorizedCitationCatalogAsPaperGuide() {
     var input =
         ModelInputPlanner.prepare(

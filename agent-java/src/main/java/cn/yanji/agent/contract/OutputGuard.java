@@ -97,6 +97,10 @@ public final class OutputGuard {
                 .equals(EvidenceCitations.quotedText(claim.path("source_refs"))),
             "事实条目必须使用原文摘录，记录数量和任务状态应由授权快照独立展示");
     RepeatThresholdGuard.validate(out, evidence);
+    MentorFeedbackWording.apply(out, context, evidence);
+    PaperGuideWording.apply(out, context);
+    PaperMethodWording.apply(out, context, evidence);
+    scanRefs(out, context, evidence);
     EvidenceCitations.constrainSummary(out, context, clock);
     humanizeText(
         out,
@@ -249,6 +253,26 @@ public final class OutputGuard {
               task != null
                   && !Set.of("completed", "submitted").contains(task.path("status").asText()),
               "当前任务不可改期");
+          if ("risk_brief".equals(context.path("kind").asText())) {
+            boolean risky = "blocked".equals(task.path("status").asText());
+            try {
+              risky |=
+                  OffsetDateTime.parse(task.path("due_at").asText())
+                      .toInstant()
+                      .isBefore(clock.instant());
+            } catch (RuntimeException ignored) {
+              // A missing deadline cannot prove that a task is overdue.
+            }
+            require(risky, "只可为当前逾期或受阻任务建议改期");
+            var due = OffsetDateTime.parse(row.path("new_due_at").asText()).toInstant();
+            int days = context.at("/input/horizon_days").asInt(7);
+            require(
+                days > 0
+                    && days <= 30
+                    && due.isAfter(clock.instant())
+                    && !due.isAfter(clock.instant().plus(Duration.ofDays(days))),
+                "建议截止时间必须在本次检查的未来时间范围内");
+          }
         }
       }
       case "weekly_report.draft" -> {
@@ -302,6 +326,15 @@ public final class OutputGuard {
       }
       case "mentor_feedback.draft" -> {
         text(payload.path("body"), 10000);
+        if (!context.at("/input/report_id").asText().isBlank()) {
+          require(
+              payload.path("report_id").asText().equals(context.at("/weekly_report/id").asText()),
+              "反馈周报不在当前主题内");
+          require(
+              payload.path("report_revision").asInt()
+                  == context.at("/weekly_report/current_revision").asInt(),
+              "反馈修订不匹配当前周报");
+        }
         require(
             payload.path("report_revision").isIntegralNumber()
                 && payload.path("report_revision").asInt() > 0,

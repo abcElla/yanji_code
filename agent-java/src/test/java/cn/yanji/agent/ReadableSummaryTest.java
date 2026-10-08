@@ -10,6 +10,41 @@ import org.junit.jupiter.api.Test;
 
 class ReadableSummaryTest {
   @Test
+  void wrappedCodeRemainsInOriginalCitationRatherThanBecomingAMalformedSummaryFormula() {
+    var output = Fixtures.answer();
+    var claim = (ObjectNode) output.at("/result/claims/0");
+    String original = "实际运行Python Decimal计算：Decimal(8)/1000*5*3\r\n0=1.2。";
+    claim.put("text", original);
+    ((ObjectNode) claim.at("/source_refs/0")).put("quote", original);
+    EvidenceCitations.constrainSummary(output, Fixtures.context("research_qa"), Clock.systemUTC());
+    assertThat(output.at("/result/summary").asText())
+        .contains("Python Decimal", "原文")
+        .doesNotContain("*3 0");
+    assertThat(claim.at("/source_refs/0/quote").asText()).isEqualTo(original);
+  }
+
+  @Test
+  void thesisFeedbackUsesOneHeadingAndSeparatesManuscriptQuotes() {
+    var context = Fixtures.context("research_qa");
+    context.putObject("subject").put("paper_id", "paper");
+    var output = Fixtures.answer();
+    var claims = output.withObject("/result").putArray("claims");
+    for (String text : new String[] {"请说明参数来源。", "请核对单位。", "这是理论估算。"}) {
+      var claim = claims.addObject().put("text", text);
+      claim
+          .putArray("source_refs")
+          .addObject()
+          .putObject("locator")
+          .put("kind", "record_field")
+          .put("field", text.startsWith("请") ? "content" : "results");
+    }
+    EvidenceCitations.constrainSummary(output, context, Clock.systemUTC());
+    String summary = output.at("/result/summary").asText();
+    assertThat(summary.split("导师对这份稿件的意见：", -1)).hasSize(2);
+    assertThat(summary).contains("稿件中的相关内容：", "请说明参数来源。", "请核对单位。", "这是理论估算。");
+  }
+
+  @Test
   void rawDecisionIsReadableWithoutInventingMentorApproval() {
     var output = Fixtures.answer();
     var claim = (ObjectNode) output.at("/result/claims/0");
