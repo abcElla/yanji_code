@@ -103,7 +103,8 @@ public class AgentService {
           "VALIDATION_ERROR",
           "stage_plan 需要有效 stage_id");
     }
-    if (kind.equals("paper_guide")) {
+    if (kind.equals("paper_guide")
+        || (kind.equals("research_qa") && subject.get("paper_id") != null)) {
       var paper = db.get("papers", str(subject, "paper_id"));
       require(
           paper != null

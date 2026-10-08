@@ -30,6 +30,7 @@ public class ApiController {
   final FileSourceService files;
   final OverviewService overview;
   final GuidanceService guidance;
+  final ThesisService theses;
   final Environment env;
   final TransactionTemplate tx;
 
@@ -44,6 +45,7 @@ public class ApiController {
       FileSourceService files,
       OverviewService overview,
       GuidanceService guidance,
+      ThesisService theses,
       Environment env,
       PlatformTransactionManager tm) {
     this.db = db;
@@ -56,6 +58,7 @@ public class ApiController {
     this.files = files;
     this.overview = overview;
     this.guidance = guidance;
+    this.theses = theses;
     this.env = env;
     tx = new TransactionTemplate(tm);
   }
@@ -165,6 +168,12 @@ public class ApiController {
                 return new Download(
                     files.storage.get(str(f, "object_key")), str(f, "mime"), str(f, "id"));
               }
+              if (relative.startsWith("/theses/") && relative.endsWith("/download")) {
+                String[] parts = relative.split("/");
+                var f = theses.download(actor, parts[2], parts[4]);
+                return new Download(
+                    files.storage.get(str(f, "object_key")), str(f, "mime"), str(f, "id"));
+              }
               boolean idem =
                   method.equals("POST")
                       && (relative.equals("/agent-runs")
@@ -186,6 +195,7 @@ public class ApiController {
                       || (method.equals("POST")
                           && relative.equals("/guidance")
                           && request.getHeader("Idempotency-Key") != null);
+              idem = idem || (method.equals("POST") && relative.startsWith("/theses"));
               if (idem) {
                 String key = request.getHeader("Idempotency-Key");
                 require(
@@ -195,6 +205,7 @@ public class ApiController {
                     "Idempotency-Key 必填，最多100字符");
                 db.lock("users", actor);
                 if (relative.equals("/guidance")) guidance.authoringLab(actor, b);
+                if (relative.startsWith("/theses")) theses.authorizeWrite(actor, relative, b);
                 authorizeReplay(relative, actor);
                 if (relative.startsWith("/tasks/") && relative.endsWith("/transition"))
                   stages.authorizeCompletionReplay(actor, relative.split("/")[2], b);
@@ -284,6 +295,7 @@ public class ApiController {
       case "auth", "me", "mentors", "mentor-applications" ->
           identity.handle(method, path, actor, b, q, auth, ip);
       case "guidance" -> guidance.handle(method, path, actor, b, q);
+      case "theses" -> theses.handle(method, path, actor, b, q);
       case "stages", "tasks" -> stages.handle(method, path, actor, b, q);
       case "experiments", "notes", "weekly-reports", "review-drafts" ->
           records.handle(method, path, actor, b, q);

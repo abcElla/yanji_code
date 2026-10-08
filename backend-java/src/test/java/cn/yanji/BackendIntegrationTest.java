@@ -153,6 +153,369 @@ class BackendIntegrationTest {
   }
 
   @Test
+  void thesisHistoryFeedbackDownloadAndScopedResearch() throws Exception {
+    var thesis =
+        call(
+            "POST",
+            "/api/v1/theses",
+            studentToken,
+            map("title", "食堂排队研究", "lab_id", lab),
+            201,
+            "thesis-create");
+    String id = str(thesis, "id"), base = "/api/v1/theses/" + id;
+    assertThat(
+            list(
+                call("GET", "/api/v1/theses?student_id=" + student, mentorToken, null, 200)
+                    .get("items")))
+        .extracting(v -> str(obj(v), "id"))
+        .contains(id);
+    call("GET", base, otherToken, null, 404);
+    call("GET", "/api/v1/theses?student_id=" + student, otherToken, null, 403);
+    call(
+        "POST",
+        "/api/v1/theses",
+        mentorToken,
+        map("title", "越权", "lab_id", lab),
+        403,
+        "mentor-create");
+    byte[] firstBytes = docx("排队初稿：模拟参与者等待时间");
+    String file1 = thesisFile(firstBytes), file2 = thesisFile(docx("排队修改稿：补充中位数"));
+    var body1 = map("file_id", file1, "change_summary", "初稿", "expected_version", 1);
+    var r1 = call("POST", base + "/revisions", studentToken, body1, 201, "revision-one");
+    assertThat(call("POST", base + "/revisions", studentToken, body1, 201, "revision-one"))
+        .isEqualTo(r1);
+    assertThat(
+            call("POST", base + "/revisions", studentToken, body1, 201, "revision-one-new-key")
+                .get("id"))
+        .isEqualTo(r1.get("id"));
+    call(
+        "POST",
+        base + "/revisions",
+        studentToken,
+        map("file_id", file2, "change_summary", "过期", "expected_version", 1),
+        409,
+        "stale-revision");
+    var r2 =
+        call(
+            "POST",
+            base + "/revisions",
+            studentToken,
+            map("file_id", file2, "change_summary", "补充统计", "expected_version", 2),
+            201,
+            "revision-two");
+    String feedbackPath = base + "/revisions/" + str(r1, "id") + "/feedback";
+    var fb = map("content", "请补充模拟样本取得方法和等待时间中位数", "decision", "changes_requested");
+    call("POST", feedbackPath, studentToken, fb, 403, "student-feedback");
+    var stranger = account("mentor");
+    call("GET", base, stranger[1], null, 404);
+    call("POST", feedbackPath, stranger[1], fb, 404, "stranger-feedback");
+    var feedback = call("POST", feedbackPath, mentorToken, fb, 201, "feedback-one");
+    assertThat(feedback.get("mentor_name")).isEqualTo("mentor测试");
+    assertThat(call("POST", feedbackPath, mentorToken, fb, 201, "feedback-one"))
+        .isEqualTo(feedback);
+    call(
+        "POST",
+        base + "/revisions/" + str(r2, "id") + "/feedback",
+        mentorToken,
+        map("content", "方法说明清楚，修改稿通过", "decision", "accepted"),
+        201,
+        "feedback-accepted");
+    var detail = call("GET", base, studentToken, null, 200);
+    assertThat(num(detail, "version")).isEqualTo(3);
+    assertThat(list(detail.get("revisions")))
+        .extracting(v -> num(obj(v), "revision_number"))
+        .containsExactly(2, 1);
+    assertThat(list(obj(list(detail.get("revisions")).get(1)).get("feedback"))).hasSize(1);
+    String downloadPath = base + "/revisions/" + str(r1, "id") + "/download";
+    var download =
+        mvc.perform(get(downloadPath).header("Authorization", "Bearer " + mentorToken)).andReturn();
+    assertThat(download.getResponse().getStatus()).isEqualTo(200);
+    assertThat(download.getResponse().getContentAsByteArray()).isEqualTo(firstBytes);
+    call("GET", downloadPath, otherToken, null, 404);
+    workers.processFileOnce();
+    workers.processFileOnce();
+    assertThat(call("GET", base, studentToken, null, 200).get("revisions")).isNotNull();
+    var run =
+        call(
+            "POST",
+            "/api/v1/agent-runs",
+            studentToken,
+            map(
+                "kind",
+                "research_qa",
+                "subject",
+                map("student_id", student, "paper_id", r1.get("paper_id")),
+                "input",
+                map("question", "导师要求我补充哪些统计内容？")),
+            202,
+            "thesis-qa");
+    String runId = str(run, "run_id");
+    var claim =
+        internal("/runs/" + runId + "/claim", map("worker_id", "thesis-test"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    var context = internal("/runs/" + runId + "/context", null, 200, attempt, lease);
+    assertThat(list(context.get("source_versions")))
+        .extracting(v -> str(obj(v), "source_id"))
+        .contains(
+            str(
+                db.one(
+                    "sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id")),
+                "id"))
+        .doesNotContain(str(db.get("papers", str(r2, "paper_id")), "source_id"));
+    var search = internal("/runs/" + runId + "/search", map("query", "中位数"), 200, attempt, lease);
+    assertThat(json(search)).contains("请补充模拟样本取得方法和等待时间中位数");
+    assertThat(json(search)).doesNotContain("方法说明清楚，修改稿通过");
+    var feedbackSource =
+        db.one("sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id"));
+    String sourceId = str(feedbackSource, "id");
+    call("GET", "/api/v1/sources/" + sourceId, otherToken, null, 404);
+    var sourceExcerpt =
+        internal(
+            "/runs/"
+                + runId
+                + "/sources/"
+                + sourceId
+                + "?locator="
+                + java.net.URLEncoder.encode(
+                    json(map("kind", "record_field", "field", "content")),
+                    java.nio.charset.StandardCharsets.UTF_8),
+            null,
+            200,
+            attempt,
+            lease);
+    assertThat(sourceExcerpt.get("excerpt")).isEqualTo("请补充模拟样本取得方法和等待时间中位数");
+    var realReference =
+        map(
+            "source_id",
+            sourceId,
+            "source_revision",
+            1,
+            "locator",
+            map("kind", "record_field", "field", "content"),
+            "quote",
+            "模拟样本取得方法");
+    access.evidence(student, lab, List.of(realReference));
+    realReference.put("quote", "伪造的导师意见");
+    assertThatThrownBy(() -> access.evidence(student, lab, List.of(realReference)))
+        .isInstanceOf(AppError.class);
+    new TransactionTemplate(tm)
+        .execute(
+            s -> {
+              db.execute(
+                  "UPDATE mentorships SET active=FALSE WHERE student_id=? AND mentor_id=?",
+                  student,
+                  mentor);
+              return null;
+            });
+    call("GET", downloadPath, mentorToken, null, 404);
+    call("POST", feedbackPath, mentorToken, fb, 404, "feedback-one");
+    call("GET", base, mentorToken, null, 404);
+    call("GET", "/api/v1/sources/" + sourceId, mentorToken, null, 404);
+  }
+
+  @Test
+  void thesisMaximumLengthTitlePublishesWithoutTruncatingArchiveTitle() throws Exception {
+    String title = "论文".repeat(250);
+    var thesis =
+        call(
+            "POST",
+            "/api/v1/theses",
+            studentToken,
+            map("title", title, "lab_id", lab),
+            201,
+            "long-title");
+    String base = "/api/v1/theses/" + str(thesis, "id");
+    call(
+        "POST",
+        base + "/revisions",
+        studentToken,
+        map("file_id", thesisFile(docx("内容")), "change_summary", "初稿", "expected_version", 1),
+        201,
+        "long-title-revision");
+    assertThat(call("GET", base, studentToken, null, 200).get("title")).isEqualTo(title);
+    // This test shares the integration database: finish its real ingest event before the next test.
+    workers.processFileOnce();
+  }
+
+  @Test
+  void thesisConcurrentVersionsAndFileOwnership() throws Exception {
+    var thesis =
+        call(
+            "POST",
+            "/api/v1/theses",
+            studentToken,
+            map("title", "并发论文", "lab_id", lab),
+            201,
+            "create-concurrent");
+    String base = "/api/v1/theses/" + str(thesis, "id");
+    String f1 = thesisFile(docx("第一稿")), f2 = thesisFile(docx("第二稿"));
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+    var gate = new java.util.concurrent.CountDownLatch(1);
+    try {
+      var jobs = new ArrayList<java.util.concurrent.Future<Integer>>();
+      for (String file : List.of(f1, f2))
+        jobs.add(
+            executor.submit(
+                () -> {
+                  gate.await();
+                  return mvc.perform(
+                          post(base + "/revisions")
+                              .contentType("application/json")
+                              .header("Authorization", "Bearer " + studentToken)
+                              .header("Idempotency-Key", file)
+                              .content(
+                                  json(
+                                      map(
+                                          "file_id",
+                                          file,
+                                          "change_summary",
+                                          "提交",
+                                          "expected_version",
+                                          1))))
+                      .andReturn()
+                      .getResponse()
+                      .getStatus();
+                }));
+      gate.countDown();
+      assertThat(List.of(jobs.get(0).get(), jobs.get(1).get())).containsExactlyInAnyOrder(201, 409);
+    } finally {
+      executor.shutdownNow();
+    }
+    assertThat(list(call("GET", base, studentToken, null, 200).get("revisions"))).hasSize(1);
+    call(
+        "POST",
+        base + "/revisions",
+        mentorToken,
+        map("file_id", f1, "change_summary", "导师提交", "expected_version", 2),
+        403,
+        "mentor-revision");
+    call(
+        "POST",
+        base + "/revisions",
+        studentToken,
+        map("file_id", uid(), "change_summary", "非法文件", "expected_version", 2),
+        404,
+        "missing-file");
+    workers.processFileOnce();
+  }
+
+  String thesisFile(byte[] bytes) throws Exception {
+    var response =
+        mvc.perform(
+                multipart("/api/v1/files")
+                    .file(
+                        new MockMultipartFile(
+                            "file",
+                            "thesis.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            bytes))
+                    .param("purpose", "paper")
+                    .param("lab_id", lab)
+                    .param("client_upload_id", uid())
+                    .header("Authorization", "Bearer " + studentToken)
+                    .header("Idempotency-Key", uid()))
+            .andReturn();
+    assertThat(response.getResponse().getStatus()).isEqualTo(201);
+    return str(obj(obj(parse(response.getResponse().getContentAsString())).get("data")), "file_id");
+  }
+
+  @Test
+  void readingNoteListRespectsPaperStudentConfirmationAndRevokedBinding() throws Exception {
+    var paper = readyQaPaper("lab", "可阅读的资料内容");
+    String pid = str(paper, "id");
+    String url = "/api/v1/notes?paper_id=" + pid + "&student_id=" + student;
+    var draft =
+        call(
+            "POST",
+            "/api/v1/notes",
+            studentToken,
+            map("paper_id", pid, "claims", List.of("未确认的阅读想法")),
+            201);
+    var confirmed =
+        call(
+            "POST",
+            "/api/v1/notes",
+            studentToken,
+            map("paper_id", pid, "claims", List.of("已核对的阅读要点")),
+            201);
+    call(
+        "POST",
+        "/api/v1/notes/" + str(confirmed, "id") + "/confirm",
+        studentToken,
+        map("expected_version", 1),
+        200);
+    var own = call("GET", url, studentToken, null, 200);
+    assertThat(list(own.get("items")))
+        .extracting(v -> str(obj(v), "id"))
+        .containsExactlyInAnyOrder(str(draft, "id"), str(confirmed, "id"));
+    assertThat(json(own)).contains("未确认的阅读想法", "已核对的阅读要点");
+    assertThat(
+            list(
+                call("GET", "/api/v1/notes?paper_id=" + pid, studentToken, null, 200).get("items")))
+        .hasSize(2);
+    var mentorNotes = call("GET", url, mentorToken, null, 200);
+    assertThat(list(mentorNotes.get("items")))
+        .extracting(v -> str(obj(v), "id"))
+        .containsExactly(str(confirmed, "id"));
+    assertThat(json(mentorNotes)).doesNotContain("未确认的阅读想法");
+    var join =
+        obj(
+            call(
+                    "POST",
+                    "/api/v1/mentor-applications",
+                    otherToken,
+                    map("mentor_id", mentor, "lab_id", lab),
+                    201)
+                .get("application"));
+    call(
+        "POST",
+        "/api/v1/mentor-applications/" + str(join, "id") + "/decision",
+        mentorToken,
+        map("decision", "approve"),
+        200);
+    var othersDraft =
+        call(
+            "POST",
+            "/api/v1/notes",
+            otherToken,
+            map("paper_id", pid, "claims", List.of("另一学生私有草稿")),
+            201);
+    assertThat(
+            list(
+                call("GET", "/api/v1/notes?paper_id=" + pid, studentToken, null, 200).get("items")))
+        .extracting(v -> str(obj(v), "id"))
+        .doesNotContain(str(othersDraft, "id"));
+    assertThat(
+            list(call("GET", "/api/v1/notes?paper_id=" + pid, otherToken, null, 200).get("items")))
+        .extracting(v -> str(obj(v), "id"))
+        .containsExactly(str(othersDraft, "id"));
+    call("GET", url, otherToken, null, 404);
+    call("GET", url, account("mentor")[1], null, 404);
+    call("GET", "/api/v1/notes", studentToken, null, 422);
+    call("GET", "/api/v1/notes?paper_id=invalid", studentToken, null, 422);
+    call("GET", "/api/v1/notes?paper_id=" + uid(), studentToken, null, 404);
+    var privatePaper = readyQaPaper("private", "私有资料");
+    call(
+        "GET",
+        "/api/v1/notes?paper_id=" + str(privatePaper, "id") + "&student_id=" + student,
+        mentorToken,
+        null,
+        404);
+    new TransactionTemplate(tm)
+        .execute(
+            s -> {
+              db.execute(
+                  "UPDATE mentorships SET active=FALSE WHERE student_id=? AND mentor_id=?",
+                  student,
+                  mentor);
+              return null;
+            });
+    call("GET", url, mentorToken, null, 404);
+    assertThat(list(call("GET", url, studentToken, null, 200).get("items"))).hasSize(2);
+  }
+
+  @Test
   void identityAndPasswordRevocation() throws Exception {
     var me = call("GET", "/api/v1/me", studentToken, null, 200);
     assertThat(me.get("collaboration_enabled")).isEqualTo(true);

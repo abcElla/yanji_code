@@ -318,6 +318,16 @@ public class RecordService {
     }
     if (p.length == 2) {
       if (method.equals("POST")) return create(actor, table, b);
+      if (table.equals("reading_notes")) {
+        var paper = access.found(db.get("papers", str(q, "paper_id")));
+        require(access.source(actor, paper), 404, "NOT_FOUND", "文献不存在");
+        if (q.get("student_id") != null)
+          require(
+              access.canStudent(actor, str(q, "student_id"), str(paper, "lab_id"), false),
+              404,
+              "NOT_FOUND",
+              "笔记范围不存在");
+      }
       var scopes = access.scopes(actor, str(q, "student_id"));
       String owner = table.equals("weekly_reports") ? "student_id" : "owner_id";
       if (q.get("task_id") != null) {
@@ -329,6 +339,8 @@ public class RecordService {
               .filter(r -> access.inScopes(r, scopes, owner))
               .filter(r -> !table.equals("reading_notes") || access.noteReadable(actor, r))
               .filter(
+                  r -> !table.equals("reading_notes") || eq(r.get("paper_id"), q.get("paper_id")))
+              .filter(
                   r ->
                       eq(r.get(owner), actor)
                           || (!eq(r.get("status"), "draft")
@@ -339,7 +351,12 @@ public class RecordService {
                   r -> q.get("week_start") == null || eq(r.get("week_start"), q.get("week_start")))
               .filter(r -> q.get("status") == null || eq(r.get("status"), q.get("status")))
               .toList();
-      String key = table.equals("experiments") ? "experiments" : "reports";
+      String key =
+          switch (table) {
+            case "experiments" -> "experiments";
+            case "reading_notes" -> "items";
+            default -> "reports";
+          };
       var page = page(rows, q, key, "created_at");
       page.put(
           key,

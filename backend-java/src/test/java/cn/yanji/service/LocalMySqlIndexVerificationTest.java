@@ -4,7 +4,6 @@ import static cn.yanji.core.Data.*;
 import static org.assertj.core.api.Assertions.*;
 
 import cn.yanji.mapper.Repository;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -12,14 +11,17 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.env.MockEnvironment;
+import org.yaml.snakeyaml.Yaml;
 
 /** Opt-in: builds only embedding metadata for existing immutable chunks, never business records. */
 @EnabledIfSystemProperty(named = "verify.local.mysql.index", matches = "true")
 class LocalMySqlIndexVerificationTest {
   @Test
   void buildsFirstBatchOfExistingMySqlChunkVectors() throws Exception {
-    Map<?, ?> config =
-        new ObjectMapper().readValue(Path.of("config/application-local.yml").toFile(), Map.class);
+    Map<?, ?> config;
+    try (var input = java.nio.file.Files.newInputStream(Path.of("config/application-local.yml"))) {
+      config = new Yaml().load(input);
+    }
     var spring = (Map<?, ?>) config.get("spring");
     var database = (Map<?, ?>) spring.get("datasource");
     var datasource =

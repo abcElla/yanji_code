@@ -105,6 +105,23 @@ public class InternalAgentService {
   boolean visibleSource(Map<String, Object> r, String actor, Map<String, Object> s) {
     if (!access.source(actor, s) || !eq(s.get("lab_id"), r.get("lab_id"))) return false;
     String kind = str(s, "kind");
+    if (kind.equals("thesis_feedback")) {
+      var feedback = db.get("thesis_feedback", str(s, "entity_id"));
+      var revision =
+          feedback == null ? null : db.get("thesis_revisions", str(feedback, "revision_id"));
+      var thesis = revision == null ? null : db.get("theses", str(revision, "thesis_id"));
+      var sr =
+          db.one(
+              "source_revisions",
+              "WHERE source_id=? AND revision=?",
+              s.get("id"),
+              s.get("active_revision"));
+      return thesis != null
+          && eq(thesis.get("student_id"), r.get("student_id"))
+          && sr != null
+          && json(pick(feedback, "content", "decision", "mentor_id", "created_at"))
+              .equals(str(sr, "text_snapshot"));
+    }
     if (kind.equals("paper")) {
       var p = db.get("papers", str(s, "entity_id"));
       return p != null && access.source(actor, p) && eq(p.get("ingest_status"), "ready");
@@ -157,6 +174,7 @@ public class InternalAgentService {
 
   boolean stageSource(Map<String, Object> s, String stage, Map<String, Object> r) {
     String kind = str(s, "kind");
+    if (kind.equals("thesis_feedback")) return false;
     if (kind.equals("rule")) {
       var st = db.get("stages", stage);
       return st != null && eq(s.get("entity_id"), st.get("rule_set_id"));
@@ -244,8 +262,24 @@ public class InternalAgentService {
             .filter(s -> stageId == null || stageSource(s, stageId, run))
             .filter(
                 s -> {
-                  if (!eq(run.get("kind"), "paper_guide")) return true;
                   String paperId = str(obj(run.get("subject")), "paper_id");
+                  if (eq(run.get("kind"), "research_qa") && paperId != null) {
+                    if (eq(s.get("kind"), "paper")) return eq(s.get("entity_id"), paperId);
+                    if (eq(s.get("kind"), "thesis_feedback")) {
+                      var feedback = db.get("thesis_feedback", str(s, "entity_id"));
+                      var revision =
+                          feedback == null
+                              ? null
+                              : db.get("thesis_revisions", str(feedback, "revision_id"));
+                      return revision != null && eq(revision.get("paper_id"), paperId);
+                    }
+                    if (Set.of("note", "reading_note").contains(str(s, "kind"))) {
+                      var note = db.get("reading_notes", str(s, "entity_id"));
+                      return note != null && eq(note.get("paper_id"), paperId);
+                    }
+                    return false;
+                  }
+                  if (!eq(run.get("kind"), "paper_guide")) return true;
                   if (eq(s.get("kind"), "paper")) return eq(s.get("entity_id"), paperId);
                   if (!Set.of("note", "reading_note").contains(str(s, "kind"))) return false;
                   var note = db.get("reading_notes", str(s, "entity_id"));

@@ -1563,5 +1563,106 @@
       "default": null,
       "nullable": false
     }
+  },
+  "theses": {
+    "id": {
+      "kind": "string",
+      "default": "@uuid",
+      "nullable": false
+    },
+    "lab_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "student_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "title": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "version": {
+      "kind": "integer",
+      "default": 1,
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    }
+  },
+  "thesis_revisions": {
+    "id": {
+      "kind": "string",
+      "default": "@uuid",
+      "nullable": false
+    },
+    "thesis_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "revision_number": {
+      "kind": "integer",
+      "default": null,
+      "nullable": false
+    },
+    "file_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "paper_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "change_summary": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    }
+  },
+  "thesis_feedback": {
+    "id": {
+      "kind": "string",
+      "default": "@uuid",
+      "nullable": false
+    },
+    "revision_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "mentor_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "content": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "decision": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    }
   }
 }

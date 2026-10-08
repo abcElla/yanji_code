@@ -84,6 +84,17 @@ public class Access {
     try {
       String kind = str(row, "kind");
       if (kind.equals("paper")) return basicSource(actor, db.get("papers", str(row, "entity_id")));
+      if (kind.equals("thesis_feedback")) {
+        var feedback = db.get("thesis_feedback", str(row, "entity_id"));
+        var revision =
+            feedback == null ? null : db.get("thesis_revisions", str(feedback, "revision_id"));
+        var thesis = revision == null ? null : db.get("theses", str(revision, "thesis_id"));
+        return thesis != null
+            && eq(thesis.get("student_id"), row.get("owner_id"))
+            && eq(thesis.get("lab_id"), row.get("lab_id"))
+            && canStudent(actor, str(thesis, "student_id"), str(thesis, "lab_id"), false)
+            && basicSource(actor, db.get("papers", str(revision, "paper_id")));
+      }
       if (kind.equals("experiment")) {
         var record = db.get("experiments", str(row, "entity_id"));
         return record != null
