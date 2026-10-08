@@ -129,17 +129,7 @@ public final class EvidenceCitations {
             "已选取"
                 + result.path("claims").size()
                 + "条相关记录。可以先联系学生确认遇到了什么困难，再决定怎样调整安排。材料不足时，暂时不能判断问题的原因。");
-    } else if ("research_qa".equals(kind))
-      result.put(
-          "summary",
-          "针对你的问题，我查看了现有材料，整理了"
-              + result.path("claims").size()
-              + "条相关内容。\n\n"
-              + (result.path("missing_inputs").isEmpty()
-                  ? "你可以结合下面的材料继续推进；涉及研究结论时，还需要实际结果支持。"
-                  : "下面列出了需要补充的材料，建议先从这些事项开始准备。")
-              + "结合导师要求决定下一步。"
-              + "建议需要你确认，不会自动改动任务或记录。");
+    } else if ("research_qa".equals(kind)) result.put("summary", researchSummary(result, context));
     else if ("paper_guide".equals(kind))
       result.put(
           "summary",
@@ -148,6 +138,54 @@ public final class EvidenceCitations {
               + "》选取"
               + result.path("claims").size()
               + "处值得关注的内容。\n\n请结合原文阅读，再检查下方笔记草稿和待思考的问题。这里仅整理本次读取的内容，不能代替通读全文。");
+  }
+
+  private static String researchSummary(ObjectNode result, ObjectNode context) {
+    var claims = new ArrayList<JsonNode>();
+    result.path("claims").forEach(claims::add);
+    claims.sort(Comparator.comparing(claim -> !thesisFeedback(claim, context)));
+    if (claims.isEmpty()) return "这次读到的材料还不足以回答你的问题。需要补充的内容见下方，请和导师确认后再继续。";
+    StringBuilder summary =
+        new StringBuilder(
+            "ok".equals(result.path("outcome").asText())
+                ? "根据这次读到的材料，先看下面几点：\n\n"
+                : "现有材料还不能完整回答你的问题，下面这些内容可供核对：\n\n");
+    int shown = 0;
+    Set<String> seen = new HashSet<>();
+    for (JsonNode claim : claims) {
+      // Called after provenance validation. Never reuse the model's free-form summary.
+      String text = displayText(claim.path("text").asText());
+      if (text.isBlank() || !seen.add(text)) continue;
+      if (shown == 5 || summary.length() + text.length() > 3000) break;
+      if (thesisFeedback(claim, context)) summary.append("导师对这份稿件的意见：\n");
+      summary.append("• ").append(text).append("\n\n");
+      shown++;
+    }
+    if (shown < seen.size() || shown < claims.size()) summary.append("小结只展示部分内容，其余原文见下方。\n\n");
+    summary.append(
+        claims.stream().anyMatch(claim -> thesisFeedback(claim, context))
+            ? "下一步：对照这份稿件逐条核对导师意见，需要修改的地方逐项处理，并说明改了哪里；是否通过仍以导师意见为准。"
+            : "下一步：对照原文确认这些内容，再结合你的问题和导师要求决定需要补充什么。");
+    if (!result.path("missing_inputs").isEmpty()) summary.append("需要补充的材料见下方，请先核对这些缺项。");
+    return summary.toString();
+  }
+
+  private static boolean thesisFeedback(JsonNode claim, ObjectNode context) {
+    if (!context.at("/subject/paper_id").isTextual()) return false;
+    // A paper-specific backend snapshot permits this paper, its notes and its feedback only.
+    // Within that scope record_field.content is the feedback content, never another revision.
+    for (JsonNode ref : claim.path("source_refs"))
+      if ("record_field".equals(ref.at("/locator/kind").asText())
+          && "content".equals(ref.at("/locator/field").asText())) return true;
+    return false;
+  }
+
+  private static String displayText(String text) {
+    if ("changes_requested".equals(text.trim())) return "原文标记：要求修改";
+    if ("accepted".equals(text.trim())) return "原文标记：已接受";
+    return text.replaceAll("(?<=[\\p{IsHan}，。；：！？、])\\h*\\R\\h*(?=[\\p{IsHan}，。；：！？、])", "")
+        .replaceAll("\\s+", " ")
+        .trim();
   }
 
   public static String quotedText(JsonNode refs) {

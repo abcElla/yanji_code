@@ -23,21 +23,21 @@ public final class CoverageDisclosure {
     String recordNotice = "";
     if (partial) {
       recordNotice =
-          "记录覆盖范围：后端候选共"
+          "这次可参考的已确认记录共"
               + count(coverage, "total_records")
-              + "条已确认记录，内联"
+              + "条，实际读到"
               + count(coverage, "included_records")
-              + "条，省略"
+              + "条，还有"
               + count(coverage, "omitted_records")
-              + "条。本次仅依据检索到的内联材料整理，省略记录未补读，不能视为完整记录总结。";
-      if (truncated) recordNotice += "授权来源受到来源上限限制，不能保证补读全部省略记录。";
+              + "条还没有读取。因此，这份整理不能代表全部记录。";
+      if (truncated) recordNotice += "这次能读取的材料数量有限，不能保证读取全部未展示的记录。";
       else if (coverage.has("omitted_records_searchable")
           && !coverage.path("omitted_records_searchable").asBoolean())
-        recordNotice += "后端未保证省略记录可补读。";
+        recordNotice += "其余记录暂不确定能否读取。";
       result.withArray("limitations").add(recordNotice);
       if ("weekly_report".equals(context.path("kind").asText())
           && "ok".equals(result.path("outcome").asText()))
-        result.put("summary", recordNotice + "周报草稿仅选取关键事实，提交前需人工核对。");
+        result.put("summary", recordNotice + "周报草稿只整理了部分内容，提交前请核对原始记录。");
       else result.put("summary", recordNotice + "\n" + result.path("summary").asText());
     }
     String paperNotice = "";
@@ -45,14 +45,14 @@ public final class CoverageDisclosure {
       JsonNode stats = context.path("retrieval_coverage");
       paperNotice =
           stats.path("stats_available").asBoolean()
-              ? "文献检索范围：本次取得"
+              ? "这次读到了文献中的"
                   + count(stats, "included_chunks")
                   + "/"
                   + count(stats, "eligible_chunks")
-                  + "个授权分块；"
-                  + (stats.path("coverage_complete").asBoolean() ? "检索返回全部候选分块，" : "仍有候选分块未覆盖，")
-                  + "导读只选取部分原文摘录，未覆盖全文阅读与结论验证。"
-              : "文献检索未提供完整覆盖统计；导读只选取检索材料中的部分原文摘录，未覆盖全文阅读与结论验证。";
+                  + "段材料；"
+                  + (stats.path("coverage_complete").asBoolean() ? "本次可读取的片段都已返回，" : "还有片段没有读到，")
+                  + "导读只摘取了部分原文，没有阅读全文，也没有验证研究结论。"
+              : "暂时无法确定这次读到了文献的多少内容。导读只摘取了部分原文，没有阅读全文，也没有验证研究结论。";
       result.put("summary", result.path("summary").asText() + "\n" + paperNotice);
       result.withArray("limitations").add(paperNotice);
     }

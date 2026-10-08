@@ -9,6 +9,58 @@ import org.junit.jupiter.api.Test;
 
 class RepeatThresholdTest {
   @Test
+  void explicitlyNegatedMinimumCannotAuthorizeNewAcceptanceThreshold() {
+    var raw = Fixtures.answer();
+    var proposal = Fixtures.plan();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) proposal.at("/payload/tasks/0"))
+        .putArray("acceptance_criteria")
+        .add("论文必须至少3项局限");
+    raw.withArray("proposal_drafts").add(proposal);
+    var evidence = Fixtures.evidence();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) evidence.get(0))
+        .put("text", "实验结果为10，导师不要求至少3项局限。");
+    assertThatThrownBy(
+            () ->
+                new OutputGuard(Fixtures.JSON, Clock.systemUTC())
+                    .prepare(raw, Fixtures.planningContext(), evidence, 1))
+        .isInstanceOf(AgentFailure.class)
+        .hasMessageContaining("数量门槛");
+  }
+
+  @Test
+  void unsourcedChineseMinimumInTaskAcceptanceIsRejected() {
+    var raw = Fixtures.answer();
+    var proposal = Fixtures.plan();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) proposal.at("/payload/tasks/0"))
+        .putArray("acceptance_criteria")
+        .add("论文包含三项以上具体限制");
+    raw.withArray("proposal_drafts").add(proposal);
+    assertThatThrownBy(
+            () ->
+                new OutputGuard(Fixtures.JSON, Clock.systemUTC())
+                    .prepare(raw, Fixtures.planningContext(), Fixtures.evidence(), 1))
+        .isInstanceOf(AgentFailure.class)
+        .hasMessageContaining("数量门槛");
+  }
+
+  @Test
+  void explicitlySourcedTaskMinimumIsPreserved() {
+    var raw = Fixtures.answer();
+    var proposal = Fixtures.plan();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) proposal.at("/payload/tasks/0"))
+        .putArray("acceptance_criteria")
+        .add("论文包含三项以上具体限制");
+    raw.withArray("proposal_drafts").add(proposal);
+    var evidence = Fixtures.evidence();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) evidence.get(0))
+        .put("text", "实验结果为10；导师要求至少3项具体限制。");
+    assertThat(
+            new OutputGuard(Fixtures.JSON, Clock.systemUTC())
+                .prepare(raw, Fixtures.planningContext(), evidence, 1))
+        .isNotNull();
+  }
+
+  @Test
   void unsupportedMinimumIsRejectedAcrossUserFacingFields() {
     var guard = new OutputGuard(Fixtures.JSON, Clock.systemUTC());
     for (String field : java.util.List.of("summary", "missing_inputs", "limitations")) {

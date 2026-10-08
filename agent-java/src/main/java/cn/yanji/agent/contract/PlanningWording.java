@@ -15,6 +15,9 @@ final class PlanningWording {
               + "|[0-9]+\\s*[–—~～-]\\s*[0-9]+\\s*(?:字|次|种|项|个|份|张|组|点|处|条|类|页|行|篇)(?:的)?");
 
   private static final Pattern EXAMPLE = Pattern.compile("[（(](?:如|例如)[:：]?([^（）()]+)[）)]");
+  private static final Pattern REHEARSAL_LABEL =
+      Pattern.compile(
+          "(?:在)?(?:表头|标题|文件名|页面)(?:中|上)?(?:必须|应|需|要)?(?:写明|注明|标明|标注|添加)\\s*[“\"]([^”\"]*(?:预演|演示)[^”\"]*)[”\"][。；;]?");
 
   private PlanningWording() {}
 
@@ -35,6 +38,17 @@ final class PlanningWording {
 
   private static String clean(String text, ArrayNode evidence) {
     text = CITATION.matcher(text).replaceAll("所引材料");
+    var labels = REHEARSAL_LABEL.matcher(text);
+    var labelText = new StringBuilder();
+    while (labels.find()) {
+      boolean supported = false;
+      for (JsonNode chunk : evidence)
+        supported |= chunk.path("text").asText().contains(labels.group());
+      labels.appendReplacement(
+          labelText, supported ? java.util.regex.Matcher.quoteReplacement(labels.group()) : "");
+    }
+    labels.appendTail(labelText);
+    text = labelText.toString();
     var examples = EXAMPLE.matcher(text);
     var grounded = new StringBuilder();
     while (examples.find()) {

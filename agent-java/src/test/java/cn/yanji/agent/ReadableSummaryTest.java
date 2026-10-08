@@ -10,6 +10,23 @@ import org.junit.jupiter.api.Test;
 
 class ReadableSummaryTest {
   @Test
+  void rawDecisionIsReadableWithoutInventingMentorApproval() {
+    var output = Fixtures.answer();
+    var claim = (ObjectNode) output.at("/result/claims/0");
+    claim.put("text", "changes_requested");
+    var ref = (ObjectNode) claim.at("/source_refs/0");
+    ref.put("quote", "changes_requested");
+    ref.set("locator", Fixtures.object("{\"kind\":\"record_field\",\"field\":\"decision\"}"));
+    EvidenceCitations.constrainSummary(output, Fixtures.context("research_qa"), Clock.systemUTC());
+    assertThat(output.at("/result/summary").asText())
+        .contains("原文标记", "要求修改")
+        .doesNotContain("导师意见")
+        .doesNotContain("changes_requested");
+    assertThat(output.at("/result/claims/0/source_refs/0/quote").asText())
+        .isEqualTo("changes_requested");
+  }
+
+  @Test
   void openingQuestionDoesNotPretendToBeAnExperimentReview() throws Exception {
     var mapper = new ObjectMapper();
     var context = mapper.createObjectNode().put("kind", "research_qa");

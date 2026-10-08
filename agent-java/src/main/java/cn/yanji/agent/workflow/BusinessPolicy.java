@@ -113,7 +113,8 @@ public final class BusinessPolicy {
       context.set(key, selected);
     }
     if (count == 0)
-      return fallback("insufficient_evidence", "本周没有可核验的已确认记录，暂不生成进展。", "本周已确认的实验记录或阅读笔记");
+      return fallback(
+          "insufficient_evidence", "还没有找到本周已确认的实验记录或阅读笔记，暂时无法整理本周进展。", "本周已确认的实验记录或阅读笔记");
     return null;
   }
 

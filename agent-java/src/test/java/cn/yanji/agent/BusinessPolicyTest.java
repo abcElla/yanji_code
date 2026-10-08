@@ -9,6 +9,18 @@ import org.junit.jupiter.api.Test;
 
 class BusinessPolicyTest {
   @Test
+  void emptyWeeklyPeriodAsksForRecordsWithoutClaimingNoWorkWasDone() {
+    var context = Fixtures.context("weekly_report");
+    context.withObject("/input").put("week_start", "2026-10-05");
+    var out = policy.preflight(context);
+    assertThat(out.at("/result/outcome").asText()).isEqualTo("insufficient_evidence");
+    assertThat(out.at("/result/summary").asText())
+        .contains("还没有找到", "已确认", "本周")
+        .doesNotContain("可核验的已确认", "没有开展", "没有完成");
+    assertThat(out.path("proposal_drafts")).isEmpty();
+  }
+
+  @Test
   void riskExplanationRejectsUnrelatedMaterialAndAcceptsPinnedTaskAssociation() {
     var context = Fixtures.context("risk_brief");
     context

@@ -16,6 +16,114 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 
 class OutputGuardTest {
   @Test
+  void researchSummaryShowsVerifiedContentWithoutAcceptingModelSummary() {
+    var answer = Fixtures.answer();
+    answer.withObject("/result").put("summary", "已完成实际采集，结果已经证明有效");
+    var evidence = Fixtures.evidence();
+    String purpose = "目的：比较午餐高峰的等待时间，尚未开展真实采集。";
+    ((ObjectNode) evidence.get(0)).put("text", purpose);
+    ((ObjectNode) answer.at("/result/claims/0/source_refs/0")).put("quote", purpose);
+    var out = guard.prepare(answer, Fixtures.context("research_qa"), evidence, 1);
+    assertThat(out.at("/result/summary").asText())
+        .contains(purpose, "确认")
+        .doesNotContain("已完成实际采集", "已经证明有效");
+  }
+
+  @Test
+  void researchSummaryJoinsPdfLineWrapsButLeavesQuotesAndClaimsExact() {
+    String quote = "等待时间定义为开\r\n始排队到取餐的分钟数。English\nwords remain separated.";
+    var answer = Fixtures.answer();
+    var evidence = Fixtures.evidence();
+    ((ObjectNode) evidence.get(0)).put("text", quote);
+    ((ObjectNode) answer.at("/result/claims/0/source_refs/0")).put("quote", quote);
+    var out = guard.prepare(answer, Fixtures.context("research_qa"), evidence, 1);
+    assertThat(out.at("/result/summary").asText())
+        .contains("开始排队到取餐", "English words remain separated")
+        .doesNotContain("开\n始", "开\r\n始");
+    assertThat(out.at("/result/claims/0/text").asText()).isEqualTo(quote);
+    assertThat(out.at("/result/claims/0/source_refs/0/quote").asText()).isEqualTo(quote);
+  }
+
+  @Test
+  void selectedThesisSummaryPrioritizesItsLocatedFeedbackAndKeepsReferences() {
+    var context = Fixtures.context("research_qa");
+    context.withObject("/subject").put("paper_id", Fixtures.STAGE);
+    String feedbackId = "10000000-0000-4000-8000-000000000005";
+    context
+        .withArray("source_versions")
+        .addObject()
+        .put("source_id", feedbackId)
+        .put("revision", 1);
+    var evidence = Fixtures.evidence();
+    var feedback =
+        evidence
+            .addObject()
+            .put("source_id", feedbackId)
+            .put("source_revision", 1)
+            .put("chunk_id", "field:content:0")
+            .put("text", "请说明12条事件的取得方法，并补充中位数。");
+    feedback.putObject("locator").put("kind", "record_field").put("field", "content");
+    var answer = Fixtures.answer();
+    var claim =
+        answer.withObject("/result").withArray("claims").addObject().put("text", "导师已批准所有稿件");
+    var ref = feedback.deepCopy();
+    ref.remove("text");
+    ref.put("quote", feedback.path("text").asText());
+    claim.putArray("source_refs").add(ref);
+    var out = guard.prepare(answer, context, evidence, 1);
+    String summary = out.at("/result/summary").asText();
+    assertThat(summary).contains("导师", "请说明12条事件的取得方法，并补充中位数。", "核对").doesNotContain("导师已批准所有稿件");
+    assertThat(summary.indexOf("请说明12条事件")).isLessThan(summary.indexOf("结果为10"));
+    assertThat(out.at("/result/claims/1/source_refs/0")).isEqualTo(ref);
+    context.withArray("source_versions").remove(1);
+    assertThatThrownBy(() -> guard.prepare(answer, context, evidence, 1))
+        .isInstanceOf(AgentFailure.class);
+  }
+
+  @Test
+  void planningDoesNotInventAMandatoryRehearsalLabelButRetainsPresetDataFacts() {
+    var answer = Fixtures.answer();
+    var plan = Fixtures.plan();
+    ((ObjectNode) plan.at("/payload/tasks/0"))
+        .put("description", "设计匿名观察表。表头注明“仅用于预演，不替代真实采集”。记录匿名编号、入队时间和取餐时间。");
+    answer.withArray("proposal_drafts").add(plan);
+    var evidence = Fixtures.evidence();
+    String dataBoundary = "数据来自12条预设排队事件，不是真实采集。";
+    ((ObjectNode) evidence.get(0)).put("text", "结果为10。" + dataBoundary);
+    ((ObjectNode) answer.at("/result/claims/0")).put("text", dataBoundary);
+    ((ObjectNode) answer.at("/result/claims/0/source_refs/0")).put("quote", dataBoundary);
+    var out = guard.prepare(answer, Fixtures.planningContext(), evidence, 1);
+    assertThat(out.at("/proposal_drafts/0/payload/tasks/0/description").asText())
+        .contains("设计匿名观察表", "记录匿名编号、入队时间和取餐时间")
+        .doesNotContain("表头注明", "仅用于预演");
+    assertThat(out.at("/result/claims/0/text").asText()).isEqualTo(dataBoundary);
+    assertThat(out.at("/result/claims/0/source_refs/0/quote").asText()).isEqualTo(dataBoundary);
+  }
+
+  @Test
+  void planningRetainsSupportedDependenciesAndRejectsInventedPredecessors() {
+    var answer = Fixtures.answer();
+    var plan = Fixtures.plan();
+    var tasks = plan.withObject("/payload").withArray("tasks");
+    ((ObjectNode) tasks.get(0)).put("title", "整理资料来源");
+    var second = ((ObjectNode) tasks.get(0)).deepCopy().put("local_key", "b").put("title", "设计观察表");
+    second.withArray("depends_on_local_keys").add("a");
+    tasks.add(second);
+    var independent =
+        ((ObjectNode) tasks.get(0)).deepCopy().put("local_key", "c").put("title", "阅读相关方法");
+    tasks.add(independent);
+    answer.withArray("proposal_drafts").add(plan);
+    var out = guard.prepare(answer, Fixtures.planningContext(), Fixtures.evidence(), 1);
+    assertThat(out.at("/proposal_drafts/0/payload/tasks/1/depends_on_local_keys/0").asText())
+        .isEqualTo("a");
+    assertThat(out.at("/proposal_drafts/0/payload/tasks/2/depends_on_local_keys")).isEmpty();
+    second.withArray("depends_on_local_keys").add("does-not-exist");
+    assertThatThrownBy(
+            () -> guard.prepare(answer, Fixtures.planningContext(), Fixtures.evidence(), 1))
+        .isInstanceOf(AgentFailure.class);
+  }
+
+  @Test
   void taskDescriptionsDoNotInventMinimumMethodCounts() {
     var raw = Fixtures.answer();
     var plan = Fixtures.plan();

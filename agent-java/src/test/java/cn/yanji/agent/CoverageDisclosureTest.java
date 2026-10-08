@@ -54,11 +54,11 @@ class CoverageDisclosureTest {
     answer.withArray("proposal_drafts").add(proposal);
     var out = guard.prepare(answer, context, Fixtures.evidence(), 1);
     assertThat(out.at("/result/summary").asText())
-        .contains("12", "10", "2", "未补读")
+        .contains("12", "10", "2", "还没有读取")
         .doesNotContain("已总结本周所有记录");
-    assertThat(out.at("/result/limitations").toString()).contains("未补读");
+    assertThat(out.at("/result/limitations").toString()).contains("还没有读取");
     assertThat(out.at("/proposal_drafts/0/payload/done_items/0/text").asText())
-        .contains("未补读", "结果为10");
+        .contains("还没有读取", "结果为10");
     assertThat(out.at("/proposal_drafts/0/payload/done_items/0/source_refs/0/quote").asText())
         .isEqualTo("结果为10");
   }
@@ -72,7 +72,7 @@ class CoverageDisclosureTest {
         .put("excluded_by_source_limit", 3)
         .put("omitted_records_searchable", false);
     var out = guard.prepare(Fixtures.answer(), context, Fixtures.evidence(), 1);
-    assertThat(out.at("/result/limitations").toString()).contains("来源上限", "不能保证补读");
+    assertThat(out.at("/result/limitations").toString()).contains("材料数量有限", "不能保证读取全部");
   }
 
   @Test
@@ -83,7 +83,9 @@ class CoverageDisclosureTest {
         Fixtures.object(
             "{\"included_chunks\":3,\"eligible_chunks\":20,\"coverage_complete\":false,\"stats_available\":true}"));
     var out = guard.prepare(Fixtures.answer(), context, Fixtures.evidence(), 1);
-    assertThat(out.at("/result/summary").asText()).contains("3", "20", "分块");
-    assertThat(out.at("/result/limitations").toString()).contains("未覆盖全文");
+    assertThat(out.at("/result/summary").asText())
+        .contains("3", "20", "段")
+        .doesNotContain("授权分块", "后端候选", "内联");
+    assertThat(out.at("/result/limitations").toString()).contains("没有阅读全文");
   }
 }
