@@ -11,6 +11,8 @@ import 'registration.dart';
 import 'research_assistant.dart';
 import 'guidance_page.dart';
 import 'progress_page.dart';
+import 'theses.dart';
+import 'paper_reader.dart';
 
 const _violet = Color(0xFF6C4CF1);
 
@@ -18,6 +20,16 @@ final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: '/login',
     routes: [
+      GoRoute(
+          path: '/papers/:id',
+          builder: (context, state) =>
+              PaperReaderScreen(paperId: state.pathParameters['id']!)),
+      GoRoute(
+          path: '/theses', builder: (context, state) => const ThesesScreen()),
+      GoRoute(
+          path: '/theses/:id',
+          builder: (context, state) =>
+              ThesisDetailScreen(thesisId: state.pathParameters['id']!)),
       GoRoute(
           path: '/progress', builder: (context, state) => const ProgressPage()),
       GoRoute(
@@ -33,7 +45,10 @@ final routerProvider = Provider<GoRouter>((ref) {
               path: '/overview',
               builder: (context, state) => const OverviewScreen()),
           GoRoute(
-              path: '/work', builder: (context, state) => const WorkScreen()),
+              path: '/work',
+              builder: (context, state) => WorkScreen(
+                  initialTab:
+                      state.uri.queryParameters['tab'] == 'reports' ? 1 : 0)),
           GoRoute(
               path: '/library',
               builder: (context, state) => const LibraryScreen()),
@@ -52,6 +67,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: '/assistant',
           builder: (context, state) => ResearchAssistantScreen(
               stageId: state.uri.queryParameters['stage_id'],
+              paperId: state.uri.queryParameters['paper_id'],
               question: state.uri.queryParameters['question'])),
       GoRoute(
           path: '/agent-runs',

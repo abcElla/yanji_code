@@ -85,7 +85,7 @@ class _MentorConnectionCardState extends ConsumerState<MentorConnectionCard> {
           .toList();
     }
     if (choices.isEmpty) {
-      return Column(children: [
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(keyword.isEmpty ? '暂无可申请的导师，请稍后刷新。' : '本页未找到匹配的导师。'),
         pagination(nextCursor)
       ]);
@@ -346,13 +346,16 @@ class _MentorConnectionCardState extends ConsumerState<MentorConnectionCard> {
                                       skipLoadingOnRefresh: false,
                                       loading: () =>
                                           const LinearProgressIndicator(),
-                                      error: (e, _) => Column(children: [
-                                        Text(e.toString()),
-                                        TextButton(
-                                            onPressed: () => ref.invalidate(
-                                                mentorsProvider(pageQuery)),
-                                            child: const Text('重试搜索')),
-                                      ]),
+                                      error: (e, _) => Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            Text(e.toString()),
+                                            TextButton(
+                                                onPressed: () => ref.invalidate(
+                                                    mentorsProvider(pageQuery)),
+                                                child: const Text('重试搜索')),
+                                          ]),
                                       data: mentorResults,
                                     ),
                             ]);
@@ -422,30 +425,33 @@ class _MentorApplicationsCardState
             ref.watch(pendingMentorApplicationsProvider).when(
                 loading: () => const LinearProgressIndicator(),
                 error: (e, _) => Text(e.toString()),
-                data: (rows) => Column(children: [
-                      if (rows.isEmpty)
-                        const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Text('暂无待审批申请')),
-                      for (final row in rows)
-                        ListTile(
-                            title: Text(
-                                '${row['student_display_name'] ?? row['student_name'] ?? row['display_name'] ?? '学生申请'}'),
-                            subtitle: Text('学生编号：${row['student_id']}'),
-                            trailing: Wrap(spacing: 8, children: [
-                              TextButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () =>
-                                          decide(row['id'] as String, false),
-                                  child: const Text('拒绝')),
-                              FilledButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () => decide(row['id'] as String, true),
-                                  child: const Text('同意')),
-                            ])),
-                    ])),
+                data: (rows) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (rows.isEmpty)
+                            const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text('暂无待审批申请')),
+                          for (final row in rows)
+                            ListTile(
+                                title: Text(
+                                    '${row['student_display_name'] ?? row['student_name'] ?? row['display_name'] ?? '学生申请'}'),
+                                subtitle: Text('学生编号：${row['student_id']}'),
+                                trailing: Wrap(spacing: 8, children: [
+                                  TextButton(
+                                      onPressed: busy
+                                          ? null
+                                          : () => decide(
+                                              row['id'] as String, false),
+                                      child: const Text('拒绝')),
+                                  FilledButton(
+                                      onPressed: busy
+                                          ? null
+                                          : () =>
+                                              decide(row['id'] as String, true),
+                                      child: const Text('同意')),
+                                ])),
+                        ])),
             TextButton(
                 onPressed: busy
                     ? null

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'models.dart';
 import 'agent_result_cards.dart';
+import 'design_system.dart';
 
 class ProposalContent extends StatelessWidget {
   const ProposalContent(this.proposal, {this.taskTitles = const {}, super.key});
@@ -89,11 +90,12 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(title,
-              style: Theme.of(context)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w800)),
+          Expanded(
+              child: Text(title,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w700))),
           if (action != null) action!,
         ],
       );
@@ -133,14 +135,36 @@ class TaskCard extends StatelessWidget {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
+                ResearchIcon(
+                    task.type == '实验'
+                        ? Icons.science_outlined
+                        : task.type == '阅读'
+                            ? Icons.menu_book_outlined
+                            : task.type == '写作'
+                                ? Icons.edit_note
+                                : Icons.task_alt,
+                    color: task.status == TaskStatus.blocked
+                        ? ResearchDesign.orange
+                        : task.type == '实验'
+                            ? ResearchDesign.blue
+                            : task.type == '阅读'
+                                ? ResearchDesign.teal
+                                : ResearchDesign.purple),
+                const SizedBox(width: 12),
                 Expanded(
                     child: Text(task.title,
                         style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w800))),
+                            fontSize: 16, fontWeight: FontWeight.w700))),
                 const SizedBox(width: 12),
                 StatusPill(task.status),
               ]),
               const SizedBox(height: 10),
+              if (task.description.isNotEmpty) ...[
+                Text(task.description,
+                    style: const TextStyle(
+                        color: ResearchDesign.muted, height: 1.6)),
+                const SizedBox(height: 10)
+              ],
               Text('${task.type} · ${task.dueLabel}',
                   style: const TextStyle(color: Color(0xFF717180))),
               if (task.blockingReason != null) ...[
@@ -212,7 +236,7 @@ class MetricCard extends StatelessWidget {
                     color: tint.withValues(alpha: .12),
                     borderRadius: BorderRadius.circular(12)),
                 child: Icon(icon, color: tint, size: 20)),
-            const Spacer(),
+            const SizedBox(height: 8),
             Text(value,
                 style:
                     const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'data.dart';
 import 'models.dart';
+import 'design_system.dart';
+import 'ai_action.dart';
 import 'guidance_page.dart';
 import 'package:go_router/go_router.dart';
 
@@ -36,8 +38,11 @@ class ProgressPage extends ConsumerWidget {
     return Scaffold(
         appBar: AppBar(title: const Text('科研进度')),
         body: ListView(padding: const EdgeInsets.all(20), children: [
-          Text(mentor ? '安排目标，跟进学生进展' : '一步一步完成当前目标',
-              style: Theme.of(context).textTheme.headlineSmall),
+          ResearchPanel(
+              title: mentor ? '安排目标，跟进进展' : '一步一步完成当前目标',
+              icon: Icons.flag_outlined,
+              color: ResearchDesign.orange,
+              child: const Text('阶段进度按真实任务完成情况计算，完成后由导师验收。')),
           const SizedBox(height: 12),
           if (mentor)
             DropdownButtonFormField<String>(
@@ -72,8 +77,8 @@ class ProgressPage extends ConsumerWidget {
                     for (final stage in rows)
                       Card(
                           child: ListTile(
-                              leading: const Icon(Icons.flag_outlined,
-                                  color: Color(0xFF5740F7)),
+                              leading: const ResearchIcon(Icons.flag_outlined,
+                                  color: ResearchDesign.orange),
                               title: Text(stage['title']?.toString() ?? '培养阶段',
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700)),
@@ -436,11 +441,23 @@ class _StageDetailPageState extends ConsumerState<StageDetailPage> {
                             .push('/assistant?stage_id=${widget.stageId}'),
                         icon: const Icon(Icons.auto_awesome),
                         label: const Text('向 AI 科研导师请教')),
+                    AiActionPanel(
+                        title: mentor ? 'AI 阶段任务建议' : 'AI 阶段下一步',
+                        kind: mentor ? 'stage_plan' : 'research_qa',
+                        stageId: widget.stageId,
+                        question: '对照阶段目标和实际任务，建议下一步做什么？哪些材料还不足？',
+                        action: '分析当前阶段'),
+                    if (mentor)
+                      AiActionPanel(
+                          title: 'AI 风险与调整安排',
+                          kind: 'risk_brief',
+                          stageId: widget.stageId,
+                          action: '分析未来 7 天风险'),
                     Card(
                         child: Padding(
                             padding: const EdgeInsets.all(20),
                             child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   const Text('当前目标',
                                       style: TextStyle(

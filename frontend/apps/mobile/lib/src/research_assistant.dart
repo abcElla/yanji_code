@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'data.dart';
 import 'models.dart';
 import 'agent_result_cards.dart';
+import 'design_system.dart';
 
 const assistantDefaultQuestion = '对照当前阶段目标和已有材料，哪些证据还不足？建议下一步做什么？';
 
@@ -11,6 +12,7 @@ Map<String, dynamic> assistantRequest(
     {required UserRole role,
     String? studentId,
     String? stageId,
+    String? paperId,
     required String question,
     bool plan = false}) {
   if (studentId == null || studentId.trim().isEmpty) {
@@ -25,7 +27,8 @@ Map<String, dynamic> assistantRequest(
     'kind': plan ? 'stage_plan' : 'research_qa',
     'subject': {
       'student_id': studentId,
-      if (stageId != null && stageId.trim().isNotEmpty) 'stage_id': stageId
+      if (stageId != null && stageId.trim().isNotEmpty) 'stage_id': stageId,
+      if (paperId != null && paperId.trim().isNotEmpty) 'paper_id': paperId,
     },
     'input': {'question': question.trim()},
     'client_context': <String, dynamic>{},
@@ -33,8 +36,9 @@ Map<String, dynamic> assistantRequest(
 }
 
 class ResearchAssistantScreen extends ConsumerStatefulWidget {
-  const ResearchAssistantScreen({this.stageId, this.question, super.key});
-  final String? stageId, question;
+  const ResearchAssistantScreen(
+      {this.stageId, this.paperId, this.question, super.key});
+  final String? stageId, paperId, question;
   @override
   ConsumerState<ResearchAssistantScreen> createState() =>
       _ResearchAssistantScreenState();
@@ -43,7 +47,7 @@ class ResearchAssistantScreen extends ConsumerStatefulWidget {
 class _ResearchAssistantScreenState
     extends ConsumerState<ResearchAssistantScreen> {
   late final TextEditingController question;
-  String? stageId, error;
+  String? stageId, paperId, error;
   bool busy = false;
   int historyRevision = 0;
   int epoch = 0;
@@ -51,6 +55,7 @@ class _ResearchAssistantScreenState
   void initState() {
     super.initState();
     stageId = widget.stageId;
+    paperId = widget.paperId;
     question = TextEditingController(
         text: widget.question ?? assistantDefaultQuestion);
   }
@@ -70,6 +75,8 @@ class _ResearchAssistantScreenState
     final studentId = role == UserRole.student
         ? session!.id
         : ref.read(selectedStudentProvider);
+    final requestScope =
+        collaborationScope(session, role, ref.read(selectedStudentProvider));
     final current = ++epoch;
     setState(() {
       busy = true;
@@ -80,11 +87,18 @@ class _ResearchAssistantScreenState
           role: role,
           studentId: studentId,
           stageId: stageId,
+          paperId: paperId,
           question: question.text,
           plan: plan);
       final created =
           await ref.read(apiClientProvider).write('/agent-runs', body);
-      if (!mounted || epoch != current) return;
+      if (!mounted ||
+          epoch != current ||
+          requestScope !=
+              collaborationScope(ref.read(sessionProvider).valueOrNull,
+                  ref.read(roleProvider), ref.read(selectedStudentProvider))) {
+        return;
+      }
       if (created['run_id'] is! String ||
           (created['run_id'] as String).isEmpty) {
         throw const ApiFailure('运行响应缺少 run_id');
@@ -107,12 +121,14 @@ class _ResearchAssistantScreenState
   Widget build(BuildContext context) {
     ref.listen(sessionProvider, (previous, next) {
       if (!next.isLoading &&
-          previous?.valueOrNull?.id != next.valueOrNull?.id) {
+          previous?.valueOrNull?.authorizationKey !=
+              next.valueOrNull?.authorizationKey) {
         epoch++;
         setState(() {
           busy = false;
           error = null;
           stageId = null;
+          paperId = null;
           question.text = assistantDefaultQuestion;
         });
       }
@@ -122,8 +138,10 @@ class _ResearchAssistantScreenState
         epoch++;
         setState(() {
           stageId = null;
+          paperId = null;
           busy = false;
           error = null;
+          question.text = assistantDefaultQuestion;
         });
       }
     });
@@ -132,8 +150,10 @@ class _ResearchAssistantScreenState
         epoch++;
         setState(() {
           stageId = null;
+          paperId = null;
           busy = false;
           error = null;
+          question.text = assistantDefaultQuestion;
         });
       }
     });
@@ -163,6 +183,12 @@ class _ResearchAssistantScreenState
               icon: const Icon(Icons.history)),
         ]),
         body: ListView(padding: const EdgeInsets.all(20), children: [
+          ResearchPanel(
+              title: paperId != null ? '对照这版稿件与导师反馈' : '一起理清科研下一步',
+              icon: Icons.auto_awesome,
+              child: Text(paperId != null
+                  ? '围绕当前指定的稿件提问，AI 会结合你有权查看的原文和导师意见。'
+                  : '提出具体问题，结合阶段要求和已有材料查找依据。结论与处理过程都可查看。')),
           if (!enabled) const Text('加入实验室并完成绑定后，可使用科研下一步。'),
           if (mentor && studentId == null) const Text('请先从总览或工作页面选择学生。'),
           if (studentId != null)
@@ -229,7 +255,7 @@ class _ResearchAssistantScreenState
           if (enabled && studentId != null) ...[
             const SizedBox(height: 24),
             const Text('最近运行',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             IgnorePointer(
                 ignoring: busy,
                 child: AgentHistoryScreen(
@@ -257,16 +283,10 @@ class _AgentHistoryScreenState extends ConsumerState<AgentHistoryScreen> {
     super.dispose();
   }
 
-  String? currentScope() {
-    final session = ref.read(sessionProvider).valueOrNull;
-    if (session?.collaborationEnabled != true) return null;
-    final id = ref.read(roleProvider) == UserRole.student
-        ? session!.id
-        : ref.read(selectedStudentProvider);
-    return id == null
-        ? null
-        : '${session!.id}|${ref.read(roleProvider).name}|$id';
-  }
+  String? currentScope() => collaborationScope(
+      ref.read(sessionProvider).valueOrNull,
+      ref.read(roleProvider),
+      ref.read(selectedStudentProvider));
 
   void reset() {
     epoch++;
@@ -330,6 +350,7 @@ class _AgentHistoryScreenState extends ConsumerState<AgentHistoryScreen> {
       for (final row in widget.embedded ? rows.take(3) : rows)
         Card(
             child: ListTile(
+                leading: const ResearchIcon(Icons.auto_awesome),
                 title: Text(runKindLabel(row['kind'])),
                 subtitle: Text(
                     '${runStatusLabel(row['status'])} · ${beijingTime(row['created_at'])}\n${row['input'] is Map ? displayValue(row['input']['question']) : ''}'),

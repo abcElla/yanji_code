@@ -202,8 +202,12 @@ void main() {
             .join(' | '));
     expect(paths, isNot(contains('/dashboard')));
     expect(paths, isNot(contains('/tasks')));
+    await tester.scrollUntilVisible(find.text('导师甲').hitTestable(), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('导师甲'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('申请加入').hitTestable(), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('申请加入'));
     await tester.pumpAndSettle();
     expect(submitted, isTrue);

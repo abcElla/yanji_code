@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'data.dart';
 import 'models.dart';
+import 'design_system.dart';
 
 final guidanceProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
@@ -38,8 +39,11 @@ class GuidancePage extends ConsumerWidget {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(20),
                 children: [
-                  Text(mentor ? '把指导经验留下来' : '当前实验室的科研指导',
-                      style: Theme.of(context).textTheme.headlineSmall),
+                  ResearchPanel(
+                      title: mentor ? '把指导经验留下来' : '实验室的科研指导',
+                      icon: Icons.school_outlined,
+                      color: ResearchDesign.blue,
+                      child: const Text('阶段目标与材料要求会成为 AI 分析的依据。')),
                   const SizedBox(height: 10),
                   Text(
                       mentor
@@ -67,7 +71,7 @@ class GuidancePage extends ConsumerWidget {
                                       padding: const EdgeInsets.all(18),
                                       child: Column(
                                           crossAxisAlignment:
-                                              CrossAxisAlignment.start,
+                                              CrossAxisAlignment.stretch,
                                           children: [
                                             Text(
                                                 row['title']?.toString() ??

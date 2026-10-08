@@ -102,7 +102,8 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, '分析下一步');
     await tapText(tester, '完成后返回');
-    await tester.ensureVisible(find.text('最近运行'));
+    await tester.scrollUntilVisible(find.text('最近运行'), 200,
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(find.textContaining('分析已完成'), findsOneWidget);
     expect(find.textContaining('等待处理'), findsNothing);

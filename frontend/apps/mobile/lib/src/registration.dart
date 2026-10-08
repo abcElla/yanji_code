@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'data.dart';
+import 'design_system.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -80,11 +81,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('创建研迹账号',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.w900)),
+                      const ResearchPanel(
+                          title: '创建研迹账号',
+                          icon: Icons.person_add_outlined,
+                          color: ResearchDesign.blue,
+                          child: Text('选择身份，开始整理自己的科研任务与材料。')),
                       const SizedBox(height: 8),
                       const Text('选择注册身份。学生注册后申请导师，导师注册后自动创建实验室。'),
                       const SizedBox(height: 24),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'design_system.dart';
 
 String readableExcerpt(dynamic value) {
   final text = displayValue(value);
@@ -197,18 +198,20 @@ class SourceReferences extends StatelessWidget {
 class AgentResultCards extends StatelessWidget {
   const AgentResultCards(this.result, {super.key});
   final Map result;
-  Widget section(String title, List<Widget> children) => Card(
-          child: Padding(
-        padding: const EdgeInsets.all(16),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(title,
-              style:
-                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          ...children,
-        ]),
-      ));
+  Widget section(String title, List<Widget> children) => ResearchPanel(
+      title: title,
+      icon: title == '接下来怎么做'
+          ? Icons.auto_awesome
+          : title == '我参考了这些材料'
+              ? Icons.menu_book_outlined
+              : Icons.info_outline,
+      color: title == '需要补充'
+          ? ResearchDesign.orange
+          : title == '我参考了这些材料'
+              ? ResearchDesign.blue
+              : ResearchDesign.purple,
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: children));
   @override
   Widget build(BuildContext context) {
     final claims = objectRows(result['claims']);

@@ -34,6 +34,13 @@ class ApiFailure implements Exception {
   String toString() => message;
 }
 
+bool isAccessFailure(Object error) =>
+    error is ApiFailure &&
+    ([401, 403, 404].contains(error.status) ||
+        error.code.startsWith('SESSION_') ||
+        error.code.contains('FORBIDDEN') ||
+        error.code.contains('NOT_FOUND'));
+
 Future<void> verifyReadableRunSources(ApiClient api, dynamic data) async {
   final refs = <String, Map<String, dynamic>>{};
   void collect(dynamic node) {
@@ -63,7 +70,7 @@ Future<void> verifyReadableRunSources(ApiClient api, dynamic data) async {
         'locator': jsonEncode(reference['locator']),
       });
     } on ApiFailure catch (e) {
-      if ([403, 404].contains(e.status)) {
+      if (isAccessFailure(e)) {
         throw const ApiFailure('本次分析包含当前账号无权查看的材料，请使用当前身份重新发起分析',
             status: 403, code: 'RUN_SOURCE_FORBIDDEN');
       }
@@ -168,6 +175,7 @@ class ApiClient {
           '/tasks': 'tasks',
           '/students': 'students',
           '/papers': 'papers',
+          '/theses': 'items',
           '/weekly-reports': 'reports',
           '/notifications': 'items',
           '/proposals': 'proposals',
@@ -232,6 +240,9 @@ class ApiClient {
       {String method = 'POST'}) async {
     // Only these implemented routes support replaying the original result.
     final supportsReplay = path == '/agent-runs' ||
+        path == '/theses' ||
+        RegExp(r'^/theses/[^/]+/revisions(?:/[^/]+/feedback)?$')
+            .hasMatch(path) ||
         path == '/guidance' ||
         RegExp(r'^/(tasks/[^/]+/transition|stages/[^/]+/submit|weekly-reports/[^/]+/submit|agent-runs/[^/]+/retry|proposals/[^/]+/approve)$')
             .hasMatch(path);
@@ -272,6 +283,30 @@ class Session {
   final bool collaborationEnabled;
   String get accountRole => user['account_role']?.toString() ?? '';
   String get id => user['id'].toString();
+  // A mentor may lose A while retaining B. Identity alone is not an access scope.
+  String get authorizationKey {
+    dynamic canonical(dynamic value) {
+      if (value is Map) {
+        final keys = value.keys.map((k) => k.toString()).toList()..sort();
+        return {for (final key in keys) key: canonical(value[key])};
+      }
+      if (value is List) {
+        return value.map((v) => jsonEncode(canonical(v))).toList()..sort();
+      }
+      return value;
+    }
+
+    return sha256
+        .convert(utf8.encode(jsonEncode(canonical({
+          'id': id,
+          'roles': roles,
+          'enabled': collaborationEnabled,
+          'memberships': memberships,
+          'mentorships': mentorships,
+        }))))
+        .toString();
+  }
+
   String get name =>
       user['display_name']?.toString() ?? user['username']?.toString() ?? '';
   bool get hasBusinessRole =>
@@ -288,6 +323,14 @@ class Session {
             data['onboarding_status'] as String? ?? 'choose_mentor',
         collaborationEnabled: data['collaboration_enabled'] == true);
   }
+}
+
+String? collaborationScope(
+    Session? session, UserRole role, String? selectedStudent) {
+  final student = role == UserRole.student ? session?.id : selectedStudent;
+  return session?.collaborationEnabled == true && student != null
+      ? '${session!.authorizationKey}|${role.name}|$student'
+      : null;
 }
 
 final sessionProvider =
@@ -395,9 +438,24 @@ final assistantStagesProvider = FutureProvider.autoDispose
       .read(apiClientProvider)
       .list('/stages', query: {'student_id': studentId});
 });
-final selectedTaskProvider = StateProvider<ResearchTask?>((ref) => null);
-final selectedReportProvider = StateProvider<String?>((ref) => null);
-final agentInputProvider = StateProvider<Map<String, dynamic>?>((ref) => null);
+final selectedTaskProvider = StateProvider<ResearchTask?>((ref) {
+  ref.watch(sessionProvider.select((s) => s.valueOrNull?.authorizationKey));
+  ref.watch(selectedStudentProvider);
+  ref.watch(roleProvider);
+  return null;
+});
+final selectedReportProvider = StateProvider<String?>((ref) {
+  ref.watch(sessionProvider.select((s) => s.valueOrNull?.authorizationKey));
+  ref.watch(selectedStudentProvider);
+  ref.watch(roleProvider);
+  return null;
+});
+final agentInputProvider = StateProvider<Map<String, dynamic>?>((ref) {
+  ref.watch(sessionProvider.select((s) => s.valueOrNull?.authorizationKey));
+  ref.watch(roleProvider);
+  ref.watch(selectedStudentProvider);
+  return null;
+});
 final dashboardProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   if (ref.watch(sessionProvider).valueOrNull == null) return {};
   return ref.watch(apiClientProvider).get('/dashboard', query: {
