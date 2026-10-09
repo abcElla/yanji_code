@@ -179,8 +179,7 @@ public final class RunWorkflow {
           draft =
               policy.fallback(
                   "insufficient_evidence", "当前授权资料未检索到足够证据，暂无法给出可核验结论。", "与当前问题相关的已授权来源");
-        else if (loop
-            && "stage_plan".equals(kind)
+        else if ("stage_plan".equals(kind)
             && !ResearchOutputPolicy.rulesLocated(context, evidence)) {
           draft =
               policy.fallback(
@@ -207,28 +206,38 @@ public final class RunWorkflow {
         policy.retainRuleObservations(result, ruleRisks);
         if (loop) ResearchOutputPolicy.validate(result, context);
       } catch (AgentFailure invalid) {
-        if (!generated || !"MODEL_OUTPUT_INVALID".equals(invalid.code()) || calls.remaining() == 0)
-          throw invalid;
-        // One fresh generation, using only the original authorized inputs. Never invent refs,
-        // replay rejected model text, reset the deadline, or retry business callbacks here.
-        check(deadline, leaseFailure);
-        backend.event(lease, "regenerate", "generate", "running", "输出未通过校验，重新生成一次");
-        metrics.counter("yanji.agent.regeneration", "kind", kind).increment();
-        calls.reserve();
-        ObjectNode repairContext = context.deepCopy();
-        repairContext.put(
-            "generation_feedback",
-            "上次输出被程序拒绝："
-                + invalid.getMessage()
-                + "。重新生成完整JSON，不复用上次输出。每个quote必须是evidence.text中的连续原文，"
-                + "最多120字符且绝不超过300字符；source_id、source_revision、chunk_id、locator"
-                + "均逐字照抄同一evidence对象。不能提供有效引用的claims或proposal直接省略，"
-                + "不得补造来源或更改授权范围。建议外层source_refs不可为空。");
-        draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure);
-        check(deadline, leaseFailure);
-        result = guard.prepare(draft, context, evidence, lease.attempt());
-        policy.retainRuleObservations(result, ruleRisks);
-        if (loop) ResearchOutputPolicy.validate(result, context);
+        if (invalid instanceof UnsupportedRequirementEvidence) {
+          result = requirementNeedsInput(context, evidence, lease);
+
+        } else {
+          if (!generated
+              || !"MODEL_OUTPUT_INVALID".equals(invalid.code())
+              || calls.remaining() == 0) throw invalid;
+          // One fresh generation, using only the original authorized inputs. Never invent refs,
+          // replay rejected model text, reset the deadline, or retry business callbacks here.
+          check(deadline, leaseFailure);
+          backend.event(lease, "regenerate", "generate", "running", "输出未通过校验，重新生成一次");
+          metrics.counter("yanji.agent.regeneration", "kind", kind).increment();
+          calls.reserve();
+          ObjectNode repairContext = context.deepCopy();
+          repairContext.put(
+              "generation_feedback",
+              "上次输出被程序拒绝："
+                  + invalid.getMessage()
+                  + "。重新生成完整JSON，不复用上次输出。每个quote必须是evidence.text中的连续原文，"
+                  + "最多120字符且绝不超过300字符；source_id、source_revision、chunk_id、locator"
+                  + "均逐字照抄同一evidence对象。不能提供有效引用的claims或proposal直接省略，"
+                  + "不得补造来源或更改授权范围。建议外层source_refs不可为空。");
+          draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure);
+          check(deadline, leaseFailure);
+          try {
+            result = guard.prepare(draft, context, evidence, lease.attempt());
+          } catch (UnsupportedRequirementEvidence unsupported) {
+            result = requirementNeedsInput(context, evidence, lease);
+          }
+          policy.retainRuleObservations(result, ruleRisks);
+          if (loop) ResearchOutputPolicy.validate(result, context);
+        }
       }
       if (loop && retrievalDegraded)
         ((ObjectNode) result.path("result"))
@@ -281,6 +290,17 @@ public final class RunWorkflow {
           .timer("yanji.agent.run", "kind", kind, "outcome", outcome)
           .record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
     }
+  }
+
+  private ObjectNode requirementNeedsInput(ObjectNode context, ArrayNode evidence, Lease lease) {
+    backend.event(
+        lease, "requirement-needs-input", "validate", "completed", "数量要求缺少可核验来源，请先补充导师要求或原文");
+    return guard.prepare(
+        policy.fallback(
+            "needs_input", "暂时无法确认这项数量要求。请先补充导师的明确要求或对应原文，再继续分析。", "支持数量或重复次数要求的导师指导或原文"),
+        context,
+        evidence,
+        lease.attempt());
   }
 
   private ObjectNode generate(

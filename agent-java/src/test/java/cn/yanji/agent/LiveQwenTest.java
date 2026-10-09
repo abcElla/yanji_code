@@ -18,10 +18,13 @@ class LiveQwenTest {
 
   @Test
   void syntheticEvidenceProducesSchemaValidLocatedAnswer() {
-    var raw =
-        model.generate(
-            Fixtures.context("research_qa"), Fixtures.evidence(), Fixtures.JSON.createArrayNode());
-    var validated = guard.prepare(raw, Fixtures.context("research_qa"), Fixtures.evidence(), 1);
+    var context = Fixtures.context("research_qa");
+    context.withObject("/input").put("question", "现有结果与导师给定的重复验证要求分别是什么？");
+    var evidence = Fixtures.evidence();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) evidence.get(0))
+        .put("text", "实验结果为10，尚未重复验证。导师要求至少3次重复实验。");
+    var raw = model.generate(context, evidence, Fixtures.JSON.createArrayNode());
+    var validated = guard.prepare(raw, context, evidence, 1);
     assertThat(validated.at("/result/outcome").asText()).isEqualTo("ok");
     assertThat(validated.at("/result/claims")).isNotEmpty();
   }
@@ -29,15 +32,32 @@ class LiveQwenTest {
   @Test
   void stagePlanProducesApprovableTaskPayload() {
     var context = Fixtures.planningContext();
-    context.set("stage_rules", Fixtures.object("{\"required\":[\"重复验证实验并保留记录\"]}"));
+    String requirement = "导师要求至少3次重复实验并保留完整记录。";
+    context.set(
+        "stage_rules",
+        Fixtures.JSON
+            .createObjectNode()
+            .put("source_id", Fixtures.SOURCE)
+            .put("source_revision", 1)
+            .put("description", requirement));
+    var evidence = Fixtures.evidence();
+    var rule =
+        Fixtures.JSON
+            .createObjectNode()
+            .put("source_id", Fixtures.SOURCE)
+            .put("source_revision", 1)
+            .put("chunk_id", "stage-rule-1")
+            .put("text", requirement);
+    rule.set("locator", Fixtures.object("{\"kind\":\"record_field\",\"field\":\"stage_rules\"}"));
+    evidence.add(rule);
     ((com.fasterxml.jackson.databind.node.ObjectNode) context.path("stage"))
         .put("title", "验证实验结果")
         .put("goal", "重复实验检查结果稳定性");
     var validated =
         guard.prepare(
-            model.generate(context, Fixtures.evidence(), Fixtures.JSON.createArrayNode()),
+            model.generate(context, evidence, Fixtures.JSON.createArrayNode()),
             context,
-            Fixtures.evidence(),
+            evidence,
             1);
     assertThat(validated.at("/result/outcome").asText()).isEqualTo("ok");
     assertThat(validated.path("proposal_drafts")).isNotEmpty();

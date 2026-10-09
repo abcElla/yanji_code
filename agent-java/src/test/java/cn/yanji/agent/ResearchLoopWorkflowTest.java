@@ -111,6 +111,56 @@ class ResearchLoopWorkflowTest {
   }
 
   @Test
+  void baselineAlsoStopsWhenStageRulesHaveNoAuthorizedSource() {
+    var ctx = Fixtures.planningContext();
+    ctx.set("stage_rules", Fixtures.object("{\"required\":[\"重复验证\"]}"));
+    when(backend.context(any())).thenReturn(ctx);
+    workflow(false, Duration.ofSeconds(1)).execute(Fixtures.RUN);
+    verify(model, never()).generate(any(), any(), any());
+    verify(backend)
+        .finalizeRun(
+            any(), argThat(body -> body.at("/result/outcome").asText().equals("needs_input")));
+  }
+
+  @Test
+  void unsupportedRepetitionRequirementProducesNoClaimsOrActions() {
+    var raw = Fixtures.answer();
+    raw.withObject("/result").put("summary", "至少3次重复实验才能完成验证。");
+    when(model.generate(any(), any(), any())).thenReturn(raw);
+    enforceBackendEventIdempotency();
+    workflow(true, Duration.ofSeconds(1)).execute(Fixtures.RUN);
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                body ->
+                    "needs_input".equals(body.at("/result/outcome").asText())
+                        && body.at("/result/claims").isEmpty()
+                        && body.path("proposal_drafts").isEmpty()));
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+  }
+
+  @Test
+  void regenerationAlsoDropsAnUnsupportedRequirement() {
+    var invalid = Fixtures.answer();
+    invalid.put("unknown", true);
+    var unsupported = Fixtures.answer();
+    unsupported.withObject("/result").put("summary", "至少3次重复实验才能完成验证。");
+    when(model.generate(any(), any(), any())).thenReturn(invalid, unsupported);
+    enforceBackendEventIdempotency();
+    workflow(false, Duration.ofSeconds(1)).execute(Fixtures.RUN);
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                body ->
+                    "needs_input".equals(body.at("/result/outcome").asText())
+                        && body.at("/result/claims").isEmpty()
+                        && body.path("proposal_drafts").isEmpty()));
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+  }
+
+  @Test
   void permissionFailureDuringPlanMustNotDegradeOrGenerate() {
     when(model.plan(any())).thenThrow(new AgentFailure("LEASE_EXPIRED", "失去权限", false, true));
     workflow(true, Duration.ofSeconds(1)).execute(Fixtures.RUN);
@@ -128,6 +178,25 @@ class ResearchLoopWorkflowTest {
     verify(backend)
         .finalizeRun(
             any(), argThat(body -> body.at("/result/limitations").toString().contains("语义检索暂不可用")));
+  }
+
+  private void enforceBackendEventIdempotency() {
+    var events = new HashMap<String, List<String>>();
+    doAnswer(
+            inv -> {
+              String key = inv.getArgument(1);
+              var value =
+                  List.of(
+                      (String) inv.getArgument(2),
+                      (String) inv.getArgument(3),
+                      (String) inv.getArgument(4));
+              var existing = events.putIfAbsent(key, value);
+              if (existing != null && !existing.equals(value))
+                throw new AgentFailure("IDEMPOTENCY_CONFLICT", "同一事件键对应不同内容", false);
+              return null;
+            })
+        .when(backend)
+        .event(any(), anyString(), anyString(), anyString(), anyString());
   }
 
   BackendClient backend = mock(BackendClient.class);

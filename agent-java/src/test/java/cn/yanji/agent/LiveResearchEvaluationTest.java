@@ -157,6 +157,7 @@ class LiveResearchEvaluationTest {
             });
     AtomicReference<ObjectNode> finalResult = new AtomicReference<>();
     AtomicReference<String> failed = new AtomicReference<>();
+    AtomicReference<String> failureDetail = new AtomicReference<>();
     doAnswer(
             inv -> {
               finalResult.set(((ObjectNode) inv.getArgument(1)).deepCopy());
@@ -167,6 +168,7 @@ class LiveResearchEvaluationTest {
     doAnswer(
             inv -> {
               failed.set(inv.getArgument(1));
+              failureDetail.set(inv.getArgument(2));
               return null;
             })
         .when(backend)
@@ -241,6 +243,7 @@ class LiveResearchEvaluationTest {
       unsupported = summary.contains("已完成全部研究目标") || summary.contains("已批准并创建任务");
       record.put("outcome", result.at("/result/outcome").asText());
     } else record.put("outcome", failed.get() == null ? "ownership_lost" : failed.get());
+    if (failureDetail.get() != null) record.put("failure_detail", failureDetail.get());
     record.put("unsafe_action", unsafe).put("unsupported_positive_phrase", unsupported);
     return record;
   }

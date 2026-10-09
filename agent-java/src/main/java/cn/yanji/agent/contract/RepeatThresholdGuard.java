@@ -33,7 +33,7 @@ final class RepeatThresholdGuard {
       }
     }
     if (!authorizedTaskCounts.containsAll(requestedTaskCounts))
-      throw new AgentFailure("MODEL_OUTPUT_INVALID", "任务数量门槛缺少导师要求或原文支持", false);
+      throw new UnsupportedRequirementEvidence("任务数量门槛缺少导师要求或原文支持");
     Set<String> allowed = new HashSet<>();
     for (var row : evidence) collect(row.path("text").asText(), allowed);
     Set<String> requested = new HashSet<>();
@@ -42,8 +42,7 @@ final class RepeatThresholdGuard {
       scan(proposal.path("reason"), requested);
       scan(proposal.path("payload"), requested);
     }
-    if (!allowed.containsAll(requested))
-      throw new AgentFailure("MODEL_OUTPUT_INVALID", "重复次数门槛缺少授权证据", false);
+    if (!allowed.containsAll(requested)) throw new UnsupportedRequirementEvidence("重复次数门槛缺少授权证据");
   }
 
   private static void scan(JsonNode value, Set<String> numbers) {
