@@ -13,6 +13,7 @@ import 'guidance_page.dart';
 import 'progress_page.dart';
 import 'theses.dart';
 import 'paper_reader.dart';
+import 'research_followups.dart';
 
 const _violet = Color(0xFF6C4CF1);
 
@@ -32,6 +33,10 @@ final routerProvider = Provider<GoRouter>((ref) {
               ThesisDetailScreen(thesisId: state.pathParameters['id']!)),
       GoRoute(
           path: '/progress', builder: (context, state) => const ProgressPage()),
+      GoRoute(
+          path: '/research-followups/:id',
+          builder: (context, state) =>
+              ResearchFollowupDetailScreen(id: state.pathParameters['id']!)),
       GoRoute(
           path: '/guidance', builder: (context, state) => const GuidancePage()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
@@ -55,6 +60,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
               path: '/profile',
               builder: (context, state) => const ProfileScreen()),
+          GoRoute(
+              path: '/ai-mentor',
+              builder: (context, state) => const AiMentorScreen()),
         ],
       ),
       GoRoute(
@@ -112,8 +120,8 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final location = GoRouterState.of(context).uri.path;
-    const paths = ['/overview', '/work', '/library', '/profile'];
-    final index = paths.indexOf(location).clamp(0, 3).toInt();
+    const paths = ['/overview', '/work', '/library', '/profile', '/ai-mentor'];
+    final index = paths.indexOf(location).clamp(0, 4).toInt();
     return Scaffold(
       body: SafeArea(child: child),
       bottomNavigationBar: NavigationBar(
@@ -136,6 +144,10 @@ class AppShell extends ConsumerWidget {
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person),
               label: '我的'),
+          NavigationDestination(
+              icon: Icon(Icons.auto_awesome_outlined),
+              selectedIcon: Icon(Icons.auto_awesome),
+              label: 'AI 导师'),
         ],
       ),
     );

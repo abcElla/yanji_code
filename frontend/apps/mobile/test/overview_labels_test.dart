@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yanji_mobile/src/data.dart';
 import 'package:yanji_mobile/src/screens.dart';
 import 'package:yanji_mobile/src/design_system.dart';
+import 'package:yanji_mobile/src/research_followups.dart';
 
 class QaSessionController extends SessionController {
   QaSessionController(super.ref) {
@@ -31,6 +32,8 @@ void main() {
       }));
     }));
     await tester.pumpWidget(ProviderScope(overrides: [
+      researchFollowupsProvider.overrideWith((ref) => const AsyncData([])),
+      assistantStagesProvider.overrideWith((ref, studentId) async => []),
       apiClientProvider.overrideWithValue(api),
       sessionProvider.overrideWith((ref) => QaSessionController(ref)),
       dashboardProvider
@@ -77,6 +80,8 @@ void main() {
       }));
     }));
     await tester.pumpWidget(ProviderScope(overrides: [
+      researchFollowupsProvider.overrideWith((ref) => const AsyncData([])),
+      assistantStagesProvider.overrideWith((ref, studentId) async => []),
       apiClientProvider.overrideWithValue(api),
       sessionProvider.overrideWith((ref) => QaSessionController(ref)),
       dashboardProvider
@@ -119,6 +124,8 @@ void main() {
       }));
     }));
     await tester.pumpWidget(ProviderScope(overrides: [
+      researchFollowupsProvider.overrideWith((ref) => const AsyncData([])),
+      assistantStagesProvider.overrideWith((ref, studentId) async => []),
       apiClientProvider.overrideWithValue(api),
       sessionProvider.overrideWith((ref) => QaSessionController(ref)),
       dashboardProvider

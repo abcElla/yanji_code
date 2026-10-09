@@ -17,6 +17,7 @@ import 'agent_result_cards.dart';
 import 'experiment_editor.dart';
 import 'ai_action.dart';
 import 'theses.dart' show ingestLabel;
+import 'research_followups.dart';
 
 const _pagePadding = EdgeInsets.fromLTRB(20, 16, 20, 28);
 String _text(dynamic value) => value?.toString() ?? '';
@@ -485,6 +486,9 @@ class OverviewScreen extends ConsumerWidget {
                   ])),
               const SizedBox(height: 14),
               if (enabled) ...[
+                const ResearchStudentSelector(),
+                const ResearchPlanPanel(compact: true),
+                const SizedBox(height: 14),
                 Builder(builder: (context) {
                   final counters = dashboard.valueOrNull?['counters'] is Map
                       ? dashboard.valueOrNull!['counters'] as Map

@@ -34,6 +34,12 @@ function Ensure-Service {
             if (-not $command.Contains(($needle -replace '\\','/').ToLowerInvariant())) { throw "$Name 的端口 $Port 被其他服务占用，未停止任何进程。" }
         }
         if ($Health -and -not (Test-Http $Health)) { throw "$Name 进程存在但尚未就绪，请查看日志后重试。" }
+        $tracked=@($script:records | Where-Object { $_.name -eq $Name -and (Test-YanjiProcessRecord $_) })
+        if ($tracked.Count -gt 0 -and $tracked[0].process_id -ne $existing.ProcessId -and $existing.ParentProcessId -eq $tracked[0].process_id) {
+            $recoveredChild=New-YanjiProcessRecord -ProcessId $existing.ProcessId -Name ($Name+'工作进程')
+            $script:records=@($script:records | Where-Object name -ne $recoveredChild.name)+@($recoveredChild)
+            Save-State
+        }
         Write-Host "$Name 已在运行，复用现有服务。"
         return
     }
@@ -73,7 +79,7 @@ function Convert-MsysPath([string]$Value,[string]$Executable) {
     return '/'+$full.Substring($msysRoot.Length)
 }
 try {
-    Ensure-Service 'MySQL' $cfg.mysql_port $cfg.mysql_exe @('--defaults-file='+$cfg.mysql_config) (Split-Path $cfg.mysql_exe) @($cfg.mysql_config)
+    Ensure-Service 'MySQL' $cfg.mysql_port $cfg.mysql_exe @('--defaults-file='+$cfg.mysql_config) (Split-Path $cfg.mysql_exe) @($cfg.mysql_config) -WaitSeconds 300
     $redisConfig=Convert-MsysPath $cfg.redis_config $cfg.redis_exe
     Ensure-Service 'Redis' 6379 $cfg.redis_exe @((Quote-Argument $redisConfig)) (Split-Path $cfg.redis_config) @($redisConfig)
     $credentials=Get-Content -LiteralPath $cfg.minio_credentials -Raw -Encoding UTF8 | ConvertFrom-Json
