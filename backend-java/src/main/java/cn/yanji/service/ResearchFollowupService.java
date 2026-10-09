@@ -125,7 +125,14 @@ public class ResearchFollowupService {
     var payload=obj(event.get("payload"));String type=str(event,"event_type");
     Map<String,Object> record=null, source=null;
     String reason=null;
-    if(type.equals("task.completed")) {
+    boolean skill=type.equals("research_skill.completed");
+    if(skill) {
+      record=db.get("agent_runs",str(payload,"run_id"));
+      if(record==null || !Set.of("risk_brief","weekly_report","stage_plan","paper_guide").contains(str(record,"kind"))
+          || !eq(record.get("status"),"succeeded") || !eq(obj(record.get("result")).get("outcome"),"ok"))return;
+      if(!access.runReadable(str(record,"requested_by"),record))return;
+      reason="专项分析已经完成，结合分析结果更新下一步计划";
+    } else if(type.equals("task.completed")) {
       record=db.get("tasks",str(payload,"task_id"));reason="一项任务已经完成，继续安排下一步";
     } else if(type.equals("experiment.confirmed")||type.equals("note.confirmed")) {
       boolean experiment=type.startsWith("experiment");
@@ -142,12 +149,12 @@ public class ResearchFollowupService {
       source=db.get("sources",str(payload,"source_id"));reason="导师给出了新的稿件反馈，整理修改清单";
     }
     if(record==null||reason==null)return;
-    if(!type.equals("task.completed") && source==null)return;
+    if(!skill && !type.equals("task.completed") && source==null)return;
     String student=str(record,"student_id");if(student==null)student=str(record,"owner_id");
     String lab=str(record,"lab_id");if(student==null||lab==null)return;
     db.lock("users",student);
-    var recipients=new LinkedHashSet<String>();recipients.add(student);
-    for(var mentor:db.query("mentorships","WHERE student_id=? AND lab_id=? AND active=TRUE",student,lab))
+    var recipients=new LinkedHashSet<String>();recipients.add(skill?str(record,"requested_by"):student);
+    if(!skill)for(var mentor:db.query("mentorships","WHERE student_id=? AND lab_id=? AND active=TRUE",student,lab))
       recipients.add(str(mentor,"mentor_id"));
     for(String recipient:recipients) {
       if(!access.canStudent(recipient,student,lab,false)||(source!=null&&!access.source(recipient,source)))continue;

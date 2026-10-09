@@ -50,7 +50,9 @@ public class StageTaskService {
     r.put(
         "is_overdue",
         t.get("due_at") != null && before(t.get("due_at")) && !eq(t.get("status"), "completed"));
-    r.put("blocking_reason", blocked(deps) ? "依赖任务尚未完成" : null);
+    var pending=deps.stream().map(id->db.get("tasks",id)).filter(Objects::nonNull)
+        .filter(d->!eq(d.get("status"),"completed")).map(d->str(d,"title")).toList();
+    r.put("blocking_reason", blocked(deps) ? "请先完成前置任务："+String.join("、",pending)+"；培养任务提交后还需导师验收" : null);
     r.put("can_complete_personal", personal(t));
     return r;
   }

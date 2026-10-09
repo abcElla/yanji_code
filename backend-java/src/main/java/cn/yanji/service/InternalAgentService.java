@@ -525,6 +525,48 @@ public class InternalAgentService {
       c.put("weekly_report", selectedReport);
     }
     if (eq(run.get("kind"), "research_followup")) {
+      // Only the newest revision's current mentor feedback is an active requirement.
+      // Historical feedback remains searchable, but must not silently override it.
+      var constraints=new ArrayList<Map<String,Object>>();
+      for(var thesis:db.query("theses","WHERE student_id=? AND lab_id=?",run.get("student_id"),run.get("lab_id"))) {
+        var revision=db.one("thesis_revisions","WHERE thesis_id=? ORDER BY revision_number DESC,id DESC",thesis.get("id"));
+        if(revision==null)continue;
+        var seenMentors=new HashSet<String>();
+        for(var feedback:db.query("thesis_feedback","WHERE revision_id=? ORDER BY created_at DESC,id DESC",revision.get("id"))) {
+          String mentor=str(feedback,"mentor_id");
+          if(!seenMentors.add(mentor))continue;
+          if(db.one("mentorships","WHERE student_id=? AND mentor_id=? AND lab_id=? AND active=TRUE",run.get("student_id"),mentor,run.get("lab_id"))==null)continue;
+          var source=db.one("sources","WHERE kind='thesis_feedback' AND entity_id=? AND revoked_at IS NULL",feedback.get("id"));
+          if(source==null || !sourceVersions.stream().anyMatch(v->eq(v.get("source_id"),source.get("id")) && eq(v.get("revision"),source.get("active_revision"))))continue;
+          var teacher=db.get("users",mentor);
+          constraints.add(map("mentor_name",teacher==null?"导师":teacher.get("display_name"),"thesis_title",thesis.get("title"),
+              "content",feedback.get("content"),"decision",feedback.get("decision"),"source_id",source.get("id"),"source_revision",source.get("active_revision")));
+        }
+      }
+      c.put("mentor_constraints",constraints);
+      var skillCatalog=new ArrayList<Map<String,Object>>();
+      var studentSubject=map("student_id",run.get("student_id"));
+      skillCatalog.add(map("id","risk_overview","label","检查任务安排","kind","risk_brief",
+          "subject",studentSubject,"input",map("horizon_days",7)));
+      var monday=LocalDate.now(ZoneId.of("Asia/Shanghai")).with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+      skillCatalog.add(map("id","weekly_summary","label","整理本周周报","kind","weekly_report",
+          "subject",studentSubject,"input",map("week_start",monday.toString())));
+      if(stage!=null)skillCatalog.add(map("id","current_stage","label","细化当前阶段计划","kind","stage_plan",
+          "subject",map("student_id",run.get("student_id"),"stage_id",stage.get("id")),"input",map()));
+      int guides=0;
+      for(var source:relevant) {
+        if(guides>=3)break;
+        if(!eq(source.get("kind"),"paper"))continue;
+        var paper=db.get("papers",str(source,"entity_id"));
+        if(paper==null || !eq(paper.get("ingest_status"),"ready") || !access.source(actor,paper))continue;
+        String title=str(paper,"title");
+        skillCatalog.add(map("id","paper_guide_"+guides++,"label","导读："+title.substring(0,Math.min(195,title.length())),
+            "kind","paper_guide","subject",map("student_id",run.get("student_id"),"paper_id",paper.get("id")),"input",map()));
+      }
+      skillCatalog.add(map("id","research_record","label","补充科研记录","route","/work"));
+      skillCatalog.add(map("id","thesis_feedback","label","查看稿件与导师反馈","route","/theses"));
+      skillCatalog.add(map("id","reading_note","label","补充阅读笔记","route","/library"));
+      c.put("skill_catalog",skillCatalog);
       var followup=db.get("research_followups",str(obj(run.get("subject")),"followup_id"));
       if(followup!=null && eq(followup.get("recipient_id"),actor)) {
         var history=new ArrayList<Map<String,Object>>();
@@ -549,6 +591,16 @@ public class InternalAgentService {
         }
         c.put("followup",map("changes",followup.get("changes"),"previous_plans",history,"recipient_role",
             eq(actor,run.get("student_id"))?"student":"mentor"));
+        var toolResults=new ArrayList<Map<String,Object>>();
+        for(var completed:db.query("agent_runs","WHERE requested_by=? AND student_id=? AND lab_id=? AND status='succeeded' AND kind<>'research_followup' ORDER BY finished_at DESC,id DESC",actor,run.get("student_id"),run.get("lab_id"))) {
+          if(toolResults.size()>=3)break;
+          if(!access.runReadable(actor,completed))continue;
+          var toolSnapshot=db.get("context_snapshots",str(completed,"snapshot_id"));
+          if(toolSnapshot==null || !list(toolSnapshot.get("source_versions")).stream()
+              .allMatch(raw->sourceVersions.stream().anyMatch(current->eq(current.get("source_id"),obj(raw).get("source_id")) && eq(current.get("revision"),obj(raw).get("revision")))))continue;
+          toolResults.add(map("kind",completed.get("kind"),"summary",obj(completed.get("result")).get("summary"),"finished_at",completed.get("finished_at")));
+        }
+        obj(c.get("followup")).put("tool_results",toolResults);
       }
     }
     String paperId = str(obj(run.get("subject")), "paper_id");
@@ -868,6 +920,10 @@ public class InternalAgentService {
             "lease_expiry",
             null));
     db.bump("agent_runs", r);
+    if(success && Set.of("risk_brief","weekly_report","stage_plan","paper_guide").contains(str(r,"kind"))
+        && eq(obj(r.get("result")).get("outcome"),"ok")) {
+      db.outbox("research_skill.completed",map("run_id",r.get("id")));
+    }
     addEvent(
         r,
         (success ? "finalize:" : "fail:") + r.get("attempt"),

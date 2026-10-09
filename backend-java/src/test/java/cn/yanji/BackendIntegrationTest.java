@@ -32,6 +32,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 class BackendIntegrationTest {
   @Autowired cn.yanji.service.ResearchFollowupService followups;
   @Test
+  void completedResearchSkillUpdatesOnlyItsRequesterAndDoesNotLoop() {
+    new TransactionTemplate(tm).execute(s -> {
+      var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",mentor,"student_id",student,"kind","risk_brief","subject",map("student_id",student),"input",map("horizon_days",7),"status","succeeded","result",map("outcome","ok","summary","先核对单位")));
+      var event=db.insert("outbox_events",map("event_type","research_skill.completed","payload",map("run_id",run.get("id"))));
+      followups.consume(event);followups.consume(event);
+      var rows=db.query("research_followups","WHERE student_id=?",student);
+      assertThat(rows).hasSize(1);
+      assertThat(rows.get(0).get("recipient_id")).isEqualTo(mentor);
+      assertThat(list(rows.get(0).get("changes"))).hasSize(1);
+      run.put("kind","research_followup");db.update("agent_runs",run);
+      var looping=db.insert("outbox_events",map("event_type","research_skill.completed","payload",map("run_id",run.get("id"))));
+      followups.consume(looping);
+      assertThat(db.query("research_followups","WHERE student_id=?",student)).hasSize(1);
+      return null;
+    });
+  }
+  @Test
   void queuedPlansForOneRecipientDoNotStarveAnotherRecipient() {
     new TransactionTemplate(tm).execute(s -> {
       var running=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,"kind","research_followup","subject",map("student_id",student),"input",map("question","下一步")));
@@ -52,6 +69,21 @@ class BackendIntegrationTest {
     assertThat(replay.get("id")).isEqualTo(created.get("id"));
     assertThat(obj(created.get("run")).get("status")).isEqualTo("queued");
     call("POST","/api/v1/research-followups",otherToken,body,403,uid());
+  }
+  @Test
+  void followupContextProvidesScopedRealSkillsForCurrentStudent() throws Exception {
+    var asked=call("POST","/api/v1/research-followups",studentToken,
+        map("student_id",student,"question","帮我检查安排并整理本周周报"),200,uid());
+    String run=str(obj(asked.get("run")),"id");
+    var lease=internal("/runs/"+run+"/claim",map("worker_id","skills-test"),200,0,null);
+    var context=internal("/runs/"+run+"/context",null,200,num(lease,"attempt"),str(lease,"lease_token"));
+    var skills=list(context.get("skill_catalog"));
+    assertThat(skills).isNotEmpty();
+    var risk=skills.stream().map(cn.yanji.core.Data::obj).filter(x->eq(x.get("id"),"risk_overview")).findFirst().orElseThrow();
+    assertThat(obj(risk.get("subject")).get("student_id")).isEqualTo(student);
+    assertThat(risk.get("kind")).isEqualTo("risk_brief");
+    assertThat(num(obj(risk.get("input")),"horizon_days")).isEqualTo(7);
+    assertThat(json(skills)).doesNotContain(other);
   }
   @Test
   void manualFollowupRetryCreatesRunWithOriginalQuestionWhenAutomationIsDisabled() throws Exception {
@@ -402,7 +434,9 @@ class BackendIntegrationTest {
     var followupClaim=internal("/runs/"+followupRun+"/claim",map("worker_id","followup-test"),200,0,null);
     int followupAttempt=num(followupClaim,"attempt");
     String followupLease=str(followupClaim,"lease_token");
-    internal("/runs/"+followupRun+"/context",null,200,followupAttempt,followupLease);
+    var followupContext=internal("/runs/"+followupRun+"/context",null,200,followupAttempt,followupLease);
+    assertThat(json(followupContext.get("mentor_constraints"))).contains("方法说明清楚，修改稿通过")
+        .doesNotContain("请补充模拟样本取得方法和等待时间中位数");
     var followupSearch=internal("/runs/"+followupRun+"/search",map("query","中位数","stage_id",readingStage.get("id")),200,followupAttempt,followupLease);
     assertThat(json(followupSearch)).contains("请补充模拟样本取得方法和等待时间中位数");
     var feedbackSource =
@@ -792,6 +826,7 @@ class BackendIntegrationTest {
         map("expected_version", 1, "to_status", "in_progress"), 400, "blocked-start");
     var stillTodo = call("GET", "/api/v1/tasks/" + bid, studentToken, null, 200);
     assertThat(stillTodo.get("status")).isEqualTo("todo");
+    assertThat(str(stillTodo,"blocking_reason")).contains("A");
     assertThat(((Number) stillTodo.get("version")).intValue()).isEqualTo(1);
     call(
         "PATCH",
@@ -826,6 +861,7 @@ class BackendIntegrationTest {
     var started = call("POST", "/api/v1/tasks/" + bid + "/transition", studentToken,
         map("expected_version", 1, "to_status", "in_progress"), 200, "unblocked-start");
     assertThat(started.get("status")).isEqualTo("in_progress");
+    assertThat(started.get("blocking_reason")).isNull();
     call(
         "POST",
         "/api/v1/tasks/" + aid + "/transition",

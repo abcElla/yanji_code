@@ -101,7 +101,7 @@ public class BackgroundWorkers {
   @Scheduled(fixedDelay = 5000)
   public void researchFollowups() {
     if (!enabled() || !env.getProperty("yanji.followup-enabled",Boolean.class,false)) return;
-    for (String type : List.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed")) {
+    for (String type : List.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed","research_skill.completed")) {
       Map<String,Object> event=null;
       try {
         event=acquire(type);
@@ -121,7 +121,7 @@ public class BackgroundWorkers {
   Map<String, Object> acquire(String type) {
     return tx.execute(
         s -> {
-          boolean followupType=Set.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed").contains(type);
+          boolean followupType=Set.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed","research_skill.completed").contains(type);
           var setting=followupType?db.get("research_followup_settings","global"):null;
           var events = setting!=null
               ? db.query("outbox_events","WHERE event_type=? AND published_at IS NULL AND created_at>=? ORDER BY created_at,id",type,setting.get("enabled_since"))
