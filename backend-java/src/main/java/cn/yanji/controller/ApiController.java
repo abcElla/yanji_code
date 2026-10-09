@@ -31,6 +31,7 @@ public class ApiController {
   final OverviewService overview;
   final GuidanceService guidance;
   final ThesisService theses;
+  final ResearchFollowupService followups;
   final Environment env;
   final TransactionTemplate tx;
 
@@ -46,6 +47,7 @@ public class ApiController {
       OverviewService overview,
       GuidanceService guidance,
       ThesisService theses,
+      ResearchFollowupService followups,
       Environment env,
       PlatformTransactionManager tm) {
     this.db = db;
@@ -59,6 +61,7 @@ public class ApiController {
     this.overview = overview;
     this.guidance = guidance;
     this.theses = theses;
+    this.followups = followups;
     this.env = env;
     tx = new TransactionTemplate(tm);
   }
@@ -195,7 +198,7 @@ public class ApiController {
                       || (method.equals("POST")
                           && relative.equals("/guidance")
                           && request.getHeader("Idempotency-Key") != null);
-              idem = idem || (method.equals("POST") && relative.startsWith("/theses"));
+              idem = idem || (method.equals("POST") && (relative.startsWith("/theses") || relative.startsWith("/research-followups")));
               if (idem) {
                 String key = request.getHeader("Idempotency-Key");
                 require(
@@ -211,6 +214,8 @@ public class ApiController {
                   stages.authorizeCompletionReplay(actor, relative.split("/")[2], b);
                 if (relative.equals("/agent-runs"))
                   stages.access.lab(actor, str(obj(b.get("subject")), "student_id"), false);
+                if (relative.equals("/research-followups"))
+                  stages.access.lab(actor, str(b,"student_id"), false);
                 String digest = hash(json(b));
                 var prior =
                     db.one(
@@ -226,6 +231,8 @@ public class ApiController {
                         actor, map("lab_id", obj(prior.get("response")).get("lab_id")));
                   if (relative.equals("/agent-runs"))
                     agents.run(actor, str(obj(prior.get("response")), "run_id"));
+                  if (relative.equals("/research-followups"))
+                    followups.readable(actor,str(obj(prior.get("response")),"id"));
                   require(
                       eq(prior.get("body_hash"), digest),
                       409,
@@ -276,6 +283,7 @@ public class ApiController {
       case "weekly-reports" -> records.record(actor, "weekly_reports", p[2], true);
       case "experiments" -> records.record(actor, "experiments", p[2], true);
       case "notes" -> records.record(actor, "reading_notes", p[2], true);
+      case "research-followups" -> followups.readable(actor, p[2]);
       case "agent-runs" -> agents.run(actor, p[2]);
       case "proposals" -> agents.proposal(actor, p[2]);
       default -> {}
@@ -294,6 +302,7 @@ public class ApiController {
     return switch (group) {
       case "auth", "me", "mentors", "mentor-applications" ->
           identity.handle(method, path, actor, b, q, auth, ip);
+      case "research-followups" -> followups.handle(method, path, actor, b, q);
       case "guidance" -> guidance.handle(method, path, actor, b, q);
       case "theses" -> theses.handle(method, path, actor, b, q);
       case "stages", "tasks" -> stages.handle(method, path, actor, b, q);

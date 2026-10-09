@@ -282,7 +282,7 @@ public class InternalAgentService {
                 run.get("lab_id"),
                 run.get("student_id"))
             .stream()
-            .filter(t -> stageId == null || eq(t.get("stage_id"), stageId))
+            .filter(t -> stageId == null || eq(run.get("kind"),"research_followup") || eq(t.get("stage_id"), stageId))
             .toList();
     String feedbackReportId = eq(run.get("kind"), "risk_brief") ? str(obj(run.get("input")), "report_id") : null;
     var feedbackReport = feedbackReportId == null ? null : records.record(actor, "weekly_reports", feedbackReportId, false);
@@ -297,7 +297,7 @@ public class InternalAgentService {
         db.query("sources", "WHERE lab_id=? AND revoked_at IS NULL", run.get("lab_id")).stream()
             .filter(s -> visibleSource(run, actor, s))
             .filter(s -> feedbackReportId == null || (eq(s.get("kind"), "weekly_report") && eq(s.get("entity_id"), feedbackReportId)))
-            .filter(s -> stageId == null || stageSource(s, stageId, run))
+            .filter(s -> stageId == null || eq(run.get("kind"),"research_followup") || stageSource(s, stageId, run))
             .filter(
                 s -> {
                   String paperId = str(obj(run.get("subject")), "paper_id");
@@ -523,6 +523,33 @@ public class InternalAgentService {
       selectedReport.put("source_id", feedbackSource.get("id"));
       selectedReport.put("source_revision", feedbackSource.get("active_revision"));
       c.put("weekly_report", selectedReport);
+    }
+    if (eq(run.get("kind"), "research_followup")) {
+      var followup=db.get("research_followups",str(obj(run.get("subject")),"followup_id"));
+      if(followup!=null && eq(followup.get("recipient_id"),actor)) {
+        var history=new ArrayList<Map<String,Object>>();
+        for(var previous:db.query("research_followups","WHERE recipient_id=? AND student_id=? AND state IN ('active','applied') ORDER BY updated_at DESC,id DESC",actor,run.get("student_id"))) {
+          if(history.size()>=5)break;
+          var previousRun=db.get("agent_runs",str(previous,"run_id"));
+          if(previousRun==null || !eq(previousRun.get("status"),"succeeded") || !access.runReadable(actor,previousRun))continue;
+          // Historical prose is usable only when every dependency is pinned in this
+          // new snapshot. Otherwise later revocation could miss a copied conclusion.
+          var previousSnapshot=db.get("context_snapshots",str(previousRun,"snapshot_id"));
+          if(previousSnapshot==null || !list(previousSnapshot.get("source_versions")).stream()
+              .allMatch(raw -> sourceVersions.stream().anyMatch(current ->
+                  eq(current.get("source_id"),obj(raw).get("source_id"))
+                      && eq(current.get("revision"),obj(raw).get("revision")))))continue;
+          var progress=new ArrayList<Map<String,Object>>();
+          for(Object taskId:list(previous.get("task_ids"))) {
+            var task=db.get("tasks",taskId.toString());
+            if(task!=null && eq(task.get("student_id"),run.get("student_id")) && eq(task.get("lab_id"),run.get("lab_id")))
+              progress.add(pick(task,"id","title","status"));
+          }
+          history.add(map("question",obj(previousRun.get("input")).get("question"),"summary",obj(previousRun.get("result")).get("summary"),"tasks",progress));
+        }
+        c.put("followup",map("changes",followup.get("changes"),"previous_plans",history,"recipient_role",
+            eq(actor,run.get("student_id"))?"student":"mentor"));
+      }
     }
     String paperId = str(obj(run.get("subject")), "paper_id");
     if (paperId != null) {
@@ -760,7 +787,7 @@ public class InternalAgentService {
         }
         if (!list(b.get("source_kinds")).isEmpty()
             && !list(b.get("source_kinds")).contains(s.get("kind"))) continue;
-        if (stage != null && !stageSource(s, stage, r)) continue;
+        if (stage != null && !eq(r.get("kind"),"research_followup") && !stageSource(s, stage, r)) continue;
         for (var chunk :
             db.query(
                 "chunks",

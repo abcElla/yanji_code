@@ -611,3 +611,21 @@ CREATE TABLE IF NOT EXISTS thesis_feedback (
  CONSTRAINT fk_thesis_feedback_revision FOREIGN KEY (revision_id) REFERENCES thesis_revisions(id),
  CONSTRAINT fk_thesis_feedback_mentor FOREIGN KEY (mentor_id) REFERENCES users(id)
 );
+
+CREATE TABLE IF NOT EXISTS research_followups (
+ id VARCHAR(36) PRIMARY KEY, lab_id VARCHAR(36) NOT NULL, student_id VARCHAR(36) NOT NULL,
+ recipient_id VARCHAR(36) NOT NULL, state VARCHAR(20) NOT NULL DEFAULT 'waiting',
+ changes CLOB NOT NULL, run_id VARCHAR(36), run_created_at TIMESTAMP,
+ task_ids CLOB NOT NULL, applied_items CLOB NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ version INT NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS research_followup_events (
+ id VARCHAR(36) PRIMARY KEY, event_id VARCHAR(36) NOT NULL, recipient_id VARCHAR(36) NOT NULL,
+ followup_id VARCHAR(36) NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(event_id,recipient_id)
+);
+CREATE TABLE IF NOT EXISTS research_followup_settings (
+ id VARCHAR(36) PRIMARY KEY, enabled_since TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO research_followup_settings(id) SELECT 'global' WHERE NOT EXISTS (SELECT 1 FROM research_followup_settings WHERE id='global');

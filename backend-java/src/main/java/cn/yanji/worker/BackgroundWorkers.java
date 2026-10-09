@@ -29,6 +29,7 @@ public class BackgroundWorkers {
   final Environment env;
   final TransactionTemplate tx;
   final TaskNotifications notifications;
+  final ResearchFollowupService followups;
   final String workerId = uid();
   final String host;
   final HttpClient http =
@@ -45,6 +46,7 @@ public class BackgroundWorkers {
       Contract contract,
       Environment env,
       TaskNotifications notifications,
+      ResearchFollowupService followups,
       PlatformTransactionManager tm)
       throws Exception {
     this.db = db;
@@ -53,6 +55,7 @@ public class BackgroundWorkers {
     this.contract = contract;
     this.env = env;
     this.notifications = notifications;
+    this.followups = followups;
     tx = new TransactionTemplate(tm);
     host = InetAddress.getLocalHost().getHostName();
   }
@@ -95,11 +98,34 @@ public class BackgroundWorkers {
     }
   }
 
+  @Scheduled(fixedDelay = 5000)
+  public void researchFollowups() {
+    if (!enabled() || !env.getProperty("yanji.followup-enabled",Boolean.class,false)) return;
+    for (String type : List.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed")) {
+      Map<String,Object> event=null;
+      try {
+        event=acquire(type);
+        if(event==null) continue;
+        var current=event;
+        tx.execute(s->{ followups.consume(current); return null; });
+        finish(event,true,0);
+      } catch(Exception error) {
+        diagnostic("Research followup unavailable",event,error,null);
+        if(event!=null) finish(event,false,30);
+      }
+    }
+    try { tx.execute(s->{followups.dispatchPending();return null;}); }
+    catch(Exception error) {diagnostic("Research followup dispatch unavailable",null,error,null);}
+  }
+
   Map<String, Object> acquire(String type) {
     return tx.execute(
         s -> {
-          var events =
-              db.query(
+          boolean followupType=Set.of("experiment.confirmed","note.confirmed","paper.ready","thesis_feedback.created","task.completed").contains(type);
+          var setting=followupType?db.get("research_followup_settings","global"):null;
+          var events = setting!=null
+              ? db.query("outbox_events","WHERE event_type=? AND published_at IS NULL AND created_at>=? ORDER BY created_at,id",type,setting.get("enabled_since"))
+              : db.query(
                   "outbox_events",
                   "WHERE event_type=? AND published_at IS NULL ORDER BY created_at,id",
                   type);
@@ -237,6 +263,7 @@ public class BackgroundWorkers {
                     "ingest_error_code",
                     null));
             db.update("papers", p);
+            db.outbox("paper.ready", map("paper_id",p.get("id")));
             return null;
           });
       finish(event, true, 0);

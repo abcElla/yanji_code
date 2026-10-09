@@ -30,6 +30,134 @@ import org.springframework.transaction.support.TransactionTemplate;
     })
 @AutoConfigureMockMvc
 class BackendIntegrationTest {
+  @Autowired cn.yanji.service.ResearchFollowupService followups;
+  @Test
+  void queuedPlansForOneRecipientDoNotStarveAnotherRecipient() {
+    new TransactionTemplate(tm).execute(s -> {
+      var running=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,"kind","research_followup","subject",map("student_id",student),"input",map("question","下一步")));
+      db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"state","active","run_id",running.get("id")));
+      for(int i=0;i<20;i++) db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"created_at","2026-01-01T00:00:00Z"));
+      var ready=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",mentor,"created_at","2026-02-01T00:00:00Z"));
+      followups.dispatchPending();
+      assertThat(db.get("research_followups",str(ready,"id")).get("state")).isEqualTo("active");
+      return null;
+    });
+  }
+  @Test
+  void mentorConversationUsesScopedPlanAndIdempotentRun() throws Exception {
+    var body=map("student_id",student,"question","我核对完台灯理论费用了，下一步怎么做？");
+    String key=uid();
+    var created=call("POST","/api/v1/research-followups",studentToken,body,200,key);
+    var replay=call("POST","/api/v1/research-followups",studentToken,body,200,key);
+    assertThat(replay.get("id")).isEqualTo(created.get("id"));
+    assertThat(obj(created.get("run")).get("status")).isEqualTo("queued");
+    call("POST","/api/v1/research-followups",otherToken,body,403,uid());
+  }
+  @Test
+  void manualFollowupRetryCreatesRunWithOriginalQuestionWhenAutomationIsDisabled() throws Exception {
+    var oldRun=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),
+        "input",map("question","怎么落实台灯论文修改意见？"),"status","failed"));
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,
+        "state","active","run_id",oldRun.get("id")));
+    var result=call("POST","/api/v1/research-followups/"+plan.get("id")+"/retry",studentToken,
+        map("expected_version",plan.get("version")),200,uid());
+    assertThat(obj(result.get("run")).get("status")).isEqualTo("queued");
+    var freshRun=db.get("agent_runs",str(obj(result.get("run")),"id"));
+    assertThat(obj(freshRun.get("input")).get("question")).isEqualTo("怎么落实台灯论文修改意见？");
+  }
+  @Test
+  void previousPlanOutsideCurrentSourceSnapshotCannotBecomeConversationText() throws Exception {
+    var oldSource=db.insert("sources",map("lab_id",lab,"owner_id",student,"kind","guidance",
+        "entity_id",uid(),"visibility","lab","active_revision",1,"created_at","2000-01-01T00:00:00Z"));
+    var previousRun=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),"input",map("question","以前的问题"),
+        "status","succeeded","result",map("summary","历史材料的专属结论不能越过快照边界")));
+    var snapshot=db.insert("context_snapshots",map("run_id",previousRun.get("id"),"authorized_scope",map("lab_id",lab,"student_id",student,"requested_by",student),"business_versions",List.of(),"source_versions",
+        List.of(map("source_id",oldSource.get("id"),"revision",1))));
+    previousRun.put("snapshot_id",snapshot.get("id"));db.update("agent_runs",previousRun);
+    db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,
+        "state","active","run_id",previousRun.get("id")));
+    for(int i=0;i<201;i++)db.insert("sources",map("lab_id",lab,"owner_id",student,"kind","guidance",
+        "entity_id",uid(),"visibility","lab","active_revision",1));
+    var asked=call("POST","/api/v1/research-followups",studentToken,
+        map("student_id",student,"question","请继续安排研究工作"),200,uid());
+    String run=str(obj(asked.get("run")),"id");
+    var lease=internal("/runs/"+run+"/claim",map("worker_id","history-scope-test"),200,0,null);
+    var context=internal("/runs/"+run+"/context",null,200,num(lease,"attempt"),str(lease,"lease_token"));
+    assertThat(json(context)).doesNotContain("历史材料的专属结论不能越过快照边界");
+  }
+  @Test
+  void replayCannotExposePlanAfterItsSourceIsRevoked() throws Exception {
+    var source=db.insert("sources",map("lab_id",lab,"owner_id",student,"kind","guidance","entity_id",uid(),"visibility","lab","active_revision",1));
+    var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),"input",map("question","下一步"),
+        "status","succeeded","result",map("summary","材料内的建议","claims",List.of(map("source_id",source.get("id"))))));
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"state","active","run_id",run.get("id")));
+    String path="/api/v1/research-followups/"+plan.get("id")+"/dismiss",key=uid();
+    var body=map("expected_version",plan.get("version"));
+    call("POST",path,studentToken,body,200,key);
+    source.put("revoked_at",now());db.update("sources",source);
+    call("POST",path,studentToken,body,404,key);
+    call("GET","/api/v1/research-followups/"+plan.get("id"),studentToken,null,404);
+  }
+  @Test
+  void confirmingFollowupIsAtomicIdempotentAndRechecksMentorAuthorization() throws Exception {
+    var plan=new TransactionTemplate(tm).execute(s -> {
+      var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+          "kind","research_followup","subject",map("student_id",student),"input",map("question","下一步是什么"),
+          "status","succeeded","result",map("outcome","ok","summary","先核对计算单位")));
+      return db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"state","active","run_id",run.get("id")));
+    });
+    var invalid=map("expected_version",plan.get("version"),"items",List.of(map("title","填写输入参数"),map("title","   ")));
+    int before=db.query("tasks","WHERE student_id=?",student).size();
+    String path="/api/v1/research-followups/"+plan.get("id")+"/apply";
+    call("POST",path,studentToken,invalid,422,uid());
+    assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before);
+    var body=map("expected_version",plan.get("version"),"items",List.of(map("title","填写台灯输入参数","acceptance_criteria",List.of("写清瓦数、小时、天数和电价"))));
+    String key=uid();
+    var saved=call("POST",path,studentToken,body,200,key);
+    call("POST",path,studentToken,body,200,key);
+    call("POST",path,studentToken,body,200,uid());
+    assertThat(list(saved.get("task_ids"))).hasSize(1);
+    assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before+1);
+    var teacherPlan=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",mentor));
+    var relation=db.one("mentorships","WHERE student_id=? AND mentor_id=? AND active=TRUE",student,mentor);
+    relation.put("active",false);db.update("mentorships",relation);
+    call("GET","/api/v1/research-followups/"+teacherPlan.get("id"),mentorToken,null,404);
+    call("GET","/api/v1/research-followups?student_id="+student,mentorToken,null,403);
+  }
+  @Test
+  void followupsMergeEventsAndKeepNewChangesWhileRunIsQueued() throws Exception {
+    new TransactionTemplate(tm).execute(s -> {
+      var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",student,"title","复核台灯用电计算","type","other","status","completed"));
+      var event=db.insert("outbox_events",map("event_type","task.completed","payload",map("task_id",task.get("id"))));
+      followups.consume(event); followups.consume(event);
+      var rows=db.query("research_followups","WHERE student_id=?",student);
+      assertThat(rows).hasSize(2);
+      for(var row:rows) assertThat(list(row.get("changes"))).hasSize(1);
+      followups.dispatchPending();
+      for(var row:db.query("research_followups","WHERE student_id=?",student)) {
+        assertThat(row.get("run_id")).isNotNull();
+        assertThat(db.get("agent_runs",str(row,"run_id")).get("kind")).isEqualTo("research_followup");
+      }
+      var later=db.insert("outbox_events",map("event_type","task.completed","payload",map("task_id",task.get("id"))));
+      followups.consume(later);followups.dispatchPending();
+      assertThat(db.query("research_followups","WHERE student_id=? AND state='waiting'",student)).hasSize(2);
+      return null;
+    });
+    var plan=obj(list(call("GET","/api/v1/research-followups",studentToken,null,200).get("items")).get(0));
+    call("GET","/api/v1/research-followups/"+plan.get("id"),mentorToken,null,404);
+    call("POST","/api/v1/research-followups/"+plan.get("id")+"/apply",studentToken,
+        map("expected_version",plan.get("version"),"items",List.of(map("title","核对单位"))),409,uid());
+  }
+  @Test
+  void researchFollowupListsAreScopedToCurrentStudentAndRecipient() throws Exception {
+    var result = call("GET", "/api/v1/research-followups", studentToken, null, 200);
+    assertThat(result.get("items")).isInstanceOf(List.class);
+    call("GET", "/api/v1/research-followups?student_id=" + student, otherToken, null, 403);
+    call("GET", "/api/v1/research-followups?student_id=" + student, mentorToken, null, 200);
+  }
   @Autowired MockMvc mvc;
   @Autowired Repository db;
   @Autowired Contract contract;
@@ -268,6 +396,15 @@ class BackendIntegrationTest {
     var search = internal("/runs/" + runId + "/search", map("query", "中位数"), 200, attempt, lease);
     assertThat(json(search)).contains("请补充模拟样本取得方法和等待时间中位数");
     assertThat(json(search)).doesNotContain("方法说明清楚，修改稿通过");
+    var followup=call("POST","/api/v1/research-followups",studentToken,
+        map("student_id",student,"question","导师让我补充中位数，应该怎么做？"),200,uid());
+    String followupRun=str(obj(followup.get("run")),"id");
+    var followupClaim=internal("/runs/"+followupRun+"/claim",map("worker_id","followup-test"),200,0,null);
+    int followupAttempt=num(followupClaim,"attempt");
+    String followupLease=str(followupClaim,"lease_token");
+    internal("/runs/"+followupRun+"/context",null,200,followupAttempt,followupLease);
+    var followupSearch=internal("/runs/"+followupRun+"/search",map("query","中位数","stage_id",readingStage.get("id")),200,followupAttempt,followupLease);
+    assertThat(json(followupSearch)).contains("请补充模拟样本取得方法和等待时间中位数");
     var feedbackSource =
         db.one("sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id"));
     String sourceId = str(feedbackSource, "id");

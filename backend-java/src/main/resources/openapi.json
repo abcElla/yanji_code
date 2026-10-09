@@ -32923,7 +32923,8 @@
                     "paper_guide",
                     "weekly_report",
                     "research_qa",
-                    "risk_brief"
+                    "risk_brief",
+                    "research_followup"
                   ],
                   "type": "string"
                 },
@@ -53908,6 +53909,375 @@
           }
         }
       }
+    },
+    "/api/v1/research-followups": {
+      "get": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "获取我的科研推进计划",
+        "operationId": "research_followups_list",
+        "parameters": [
+          {
+            "name": "student_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
+      },
+      "post": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "向 AI 导师提问并更新推进计划",
+        "operationId": "research_followups_ask",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowupAskIn"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research-followups/{followup_id}": {
+      "get": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "获取我的科研推进计划",
+        "operationId": "research_followup_detail",
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。"
+      }
+    },
+    "/api/v1/research-followups/{followup_id}/apply": {
+      "post": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "确认计划并创建任务",
+        "operationId": "research_followup_apply",
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowupApplyIn"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research-followups/{followup_id}/dismiss": {
+      "post": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "暂不采用这份计划",
+        "operationId": "research_followup_dismiss",
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowupVersionIn"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research-followups/{followup_id}/retry": {
+      "post": {
+        "tags": [
+          "科研推进计划"
+        ],
+        "summary": "根据当前进展重新分析",
+        "operationId": "research_followup_retry",
+        "parameters": [
+          {
+            "name": "followup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户可访问的科研推进计划或列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "data",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "原始分析与派生建议默认仅发起者可读；实时核验成员、师生范围及全部来源权限。列表排除不可读对象，详情返回404。导师绑定及周报提交不隐式发布原始分析。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowupVersionIn"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -53949,6 +54319,13 @@
             },
             "type": "array",
             "title": "Limitations"
+          },
+          "next_steps": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ResearchNextStep"
+            }
           }
         },
         "additionalProperties": false,
@@ -55349,7 +55726,8 @@
               "paper_guide",
               "weekly_report",
               "research_qa",
-              "risk_brief"
+              "risk_brief",
+              "research_followup"
             ],
             "title": "Kind"
           },
@@ -55391,7 +55769,8 @@
               "paper_guide",
               "weekly_report",
               "research_qa",
-              "risk_brief"
+              "risk_brief",
+              "research_followup"
             ],
             "title": "Kind"
           },
@@ -55579,7 +55958,8 @@
               "paper_guide",
               "weekly_report",
               "research_qa",
-              "risk_brief"
+              "risk_brief",
+              "research_followup"
             ],
             "title": "Kind"
           },
@@ -56665,6 +57045,100 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "ResearchNextStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "experiment",
+              "writing",
+              "other"
+            ]
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          }
+        }
+      },
+      "FollowupApplyIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_version",
+          "items"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ResearchNextStep"
+            }
+          },
+          "stage_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "FollowupVersionIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "FollowupAskIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "student_id",
+          "question"
+        ],
+        "properties": {
+          "student_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         }
       }

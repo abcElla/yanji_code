@@ -1664,5 +1664,111 @@
       "default": "@now",
       "nullable": false
     }
+  },
+  "research_followups": {
+    "id": {
+      "kind": "string",
+      "default": "@uuid",
+      "nullable": false
+    },
+    "lab_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "student_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "recipient_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "state": {
+      "kind": "string",
+      "default": "waiting",
+      "nullable": false
+    },
+    "changes": {
+      "kind": "json",
+      "default": [],
+      "nullable": false
+    },
+    "run_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": true
+    },
+    "run_created_at": {
+      "kind": "datetime",
+      "default": null,
+      "nullable": true
+    },
+    "task_ids": {
+      "kind": "json",
+      "default": [],
+      "nullable": false
+    },
+    "applied_items": {
+      "kind": "json",
+      "default": [],
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    },
+    "updated_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    },
+    "version": {
+      "kind": "integer",
+      "default": 1,
+      "nullable": false
+    }
+  },
+  "research_followup_events": {
+    "id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "event_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "recipient_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "followup_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    }
+  },
+  "research_followup_settings": {
+    "id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "enabled_since": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    }
   }
 }
