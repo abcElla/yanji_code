@@ -410,7 +410,7 @@ public class StageTaskService {
           "INVALID_STATE",
           "任务状态不允许此操作");
       require(
-          !Set.of("submitted", "completed").contains(to) || !blocked(dependencies(id)),
+          !Set.of("in_progress", "submitted", "completed").contains(to) || !blocked(dependencies(id)),
           400,
           "INVALID_STATE",
           "依赖任务尚未完成");

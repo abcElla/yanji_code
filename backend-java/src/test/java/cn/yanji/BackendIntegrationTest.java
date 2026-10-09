@@ -651,6 +651,11 @@ class BackendIntegrationTest {
             map("student_id", student, "title", "B", "dependency_ids", List.of(aid)),
             201);
     String bid = str(b, "id");
+    call("POST", "/api/v1/tasks/" + bid + "/transition", studentToken,
+        map("expected_version", 1, "to_status", "in_progress"), 400, "blocked-start");
+    var stillTodo = call("GET", "/api/v1/tasks/" + bid, studentToken, null, 200);
+    assertThat(stillTodo.get("status")).isEqualTo("todo");
+    assertThat(((Number) stillTodo.get("version")).intValue()).isEqualTo(1);
     call(
         "PATCH",
         "/api/v1/tasks/" + aid,
@@ -681,6 +686,9 @@ class BackendIntegrationTest {
             200,
             "complete");
     assertThat(replay).isEqualTo(first);
+    var started = call("POST", "/api/v1/tasks/" + bid + "/transition", studentToken,
+        map("expected_version", 1, "to_status", "in_progress"), 200, "unblocked-start");
+    assertThat(started.get("status")).isEqualTo("in_progress");
     call(
         "POST",
         "/api/v1/tasks/" + aid + "/transition",
@@ -1645,6 +1653,84 @@ class BackendIntegrationTest {
     assertThat(list(unread.get("items"))).hasSize((int) unreadBefore + 1);
     assertThat(list(call("GET", "/api/v1/notifications", otherToken, null, 200).get("items")))
         .isEmpty();
+  }
+
+  @Test
+  void overdueTaskCreatesReadableDeduplicatedNotificationsAndClosesAfterCompletion() throws Exception {
+    var task = call("POST", "/api/v1/tasks", studentToken,
+        map("student_id", student, "title", "核实宿舍台灯电价来源",
+            "due_at", Instant.now().minusSeconds(60).toString()), 201);
+    String tid = str(task, "id");
+    environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+        "qa-notification-worker", map("yanji.workers-enabled", true)));
+    try {
+      workers.heartbeat();
+      workers.heartbeat();
+      var studentRows = list(call("GET", "/api/v1/notifications", studentToken, null, 200).get("items"));
+      assertThat(studentRows).hasSize(1);
+      var notification = obj(studentRows.get(0));
+      assertThat(notification.get("type")).isEqualTo("task_due");
+      assertThat(obj(notification.get("target")).get("title")).isEqualTo("核实宿舍台灯电价来源");
+      var mentorRows = list(call("GET", "/api/v1/notifications", mentorToken, null, 200).get("items"));
+      assertThat(mentorRows).hasSize(1);
+      String nid = str(notification, "id");
+      call("POST", "/api/v1/notifications/" + nid + "/read", otherToken, map(), 404);
+      var read = call("POST", "/api/v1/notifications/" + nid + "/read", studentToken, map(), 200);
+      assertThat(read.get("read_at")).isNotNull();
+      assertThat(call("POST", "/api/v1/notifications/" + nid + "/read", studentToken, map(), 200).get("read_at"))
+          .isEqualTo(read.get("read_at"));
+      call("POST", "/api/v1/tasks/" + tid + "/transition", studentToken,
+          map("to_status", "in_progress", "expected_version", 1), 200, "notice-task-start");
+      call("POST", "/api/v1/tasks/" + tid + "/transition", studentToken,
+          map("to_status", "completed", "expected_version", 2), 200, "notice-task-complete");
+      workers.heartbeat();
+      assertThat(obj(list(call("GET", "/api/v1/notifications", studentToken, null, 200).get("items")).get(0)).get("closed_at"))
+          .isNotNull();
+      new TransactionTemplate(tm).execute(s -> {
+        db.execute("UPDATE mentorships SET active=FALSE WHERE student_id=? AND mentor_id=?", student, mentor);
+        return null;
+      });
+      assertThat(list(call("GET", "/api/v1/notifications", mentorToken, null, 200).get("items"))).isEmpty();
+      call("POST", "/api/v1/notifications/" + str(obj(mentorRows.get(0)), "id") + "/read", mentorToken, map(), 404);
+    } finally {
+      environment.getPropertySources().remove("qa-notification-worker");
+    }
+  }
+
+  @Test
+  void restoredDeadlineAndMentorshipReactivateOneUnreadReminder() throws Exception {
+    String due = Instant.now().minusSeconds(60).toString();
+    var task = call("POST", "/api/v1/tasks", studentToken,
+        map("student_id", student, "title", "核对台灯参数", "due_at", due), 201);
+    String tid = str(task, "id");
+    environment.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+        "qa-notification-worker", map("yanji.workers-enabled", true)));
+    try {
+      workers.heartbeat();
+      var rows = list(call("GET", "/api/v1/notifications", studentToken, null, 200).get("items"));
+      String nid = str(obj(rows.get(0)), "id");
+      call("POST", "/api/v1/notifications/" + nid + "/read", studentToken, map(), 200);
+      call("PATCH", "/api/v1/tasks/" + tid, studentToken, map("expected_version", 1, "due_at", null), 200);
+      workers.heartbeat();
+      assertThat(db.get("notifications", nid).get("closed_at")).isNotNull();
+      call("PATCH", "/api/v1/tasks/" + tid, studentToken, map("expected_version", 2, "due_at", due), 200);
+      workers.heartbeat(); workers.heartbeat();
+      var reopened = list(call("GET", "/api/v1/notifications", studentToken, null, 200).get("items"));
+      assertThat(reopened).hasSize(1);
+      assertThat(obj(reopened.get(0)).get("closed_at")).isNull();
+      assertThat(obj(reopened.get(0)).get("read_at")).isNull();
+      String mentorNotice = str(obj(list(call("GET", "/api/v1/notifications", mentorToken, null, 200).get("items")).get(0)), "id");
+      call("POST", "/api/v1/notifications/" + mentorNotice + "/read", mentorToken, map(), 200);
+      new TransactionTemplate(tm).execute(tx -> { db.execute("UPDATE mentorships SET active=FALSE WHERE student_id=? AND mentor_id=?", student, mentor); return null; });
+      workers.heartbeat();
+      assertThat(db.get("notifications", mentorNotice).get("closed_at")).isNotNull();
+      new TransactionTemplate(tm).execute(tx -> { db.execute("UPDATE mentorships SET active=TRUE WHERE student_id=? AND mentor_id=?", student, mentor); return null; });
+      workers.heartbeat(); workers.heartbeat();
+      var mentorRows = list(call("GET", "/api/v1/notifications", mentorToken, null, 200).get("items"));
+      assertThat(mentorRows).hasSize(1);
+      assertThat(obj(mentorRows.get(0)).get("closed_at")).isNull();
+      assertThat(obj(mentorRows.get(0)).get("read_at")).isNull();
+    } finally { environment.getPropertySources().remove("qa-notification-worker"); }
   }
 
   @Test

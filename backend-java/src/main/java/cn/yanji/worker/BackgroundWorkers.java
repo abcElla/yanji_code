@@ -28,6 +28,7 @@ public class BackgroundWorkers {
   final Contract contract;
   final Environment env;
   final TransactionTemplate tx;
+  final TaskNotifications notifications;
   final String workerId = uid();
   final String host;
   final HttpClient http =
@@ -43,6 +44,7 @@ public class BackgroundWorkers {
       InternalAgentService internal,
       Contract contract,
       Environment env,
+      TaskNotifications notifications,
       PlatformTransactionManager tm)
       throws Exception {
     this.db = db;
@@ -50,6 +52,7 @@ public class BackgroundWorkers {
     this.internal = internal;
     this.contract = contract;
     this.env = env;
+    this.notifications = notifications;
     tx = new TransactionTemplate(tm);
     host = InetAddress.getLocalHost().getHostName();
   }
@@ -84,6 +87,7 @@ public class BackgroundWorkers {
               if (row == null) db.insert("worker_heartbeats", values);
               else db.update("worker_heartbeats", values);
             }
+            notifications.refresh();
             return null;
           });
     } catch (Exception e) {

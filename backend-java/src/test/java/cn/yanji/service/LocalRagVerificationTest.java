@@ -6,6 +6,10 @@ import static org.mockito.Mockito.*;
 
 import cn.yanji.mapper.Repository;
 import java.util.*;
+import java.nio.file.*;
+import java.time.Duration;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -16,7 +20,8 @@ import org.springframework.mock.env.MockEnvironment;
 class LocalRagVerificationTest {
   @Test
   void realChineseEmbeddingsRedisTtlAndRecovery() throws Exception {
-    var factory = new LettuceConnectionFactory("127.0.0.1", 6379);
+    var factory = new LettuceConnectionFactory(new RedisStandaloneConfiguration("127.0.0.1", 6379),
+        LettuceClientConfiguration.builder().commandTimeout(Duration.ofSeconds(2)).build());
     factory.afterPropertiesSet();
     factory.start();
     var redis = new StringRedisTemplate(factory);
@@ -74,6 +79,35 @@ class LocalRagVerificationTest {
                   .search("other-actor", run, context, List.of(chunk), query)
                   .get("cache_status"))
           .isEqualTo("miss");
+      String phaseDirectory = System.getProperty("verify.local.redis.outage.phases");
+      if (phaseDirectory != null) {
+        Path phases = Path.of(phaseDirectory);
+        Files.createDirectories(phases);
+        Files.writeString(phases.resolve("ready"), "ready");
+        awaitPhase(phases.resolve("down"));
+        var offline = service.search("qa-actor", run, context, List.of(chunk), query);
+        assertThat(offline.get("cache_status")).isEqualTo("unavailable");
+        assertThat(offline.get("retrieval_mode")).isEqualTo("hybrid");
+        assertThat(list(offline.get("chunks"))).hasSize(1);
+        Files.writeString(phases.resolve("offline-passed"), "passed");
+        awaitPhase(phases.resolve("up"));
+        // Reuse the same connection factory and retrieval service after the real restart.
+        long reconnectDeadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+        while (true) {
+          try (var connection = redis.getConnectionFactory().getConnection()) { assertThat(connection.ping()).isEqualTo("PONG"); break; }
+          catch (Exception unavailableYet) {
+            if (System.nanoTime() >= reconnectDeadline) throw unavailableYet;
+            Thread.sleep(200);
+          }
+        }
+        var recoveredContext = map("snapshot_id", uid());
+        var recovered = service.search("qa-actor", run, recoveredContext, List.of(chunk), query);
+        assertThat(recovered.get("cache_status")).isEqualTo("miss");
+        assertThat(list(recovered.get("chunks"))).hasSize(1);
+        assertThat(service.search("qa-actor", run, recoveredContext, List.of(chunk), query).get("cache_status"))
+            .isEqualTo("hit");
+        Files.writeString(phases.resolve("recovery-passed"), "passed");
+      }
       var down =
           new MockEnvironment()
               .withProperty("yanji.retrieval-mode", "hybrid")
@@ -97,6 +131,13 @@ class LocalRagVerificationTest {
     } finally {
       if (!keys.isEmpty()) redis.delete(keys);
       factory.destroy();
+    }
+  }
+  private void awaitPhase(Path signal) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos();
+    while (!Files.exists(signal)) {
+      if (System.nanoTime() >= deadline) throw new IllegalStateException("Redis outage phase timed out: " + signal.getFileName());
+      Thread.sleep(200);
     }
   }
 }

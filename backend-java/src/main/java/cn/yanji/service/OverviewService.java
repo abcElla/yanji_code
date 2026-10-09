@@ -9,6 +9,11 @@ import java.util.*;
 
 @org.springframework.stereotype.Service
 public class OverviewService {
+  boolean notificationReadable(String actor, Map<String, Object> notice) {
+    if (!eq(notice.get("type"), "task_due")) return true;
+    var task = db.get("tasks", str(obj(notice.get("target")), "task_id"));
+    return task != null && access.canStudent(actor, str(task, "student_id"), str(task, "lab_id"), false);
+  }
   final Repository db;
   final Access access;
   final IdentityService identity;
@@ -64,6 +69,7 @@ public class OverviewService {
     if (path.equals("/notifications")) {
       var rows =
           db.query("notifications", "WHERE recipient_id=?", actor).stream()
+              .filter(n -> notificationReadable(actor, n))
               .filter(n -> !eq(q.get("unread_only"), true) || n.get("read_at") == null)
               .toList();
       var page = page(rows, q, "items", "created_at");
@@ -78,11 +84,12 @@ public class OverviewService {
     if (path.startsWith("/notifications/")) {
       var n = access.found(db.lock("notifications", path.split("/")[2]));
       require(eq(n.get("recipient_id"), actor), 404, "NOT_FOUND", "通知不存在");
+      require(notificationReadable(actor, n), 404, "NOT_FOUND", "通知不存在");
       if (n.get("read_at") == null) {
         n.put("read_at", now());
         db.update("notifications", n);
       }
-      return pick(n, "id", "type", "target", "read_at", "closed_at", "created_at");
+      return pick(db.get("notifications", str(n, "id")), "id", "type", "target", "read_at", "closed_at", "created_at");
     }
     String role = str(q, "role");
     if (role == null) role = str(db.get("users", actor), "account_role");
