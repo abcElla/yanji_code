@@ -217,40 +217,107 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
 class OverviewScreen extends ConsumerWidget {
   const OverviewScreen({super.key});
-  void messages(BuildContext context) => showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => Consumer(
-          builder: (c, r, _) => SingleChildScrollView(
-              child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: RemoteView(
-                      value: r.watch(notificationsProvider),
-                      retry: () => r.invalidate(notificationsProvider),
-                      builder: (rows) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const SectionHeader('消息'),
-                                if (rows.isEmpty) _empty('暂无消息'),
-                                for (final n in rows)
-                                  ListTile(
-                                      leading: const ResearchIcon(
-                                          Icons.notifications_outlined,
-                                          color: ResearchDesign.blue),
-                                      title: Text(const {
-                                            'task_due': '任务到期提醒',
-                                            'task_reminder': '任务提醒',
-                                            'stage_review': '阶段审阅'
-                                          }[n['type']] ??
-                                          _text(n['type'])),
-                                      subtitle: Text(
-                                          n['read_at'] == null ? '未读' : '已读'),
-                                      onTap: () => perform(c, () async {
-                                            await r.read(apiClientProvider).post(
-                                                '/notifications/${n['id']}/read');
-                                            r.invalidate(notificationsProvider);
-                                          })),
-                              ]))))));
+  void messages(BuildContext context) {
+    bool openingMessage = false;
+    showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        builder: (_) => Consumer(
+            builder: (c, r, _) => SingleChildScrollView(
+                child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: RemoteView(
+                        value: r.watch(notificationsProvider),
+                        retry: () => r.invalidate(notificationsProvider),
+                        builder:
+                            (rows) => Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const SectionHeader('消息'),
+                                      if (rows.isEmpty) _empty('暂无消息'),
+                                      for (final n in rows)
+                                        ListTile(
+                                            leading: const ResearchIcon(
+                                                Icons.notifications_outlined,
+                                                color: ResearchDesign.blue),
+                                            title: Text(const {
+                                                  'task_due': '任务到期提醒',
+                                                  'task_reminder': '任务提醒',
+                                                  'stage_review': '阶段审阅'
+                                                }[n['type']] ??
+                                                _text(n['type'])),
+                                            subtitle: Text(n['read_at'] == null
+                                                ? '未读'
+                                                : '已读'),
+                                            onTap: () async {
+                                              if (openingMessage) return;
+                                              openingMessage = true;
+                                              try {
+                                                await perform(c, () async {
+                                                  final saved = await r
+                                                      .read(apiClientProvider)
+                                                      .post(
+                                                          '/notifications/${n['id']}/read');
+                                                  r.invalidate(
+                                                      notificationsProvider);
+                                                  if (!c.mounted) return;
+                                                  final target = saved['target']
+                                                          is Map
+                                                      ? saved['target'] as Map
+                                                      : n['target'] is Map
+                                                          ? n['target'] as Map
+                                                          : const {};
+                                                  await showDialog<void>(
+                                                      context: c,
+                                                      builder:
+                                                          (dialog) =>
+                                                              AlertDialog(
+                                                                title: Text(_text(target[
+                                                                            'title'])
+                                                                        .isEmpty
+                                                                    ? '消息详情'
+                                                                    : _text(target[
+                                                                        'title'])),
+                                                                content: Column(
+                                                                    mainAxisSize:
+                                                                        MainAxisSize
+                                                                            .min,
+                                                                    crossAxisAlignment:
+                                                                        CrossAxisAlignment
+                                                                            .start,
+                                                                    children: [
+                                                                      Text(_text(target['message'])
+                                                                              .isEmpty
+                                                                          ? '请到对应的任务或阶段查看最新进展。'
+                                                                          : _text(
+                                                                              target['message'])),
+                                                                      if (saved['closed_at'] !=
+                                                                              null ||
+                                                                          n['closed_at'] !=
+                                                                              null)
+                                                                        const Padding(
+                                                                            padding:
+                                                                                EdgeInsets.only(top: 12),
+                                                                            child: Text('这条提醒已结束，请以最新任务状态为准。')),
+                                                                    ]),
+                                                                actions: [
+                                                                  TextButton(
+                                                                      onPressed: () =>
+                                                                          Navigator.pop(
+                                                                              dialog),
+                                                                      child: const Text(
+                                                                          '知道了'))
+                                                                ],
+                                                              ));
+                                                });
+                                              } finally {
+                                                openingMessage = false;
+                                              }
+                                            }),
+                                    ]))))));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider).valueOrNull;

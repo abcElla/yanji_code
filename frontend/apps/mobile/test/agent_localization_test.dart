@@ -8,6 +8,35 @@ import 'package:yanji_mobile/src/widgets.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets('AI dependency preview resolves new and existing task names',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: ProposalContent({
+      'payload': {
+        'tasks': [
+          {
+            'local_key': 't1',
+            'title': '整理台灯参数',
+            'depends_on_local_keys': [],
+            'existing_dependency_ids': []
+          },
+          {
+            'local_key': 't2',
+            'title': '复核电费',
+            'depends_on_local_keys': ['t1'],
+            'existing_dependency_ids': ['old-task']
+          }
+        ]
+      }
+    }, taskTitles: {
+      'old-task': '确认计算公式'
+    }))));
+    expect(find.text('需先完成：整理台灯参数'), findsOneWidget);
+    expect(find.text('需先完成：确认计算公式'), findsOneWidget);
+    expect(find.text('t1'), findsNothing);
+    expect(find.text('old-task'), findsNothing);
+  });
   testWidgets('an independent note is not displayed as a failed task lookup',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(

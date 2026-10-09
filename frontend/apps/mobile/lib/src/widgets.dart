@@ -13,6 +13,22 @@ class ProposalContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final payload =
         proposal['payload'] is Map ? proposal['payload'] as Map : const {};
+    final localTaskTitles = <String, String>{
+      for (final task in payload['tasks'] is List ? payload['tasks'] : const [])
+        if (task is Map &&
+            task['local_key'] is String &&
+            task['title'] is String)
+          task['local_key'] as String: task['title'] as String,
+    };
+    List<String> dependencyLabels(dynamic value, Map<String, String> titles) =>
+        value is List
+            ? [
+                for (final id in value)
+                  titles[id.toString()] == null
+                      ? '前置任务暂时无法读取，请重新加载'
+                      : '需先完成：${titles[id.toString()]}'
+              ]
+            : [];
     const labels = {
       'title': '标题',
       'description': '说明',
@@ -33,6 +49,8 @@ class ProposalContent extends StatelessWidget {
       'task_id': '相关任务',
       'week_start': '周报周期',
       'new_due_at': '新截止时间',
+      'depends_on_local_keys': '前置任务',
+      'existing_dependency_ids': '已有前置任务',
     };
     List<Widget> content(dynamic value) {
       if (value is List) return value.expand(content).toList();
@@ -47,24 +65,33 @@ class ProposalContent extends StatelessWidget {
           if (value['source_refs'] != null)
             SourceReferences(value['source_refs']),
           for (final entry in value.entries)
-            if (labels.containsKey(entry.key)) ...[
+            if (labels.containsKey(entry.key) &&
+                (!const {'depends_on_local_keys', 'existing_dependency_ids'}
+                        .contains(entry.key) ||
+                    entry.value is List &&
+                        (entry.value as List).isNotEmpty)) ...[
               Text(labels[entry.key]!,
                   style: const TextStyle(fontWeight: FontWeight.bold)),
-              ...content(entry.key == 'task_id'
-                  ? entry.value == null
-                      ? '未关联任务'
-                      : taskTitles[entry.value.toString()] ?? '相关任务暂时无法读取，请重新加载'
-                  : ['due_at', 'new_due_at'].contains(entry.key)
-                      ? beijingTime(entry.value)
-                      : entry.key == 'type'
-                          ? const {
-                                'reading': '阅读',
-                                'experiment': '实验',
-                                'writing': '写作',
-                                'other': '其他'
-                              }[entry.value] ??
-                              '其他'
-                          : entry.value),
+              ...content(entry.key == 'depends_on_local_keys'
+                  ? dependencyLabels(entry.value, localTaskTitles)
+                  : entry.key == 'existing_dependency_ids'
+                      ? dependencyLabels(entry.value, taskTitles)
+                      : entry.key == 'task_id'
+                          ? entry.value == null
+                              ? '未关联任务'
+                              : taskTitles[entry.value.toString()] ??
+                                  '相关任务暂时无法读取，请重新加载'
+                          : ['due_at', 'new_due_at'].contains(entry.key)
+                              ? beijingTime(entry.value)
+                              : entry.key == 'type'
+                                  ? const {
+                                        'reading': '阅读',
+                                        'experiment': '实验',
+                                        'writing': '写作',
+                                        'other': '其他'
+                                      }[entry.value] ??
+                                      '其他'
+                                  : entry.value),
             ]
         ];
       }
