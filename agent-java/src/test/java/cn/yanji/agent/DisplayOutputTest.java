@@ -9,6 +9,64 @@ import org.junit.jupiter.api.Test;
 
 class DisplayOutputTest {
   @Test
+  void topLevelFollowupSkillsArePreservedUsingTrustedCatalog() {
+    var context = Fixtures.context("research_followup");
+    var available =
+        context
+            .putArray("skill_catalog")
+            .addObject()
+            .put("id", "risk_overview")
+            .put("label", "检查任务安排")
+            .put("kind", "risk_brief");
+    available.putObject("subject").put("student_id", Fixtures.STUDENT);
+    available.putObject("input").put("horizon_days", 7);
+    var answer = Fixtures.answer();
+    answer
+        .putArray("suggested_skills")
+        .addObject()
+        .put("id", "risk_overview")
+        .put("reason", "先核对现有安排")
+        .put("kind", "invented");
+    var out =
+        new OutputGuard(Fixtures.JSON, Clock.systemUTC(), false)
+            .prepare(answer, context, Fixtures.evidence(), 1);
+    assertThat(out.at("/result/suggested_skills/0/kind").asText()).isEqualTo("risk_brief");
+    assertThat(out.at("/result/suggested_skills/0/subject/student_id").asText())
+        .isEqualTo(Fixtures.STUDENT);
+  }
+
+  @Test
+  void followupSkillsUseOnlyServerCatalogAndIgnoreInventedArguments() {
+    var context = Fixtures.context("research_followup");
+    context
+        .putArray("skill_catalog")
+        .addObject()
+        .put("id", "risk_overview")
+        .put("label", "检查任务安排")
+        .put("kind", "risk_brief")
+        .set("subject", Fixtures.JSON.createObjectNode().put("student_id", Fixtures.STUDENT));
+    ((ObjectNode) context.at("/skill_catalog/0")).putObject("input").put("horizon_days", 7);
+    var answer = Fixtures.answer();
+    answer
+        .withObject("/result")
+        .putArray("suggested_skills")
+        .addObject()
+        .put("id", "risk_overview")
+        .put("reason", "看看哪些工作需要先处理")
+        .put("kind", "weekly_report")
+        .put("route", "/unknown");
+    answer.withArray("/result/suggested_skills").addObject().put("id", "invented_tool");
+    var out =
+        new OutputGuard(Fixtures.JSON, Clock.systemUTC(), false)
+            .prepare(answer, context, Fixtures.evidence(), 1);
+    assertThat(out.at("/result/suggested_skills")).hasSize(1);
+    assertThat(out.at("/result/suggested_skills/0/kind").asText()).isEqualTo("risk_brief");
+    assertThat(out.at("/result/suggested_skills/0/subject/student_id").asText())
+        .isEqualTo(Fixtures.STUDENT);
+    assertThat(out.at("/result/suggested_skills/0/route").isMissingNode()).isTrue();
+  }
+
+  @Test
   void followupAlsoPreservesStepsReturnedBesideTheResult() {
     var answer = Fixtures.answer();
     answer

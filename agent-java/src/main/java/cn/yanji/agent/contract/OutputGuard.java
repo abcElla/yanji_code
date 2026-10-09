@@ -98,6 +98,29 @@ public final class OutputGuard {
         }
       }
     }
+    ArrayNode skills = result.putArray("suggested_skills");
+    if ("research_followup".equals(context.path("kind").asText())) {
+      Set<String> selected = new HashSet<>();
+      ArrayNode recommendations = json.createArrayNode();
+      if (raw.at("/result/suggested_skills").isArray())
+        recommendations.addAll((ArrayNode) raw.at("/result/suggested_skills"));
+      if (raw.path("suggested_skills").isArray())
+        recommendations.addAll((ArrayNode) raw.path("suggested_skills"));
+      for (JsonNode recommendation : recommendations) {
+        if (skills.size() >= 3) break;
+        String id = recommendation.path("id").asText();
+        if (selected.contains(id)) continue;
+        for (JsonNode available : context.path("skill_catalog")) {
+          if (!id.equals(available.path("id").asText())) continue;
+          ObjectNode skill = available.deepCopy();
+          String reason = recommendation.path("reason").asText();
+          skill.put("reason", reason.substring(0, Math.min(reason.length(), 1000)));
+          skills.add(skill);
+          selected.add(id);
+          break;
+        }
+      }
+    }
     ArrayNode actions = out.putArray("proposal_drafts");
     for (JsonNode proposal : raw.path("proposal_drafts")) {
       // Showing advice never grants execution permission. Keep existing executable
