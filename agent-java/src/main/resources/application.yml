@@ -31,6 +31,7 @@ server:
 spring.lifecycle.timeout-per-shutdown-phase: 10s
 yanji:
   agent:
+    content-validation-enabled: false
     research-loop-enabled: false
     planning-budget: 10s
 agent:

@@ -23,10 +23,16 @@ public final class OutputGuard {
   private final ObjectMapper json;
   private final Clock clock;
   private final JsonSchema schema;
+  private final boolean contentValidationEnabled;
 
   public OutputGuard(ObjectMapper json, Clock clock) {
+    this(json, clock, true);
+  }
+
+  public OutputGuard(ObjectMapper json, Clock clock, boolean contentValidationEnabled) {
     this.json = json;
     this.clock = clock;
+    this.contentValidationEnabled = contentValidationEnabled;
     try (var stream = new ClassPathResource("finalize-schema.json").getInputStream()) {
       schema =
           JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
@@ -37,6 +43,93 @@ public final class OutputGuard {
   }
 
   public ObjectNode prepare(ObjectNode raw, ObjectNode context, ArrayNode evidence, int attempt) {
+    if (!contentValidationEnabled) return display(raw, context, evidence, attempt);
+    return prepareChecked(raw, context, evidence, attempt);
+  }
+
+  public boolean contentValidationEnabled() {
+    return contentValidationEnabled;
+  }
+
+  private ObjectNode display(ObjectNode raw, ObjectNode context, ArrayNode evidence, int attempt) {
+    require(raw != null && raw.path("result").isObject() && attempt > 0, "模型未返回可显示的内容");
+    ObjectNode out = json.createObjectNode().put("attempt", attempt);
+    ObjectNode result = out.putObject("result");
+    String outcome = raw.at("/result/outcome").asText("ok");
+    result.put(
+        "outcome",
+        Set.of("ok", "needs_input", "insufficient_evidence").contains(outcome) ? outcome : "ok");
+    String summary = raw.at("/result/summary").asText();
+    require(!summary.isBlank(), "模型未返回可显示的内容");
+    result.put("summary", summary.substring(0, Math.min(summary.length(), 5000)));
+    ArrayNode claims = result.putArray("claims");
+    for (JsonNode claim : raw.at("/result/claims"))
+      addDisplayText(claims, claim.path("text").asText());
+    for (String field : List.of("missing_inputs", "limitations")) {
+      ArrayNode values = result.putArray(field);
+      for (JsonNode value : raw.at("/result/" + field))
+        if (value.isTextual()) values.add(value.asText());
+    }
+    ArrayNode actions = out.putArray("proposal_drafts");
+    for (JsonNode proposal : raw.path("proposal_drafts")) {
+      // Showing advice never grants execution permission. Keep existing executable
+      // actions only when their original contract still passes; otherwise show text.
+      try {
+        require(
+            actions.size() < Math.min(20, context.at("/limits/max_proposals").asInt(20)),
+            "超过执行建议上限");
+        ObjectNode single = json.createObjectNode();
+        single.set("result", raw.path("result").deepCopy());
+        ((ObjectNode) single.path("result")).putArray("claims");
+        single.putArray("proposal_drafts").add(proposal.deepCopy());
+        actions.addAll(
+            (ArrayNode) prepareChecked(single, context, evidence, attempt).path("proposal_drafts"));
+      } catch (AgentFailure rejectedAction) {
+        StringBuilder text = new StringBuilder();
+        collectAdvice(proposal.path("reason"), text);
+        collectAdvice(proposal.path("payload"), text);
+        addDisplayText(claims, text.toString());
+      }
+    }
+    require(schema.validate(out).isEmpty(), "模型内容超过可显示的数据格式限制");
+    return out;
+  }
+
+  private void addDisplayText(ArrayNode claims, String text) {
+    for (int offset = 0; offset < text.length(); offset += 5000) {
+      ObjectNode claim = claims.addObject();
+      claim.put("text", text.substring(offset, Math.min(text.length(), offset + 5000)));
+      claim.putArray("source_refs");
+    }
+  }
+
+  private void collectAdvice(JsonNode node, StringBuilder text) {
+    if (node.isTextual()) {
+      if (!text.isEmpty()) text.append('\n');
+      text.append(node.asText());
+    } else if (node.isArray()) {
+      for (JsonNode child : node) collectAdvice(child, text);
+    } else if (node.isObject()) {
+      node.fields()
+          .forEachRemaining(
+              entry -> {
+                if (!Set.of(
+                        "source_refs",
+                        "source_id",
+                        "source_revision",
+                        "local_key",
+                        "stage_id",
+                        "task_id",
+                        "depends_on_local_keys",
+                        "existing_dependency_ids",
+                        "type")
+                    .contains(entry.getKey())) collectAdvice(entry.getValue(), text);
+              });
+    }
+  }
+
+  private ObjectNode prepareChecked(
+      ObjectNode raw, ObjectNode context, ArrayNode evidence, int attempt) {
     require(raw != null && attempt > 0, "输出或attempt无效");
     require(fieldsWithin(raw, Set.of("result", "proposal_drafts")), "模型输出包含未知字段");
     ObjectNode out = raw.deepCopy();

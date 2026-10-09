@@ -55,8 +55,13 @@ public class AgentConfiguration implements WebMvcConfigurer {
   }
 
   @Bean
-  OutputGuard outputGuard(ObjectMapper json, Clock clock) {
-    return new OutputGuard(json, clock);
+  OutputGuard outputGuard(
+      ObjectMapper json,
+      Clock clock,
+      @org.springframework.beans.factory.annotation.Value(
+              "${yanji.agent.content-validation-enabled:true}")
+          boolean enabled) {
+    return new OutputGuard(json, clock, enabled);
   }
 
   @Bean

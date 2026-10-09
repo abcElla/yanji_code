@@ -16,6 +16,23 @@ import org.junit.jupiter.api.*;
 
 class ResearchLoopWorkflowTest {
   @Test
+  void displayModeFinalizesUnexpectedActionsWithoutFailingOrGeneratingAgain() {
+    var answer = Fixtures.answer();
+    answer.withArray("proposal_drafts").add(Fixtures.plan());
+    when(model.generate(any(), any(), any())).thenReturn(answer);
+    workflow(true, Duration.ofSeconds(1), false).execute(Fixtures.RUN);
+    verify(model, times(1)).generate(any(), any(), any());
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                out ->
+                    out.path("proposal_drafts").isEmpty()
+                        && out.at("/result/claims").toString().contains("验证实验")));
+  }
+
+  @Test
   void twoIndependentRunsReadNewSnapshotAndEvidenceRevision() {
     String secondId = "20000000-0000-4000-8000-000000000001";
     var first = Fixtures.context("research_qa");
@@ -207,10 +224,14 @@ class ResearchLoopWorkflowTest {
   Clock clock = Clock.fixed(Instant.parse("2026-10-06T00:00:00Z"), ZoneOffset.UTC);
 
   RunWorkflow workflow(boolean enabled, Duration softBudget) {
+    return workflow(enabled, softBudget, true);
+  }
+
+  RunWorkflow workflow(boolean enabled, Duration softBudget, boolean validationEnabled) {
     return new RunWorkflow(
         backend,
         model,
-        new OutputGuard(Fixtures.JSON, clock),
+        new OutputGuard(Fixtures.JSON, clock, validationEnabled),
         new BusinessPolicy(Fixtures.JSON, clock),
         Fixtures.JSON,
         heartbeats,

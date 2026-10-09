@@ -179,7 +179,8 @@ public final class RunWorkflow {
           draft =
               policy.fallback(
                   "insufficient_evidence", "当前授权资料未检索到足够证据，暂无法给出可核验结论。", "与当前问题相关的已授权来源");
-        else if ("stage_plan".equals(kind)
+        else if (guard.contentValidationEnabled()
+            && "stage_plan".equals(kind)
             && !ResearchOutputPolicy.rulesLocated(context, evidence)) {
           draft =
               policy.fallback(
@@ -204,7 +205,8 @@ public final class RunWorkflow {
       try {
         result = guard.prepare(draft, context, evidence, lease.attempt());
         policy.retainRuleObservations(result, ruleRisks);
-        if (loop) ResearchOutputPolicy.validate(result, context);
+        if (loop && guard.contentValidationEnabled())
+          ResearchOutputPolicy.validate(result, context);
       } catch (AgentFailure invalid) {
         if (invalid instanceof UnsupportedRequirementEvidence) {
           result = requirementNeedsInput(context, evidence, lease);
@@ -236,7 +238,8 @@ public final class RunWorkflow {
             result = requirementNeedsInput(context, evidence, lease);
           }
           policy.retainRuleObservations(result, ruleRisks);
-          if (loop) ResearchOutputPolicy.validate(result, context);
+          if (loop && guard.contentValidationEnabled())
+            ResearchOutputPolicy.validate(result, context);
         }
       }
       if (loop && retrievalDegraded)
@@ -244,7 +247,12 @@ public final class RunWorkflow {
             .withArray("limitations")
             .add("语义检索暂不可用，本次使用后端提供的关键词检索证据。");
       revalidateSources(result, lease, deadline, leaseFailure);
-      backend.event(lease, "validate", "validate", "completed", "输出结构、引用与建议范围已校验");
+      backend.event(
+          lease,
+          "validate",
+          "validate",
+          "completed",
+          guard.contentValidationEnabled() ? "输出结构、引用与建议范围已校验" : "模型建议已整理，可以查看");
       check(deadline, leaseFailure);
       backend.heartbeat(lease); // final ownership check, including cancellation
       check(deadline, leaseFailure);
