@@ -10,10 +10,23 @@ import 'models.dart';
 import 'design_system.dart';
 import 'agent_result_cards.dart';
 
-String readableResearchText(dynamic value) => (value?.toString() ?? '').replaceAll(
-    RegExp(
-        r'\s*[（(]\s*(?:id|task_id|stage_id|paper_id)\s*[:：]\s*[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\s*[）)]'),
-    '');
+String readableResearchText(dynamic value) => (value?.toString() ?? '')
+    .replaceAllMapped(
+      RegExp(r'\b(todo|in_progress|blocked|completed|cancelled)\b'),
+      (m) => const {
+        'todo': '待开始',
+        'in_progress': '进行中',
+        'blocked': '等待前置任务',
+        'completed': '已完成',
+        'cancelled': '已取消',
+      }[m[0]]!,
+    )
+    .replaceAll(
+      RegExp(
+        r'\s*[（(]\s*(?:id|task_id|stage_id|paper_id)\s*[:：]\s*[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\s*[）)]',
+      ),
+      '',
+    );
 
 Map<String, dynamic>? currentResearchPlan(List<Map<String, dynamic>> rows) {
   for (final row in rows) {
@@ -29,36 +42,47 @@ Map<String, dynamic>? currentResearchPlan(List<Map<String, dynamic>> rows) {
 }
 
 bool researchPlanUpdating(List<Map<String, dynamic>> rows) => rows.any(
-      (r) =>
-          r['state'] == 'waiting' ||
-          (r['run'] is Map &&
-              ['queued', 'running'].contains((r['run'] as Map)['status'])),
-    );
+  (r) =>
+      r['state'] == 'waiting' ||
+      (r['run'] is Map &&
+          ['queued', 'running'].contains((r['run'] as Map)['status'])),
+);
 
 final researchFollowupsForScopeProvider = FutureProvider.autoDispose
     .family<List<Map<String, dynamic>>, String>((ref, scope) async {
-  final student = scope.split('|').last;
-  final timer = Timer(const Duration(seconds: 8), ref.invalidateSelf);
-  ref.onDispose(timer.cancel);
-  final response = await ref
-      .read(apiClientProvider)
-      .get('/research-followups', query: {'student_id': student});
-  return (response['items'] as List)
-      .map((r) => Map<String, dynamic>.from(r as Map))
-      .toList();
-});
+      final student = scope.split('|').last;
+      Timer? timer;
+      bool disposed = false;
+      ref.onDispose(() {
+        disposed = true;
+        timer?.cancel();
+      });
+      try {
+        final response = await ref
+            .read(apiClientProvider)
+            .get('/research-followups', query: {'student_id': student});
+        return (response['items'] as List)
+            .map((r) => Map<String, dynamic>.from(r as Map))
+            .toList();
+      } finally {
+        // Start the next interval after this request settles, never overlap slow reads.
+        if (!disposed) {
+          timer = Timer(const Duration(seconds: 8), ref.invalidateSelf);
+        }
+      }
+    });
 
 final researchFollowupsProvider =
     Provider<AsyncValue<List<Map<String, dynamic>>>>((ref) {
-  final scope = collaborationScope(
-    ref.watch(sessionProvider).valueOrNull,
-    ref.watch(roleProvider),
-    ref.watch(selectedStudentProvider),
-  );
-  return scope == null
-      ? const AsyncData([])
-      : ref.watch(researchFollowupsForScopeProvider(scope));
-});
+      final scope = collaborationScope(
+        ref.watch(sessionProvider).valueOrNull,
+        ref.watch(roleProvider),
+        ref.watch(selectedStudentProvider),
+      );
+      return scope == null
+          ? const AsyncData([])
+          : ref.watch(researchFollowupsForScopeProvider(scope));
+    });
 
 void refreshResearchPlans(WidgetRef ref) {
   final scope = collaborationScope(
@@ -76,13 +100,16 @@ class ResearchStudentSelector extends ConsumerWidget {
     if (ref.watch(roleProvider) != UserRole.mentor) {
       return const SizedBox.shrink();
     }
-    return ref.watch(studentsProvider).when(
+    return ref
+        .watch(studentsProvider)
+        .when(
           data: (students) => Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: DropdownButtonFormField<String>(
-              initialValue: students.any(
-                (s) => s['id'] == ref.watch(selectedStudentProvider),
-              )
+              initialValue:
+                  students.any(
+                    (s) => s['id'] == ref.watch(selectedStudentProvider),
+                  )
                   ? ref.watch(selectedStudentProvider)
                   : null,
               key: ValueKey(ref.watch(selectedStudentProvider)),
@@ -235,8 +262,8 @@ class ResearchPlanPanel extends ConsumerWidget {
               student == null
                   ? '先选择一位学生，查看他的科研进展。'
                   : updating
-                      ? '正在根据最新进展整理计划。你也可以先向 AI 导师提问。'
-                      : '告诉 AI 导师你的目标与困惑，一起理清下一步。提交新材料后，计划也会随进展更新。',
+                  ? '正在根据最新进展整理计划。你也可以先向 AI 导师提问。'
+                  : '告诉 AI 导师你的目标与困惑，一起理清下一步。提交新材料后，计划也会随进展更新。',
             ),
           const SizedBox(height: 10),
           Wrap(
@@ -271,6 +298,9 @@ class AiMentorScreen extends ConsumerStatefulWidget {
 
 class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
   final question = TextEditingController();
+  final conversationScroll = ScrollController();
+  String conversationSignature = '';
+  bool followLatest = true;
   bool sending = false;
   String? error, retryKey, retryQuestion;
   int epoch = 0;
@@ -278,6 +308,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
   void dispose() {
     epoch++;
     question.dispose();
+    conversationScroll.dispose();
     super.dispose();
   }
 
@@ -302,9 +333,12 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
     setState(() {
       sending = true;
       error = null;
+      followLatest = true;
     });
     try {
-      await ref.read(apiClientProvider).request(
+      await ref
+          .read(apiClientProvider)
+          .request(
             'POST',
             '/research-followups',
             body: {'student_id': student, 'question': text},
@@ -372,6 +406,29 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
     });
     final plans = ref.watch(researchFollowupsProvider);
     final rows = plans.valueOrNull ?? [];
+    final signature = rows
+        .map((row) => '${row['id']}:${row['run']?['status']}')
+        .join('|');
+    if (signature != conversationSignature) {
+      conversationSignature = signature;
+      final shouldFollow =
+          followLatest ||
+          !conversationScroll.hasClients ||
+          conversationScroll.position.maxScrollExtent -
+                  conversationScroll.position.pixels <
+              120;
+      if (rows.isNotEmpty && shouldFollow) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !conversationScroll.hasClients) return;
+          conversationScroll.animateTo(
+            conversationScroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+          followLatest = false;
+        });
+      }
+    }
     return Column(
       children: [
         Padding(
@@ -395,54 +452,65 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
           ),
         ),
         Expanded(
-          child: ListView(
+          child: SingleChildScrollView(
+            controller: conversationScroll,
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            children: [
-              const ResearchStudentSelector(),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                leading: const Icon(Icons.route_rounded,
-                    color: ResearchDesign.purple),
-                title: const Text('查看当前推进计划',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('和总览保持一致，随科研进展更新'),
-                children: const [ResearchPlanPanel(compact: true)],
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                '围绕你的科研进展，继续聊一聊',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: ['我现在应该先做什么？', '导师意见应该怎么落实？', '目前还缺哪些材料？']
-                    .map(
-                      (q) => ActionChip(
-                        label: Text(q, style: const TextStyle(fontSize: 12)),
-                        onPressed: sending
-                            ? null
-                            : () {
-                                question.text = q;
-                                ask();
-                              },
-                      ),
-                    )
-                    .toList(),
-              ),
-              for (final row in rows.reversed)
-                if (!['closed', 'dismissed'].contains(row['state']))
-                  _ConversationTurn(row),
-              if (rows.isEmpty && !plans.isLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Text(
-                    '你可以告诉我正在研究什么。我会结合任务、材料和导师反馈，帮你找到下一步。',
-                    style: TextStyle(color: ResearchDesign.muted, height: 1.7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ResearchStudentSelector(),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.route_rounded,
+                    color: ResearchDesign.purple,
                   ),
+                  title: const Text(
+                    '查看当前推进计划',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('和总览保持一致，随科研进展更新'),
+                  children: const [ResearchPlanPanel(compact: true)],
                 ),
-            ],
+                const SizedBox(height: 14),
+                const Text(
+                  '围绕你的科研进展，继续聊一聊',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: ['我现在应该先做什么？', '导师意见应该怎么落实？', '目前还缺哪些材料？']
+                      .map(
+                        (q) => ActionChip(
+                          label: Text(q, style: const TextStyle(fontSize: 12)),
+                          onPressed: sending
+                              ? null
+                              : () {
+                                  question.text = q;
+                                  ask();
+                                },
+                        ),
+                      )
+                      .toList(),
+                ),
+                for (final row in rows.reversed)
+                  if (!['closed', 'dismissed'].contains(row['state']))
+                    _ConversationTurn(row),
+                if (rows.isEmpty && !plans.isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      '你可以告诉我正在研究什么。我会结合任务、材料和导师反馈，帮你找到下一步。',
+                      style: TextStyle(
+                        color: ResearchDesign.muted,
+                        height: 1.7,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         Container(
@@ -548,7 +616,7 @@ class _ConversationTurn extends StatelessWidget {
                   const SizedBox(height: 10),
                   if (result != null)
                     Text(
-                      '${result['summary']}',
+                      readableResearchText(result['summary']),
                       style: const TextStyle(height: 1.7),
                     )
                   else
@@ -563,6 +631,11 @@ class _ConversationTurn extends StatelessWidget {
                     icon: const Icon(Icons.arrow_forward, size: 16),
                     label: const Text('查看建议与行动清单'),
                   ),
+                  if (result?['suggested_skills'] is List)
+                    ResearchSkillActions(
+                      key: ValueKey('skills-${row['id']}'),
+                      skills: result!['suggested_skills'] as List,
+                    ),
                 ],
               ),
             ),
@@ -571,6 +644,137 @@ class _ConversationTurn extends StatelessWidget {
       ),
     );
   }
+}
+
+class ResearchSkillActions extends ConsumerStatefulWidget {
+  const ResearchSkillActions({required this.skills, super.key});
+  final List<dynamic> skills;
+  @override
+  ConsumerState<ResearchSkillActions> createState() =>
+      _ResearchSkillActionsState();
+}
+
+class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
+  bool busy = false;
+  String? error;
+  final keys = <String, String>{};
+  Future<void> use(Map<String, dynamic> skill) async {
+    if (busy) return;
+    final session = ref.read(sessionProvider).valueOrNull;
+    final role = ref.read(roleProvider);
+    final selected = ref.read(selectedStudentProvider);
+    final scope = collaborationScope(session, role, selected);
+    final student = role == UserRole.mentor ? selected : session?.id;
+    if (scope == null || student == null) return;
+    final route = skill['route'];
+    if (route != null) {
+      if (['/work', '/library', '/theses'].contains(route)) {
+        context.push(route as String);
+      }
+      return;
+    }
+    final subject = Map<String, dynamic>.from(skill['subject'] as Map? ?? {});
+    if (subject['student_id'] != student ||
+        ![
+          'risk_brief',
+          'weekly_report',
+          'stage_plan',
+          'paper_guide',
+        ].contains(skill['kind'])) {
+      setState(() => error = '这项建议与当前学生不一致，请重新分析');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final id = skill['id'].toString();
+    final key = keys.putIfAbsent(id, () => const Uuid().v4());
+    try {
+      final response = await ref
+          .read(apiClientProvider)
+          .request(
+            'POST',
+            '/agent-runs',
+            body: {
+              'kind': skill['kind'],
+              'subject': subject,
+              'input': skill['input'] ?? {},
+            },
+            key: key,
+          );
+      if (!mounted ||
+          scope !=
+              collaborationScope(
+                ref.read(sessionProvider).valueOrNull,
+                ref.read(roleProvider),
+                ref.read(selectedStudentProvider),
+              )) {
+        return;
+      }
+      keys.remove(id);
+      await context.push('/agent?run_id=${response['run_id']}');
+      if (mounted) refreshResearchPlans(ref);
+    } catch (e) {
+      if (mounted &&
+          scope ==
+              collaborationScope(
+                ref.read(sessionProvider).valueOrNull,
+                ref.read(roleProvider),
+                ref.read(selectedStudentProvider),
+              )) {
+        setState(() => error = e.toString());
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final raw in widget.skills.take(3))
+        if (raw is Map)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if ('${raw['reason'] ?? ''}'.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      readableResearchText(raw['reason']),
+                      style: const TextStyle(
+                        color: ResearchDesign.muted,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () => use(Map<String, dynamic>.from(raw)),
+                  icon: const Icon(Icons.auto_awesome, size: 18),
+                  label: Text(
+                    '${raw['label']}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      if (busy)
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text('正在打开专项分析…'),
+        ),
+      if (error != null)
+        Text(error!, style: const TextStyle(color: ResearchDesign.red)),
+    ],
+  );
 }
 
 class ResearchFollowupDetailScreen extends ConsumerStatefulWidget {
@@ -606,10 +810,10 @@ class _ResearchFollowupDetailScreenState
   }
 
   String? currentScope() => collaborationScope(
-        ref.read(sessionProvider).valueOrNull,
-        ref.read(roleProvider),
-        ref.read(selectedStudentProvider),
-      );
+    ref.read(sessionProvider).valueOrNull,
+    ref.read(roleProvider),
+    ref.read(selectedStudentProvider),
+  );
   Future<void> load() async {
     final expected = currentScope();
     if (expected == null) return;
@@ -665,7 +869,9 @@ class _ResearchFollowupDetailScreenState
       error = null;
     });
     try {
-      final saved = await ref.read(apiClientProvider).request(
+      final saved = await ref
+          .read(apiClientProvider)
+          .request(
             'POST',
             '/research-followups/${widget.id}/$action',
             body: body,
@@ -695,11 +901,14 @@ class _ResearchFollowupDetailScreenState
     ref.watch(selectedStudentProvider);
     if (scope != null && scope != currentScope()) {
       return Scaffold(
-          appBar: AppBar(title: const Text('科研推进计划')),
-          body: const Center(
-              child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('账号或学生已切换，请返回后重新打开计划'))));
+        appBar: AppBar(title: const Text('科研推进计划')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('账号或学生已切换，请返回后重新打开计划'),
+          ),
+        ),
+      );
     }
     final run = plan?['run'] as Map?;
     final result = run?['result'] as Map?;
@@ -729,6 +938,11 @@ class _ResearchFollowupDetailScreenState
             const Center(child: CircularProgressIndicator()),
           if (result != null)
             AgentResultCards(Map<String, dynamic>.from(result)),
+          if (result?['suggested_skills'] is List)
+            ResearchSkillActions(
+              key: ValueKey('detail-skills-${widget.id}'),
+              skills: result!['suggested_skills'] as List,
+            ),
           if (run?['status'] == 'failed')
             FilledButton.icon(
               onPressed: busy ? null : () => write('retry'),
@@ -833,7 +1047,8 @@ class _ResearchFollowupDetailScreenState
                 ),
               ),
             FilledButton.icon(
-              onPressed: busy ||
+              onPressed:
+                  busy ||
                       edits.isEmpty ||
                       edits.any(
                         (s) => (s['title']?.toString().trim() ?? '').isEmpty,

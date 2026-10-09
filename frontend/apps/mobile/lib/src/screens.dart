@@ -1435,7 +1435,25 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                             title: Text(t))),
                                       ])),
                               if (task.blockingReason != null)
-                                Text(task.blockingReason!),
+                                ResearchPanel(
+                                  title: '先完成这些前置任务',
+                                  icon: Icons.account_tree_outlined,
+                                  color: ResearchDesign.orange,
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Text(task.blockingReason!),
+                                        for (final dependencyId
+                                            in task.dependencyIds)
+                                          TextButton.icon(
+                                              onPressed: () => context
+                                                  .push('/tasks/$dependencyId'),
+                                              icon: const Icon(
+                                                  Icons.arrow_forward),
+                                              label: const Text('打开前置任务')),
+                                      ]),
+                                ),
                               RemoteView(
                                 value: ref.watch(taskEventsProvider(id)),
                                 retry: () =>

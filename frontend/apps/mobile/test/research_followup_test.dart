@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yanji_mobile/src/data.dart';
 import 'package:yanji_mobile/src/design_system.dart';
+import 'package:dio/dio.dart';
+import 'package:go_router/go_router.dart';
+import 'improvement_support.dart';
 
 class FollowupTestSession extends SessionController {
   FollowupTestSession(super.ref) {
@@ -15,6 +18,109 @@ class FollowupTestSession extends SessionController {
 }
 
 void main() {
+  testWidgets('slow plan reads finish before the next polling request starts', (tester) async {
+    var requests = 0;
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) async {
+      requests++;
+      await Future<void>.delayed(const Duration(seconds: 10));
+      h.resolve(Response(requestOptions: r, statusCode: 200, data: {'code': 0, 'data': {'items': []}}));
+    }));
+    final container = ProviderContainer(overrides: [apiClientProvider.overrideWithValue(api)]);
+    final subscription = container.listen(researchFollowupsForScopeProvider('test|student'), (_, __) {});
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 9));
+    expect(requests, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(container.read(researchFollowupsForScopeProvider('test|student')).hasValue, isTrue);
+    subscription.close();
+    container.dispose();
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+  test('research status text uses plain Chinese', () {
+    expect(readableResearchText('当前todo，前置blocked，已completed'),
+        '当前待开始，前置等待前置任务，已已完成');
+  });
+  testWidgets('opening the mentor chat shows the latest answer in long history',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final rows = List.generate(
+        6,
+        (i) => <String, dynamic>{
+              'id': 'p$i',
+              'state': 'active',
+              'changes': [
+                {'question': '问题$i'}
+              ],
+              'run': {
+                'status': 'succeeded',
+                'result': {
+                  'summary':
+                      i == 0 ? '最新回答' : List.filled(10, '这是较早的研究建议。').join()
+                }
+              }
+            });
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          sessionProvider.overrideWith((ref) => FollowupTestSession(ref)),
+          researchFollowupsProvider.overrideWith((ref) => AsyncData(rows)),
+        ],
+        child: MaterialApp(
+            theme: ResearchDesign.theme(),
+            home: const Scaffold(body: AiMentorScreen()))));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(find.text('最新回答')).dy, lessThan(700));
+  });
+  testWidgets('a recommended skill starts the real scoped run only once',
+      (tester) async {
+    final api = ApiClient('http://localhost');
+    var calls = 0;
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      expect(r.path, '/agent-runs');
+      expect(r.method, 'POST');
+      expect(r.data['kind'], 'risk_brief');
+      expect(r.data['subject']['student_id'], 'student');
+      calls++;
+      resolveData(r, h, {'run_id': 'skill-run', 'status': 'queued'});
+    }));
+    final router = GoRouter(routes: [
+      GoRoute(
+          path: '/',
+          builder: (_, s) => const Scaffold(
+                  body: ResearchSkillActions(skills: [
+                {
+                  'id': 'risk_overview',
+                  'label': '检查任务安排',
+                  'kind': 'risk_brief',
+                  'subject': {'student_id': 'student'},
+                  'input': {'horizon_days': 7},
+                  'reason': '先找出需要处理的工作'
+                }
+              ]))),
+      GoRoute(
+          path: '/agent',
+          builder: (_, s) =>
+              Scaffold(body: Text('真实运行 ${s.uri.queryParameters['run_id']}'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          sessionProvider.overrideWith((ref) => FollowupTestSession(ref)),
+        ],
+        child: MaterialApp.router(
+            routerConfig: router, theme: ResearchDesign.theme())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查任务安排'));
+    await tester.tap(find.text('检查任务安排'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('真实运行 skill-run'), findsOneWidget);
+  });
   testWidgets('the mentor chat keeps the phase plan collapsed until requested',
       (tester) async {
     await tester.pumpWidget(ProviderScope(

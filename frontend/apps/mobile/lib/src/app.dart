@@ -120,7 +120,7 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final location = GoRouterState.of(context).uri.path;
-    const paths = ['/overview', '/work', '/library', '/profile', '/ai-mentor'];
+    const paths = ['/overview', '/work', '/library', '/ai-mentor', '/profile'];
     final index = paths.indexOf(location).clamp(0, 4).toInt();
     return Scaffold(
       body: SafeArea(child: child),
@@ -141,13 +141,13 @@ class AppShell extends ConsumerWidget {
               selectedIcon: Icon(Icons.library_books),
               label: '资料'),
           NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: '我的'),
-          NavigationDestination(
               icon: Icon(Icons.auto_awesome_outlined),
               selectedIcon: Icon(Icons.auto_awesome),
               label: 'AI 导师'),
+          NavigationDestination(
+              icon: Icon(Icons.person_outline),
+              selectedIcon: Icon(Icons.person),
+              label: '我的'),
         ],
       ),
     );

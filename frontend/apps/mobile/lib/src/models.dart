@@ -11,6 +11,7 @@ class ResearchTask {
     required this.dueLabel,
     required this.description,
     this.blockingReason,
+    this.dependencyIds = const [],
     this.criteria = const [],
     this.version = 1,
     this.stageId,
@@ -26,6 +27,7 @@ class ResearchTask {
   final String dueLabel;
   final String description;
   final String? blockingReason;
+  final List<String> dependencyIds;
   final List<String> criteria;
   final int version;
 
@@ -54,6 +56,7 @@ class ResearchTask {
             : '${json['due_at'].toString().split('T').first} 截止',
         description: json['description'] as String? ?? '',
         blockingReason: json['blocking_reason'] as String?,
+        dependencyIds: List<String>.from(json['dependency_ids'] ?? []),
         criteria: List<String>.from(json['acceptance_criteria'] ?? []),
         version: (json['version'] as num?)?.toInt() ?? 1,
       );
