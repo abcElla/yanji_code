@@ -5,9 +5,27 @@ import 'package:yanji_mobile/src/data.dart';
 import 'package:yanji_mobile/src/screens.dart';
 import 'package:yanji_mobile/src/research_assistant.dart';
 import 'package:yanji_mobile/src/widgets.dart';
+import 'package:yanji_mobile/src/agent_result_cards.dart';
 import 'improvement_support.dart';
 
 void main() {
+  testWidgets('model advice without references is displayed as analysis',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: AgentResultCards({
+      'outcome': 'ok',
+      'summary': '先整理参数，再比较结果。',
+      'claims': [
+        {'text': '建议重复三次后比较差异。', 'source_refs': []}
+      ],
+      'missing_inputs': [],
+      'limitations': []
+    }))));
+    expect(find.text('AI 分析要点'), findsOneWidget);
+    expect(find.text('建议重复三次后比较差异。'), findsOneWidget);
+    expect(find.text('我参考了这些材料'), findsNothing);
+  });
   testWidgets('AI dependency preview resolves new and existing task names',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(

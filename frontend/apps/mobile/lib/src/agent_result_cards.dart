@@ -234,18 +234,24 @@ class AgentResultCards extends StatelessWidget {
                   style: const TextStyle(fontSize: 15, height: 1.8))),
       ]),
       const SizedBox(height: 12),
-      section('我参考了这些材料', [
-        if (invalidObjectRows(result['claims']))
-          const Text('依据数据格式异常，请刷新或联系维护人员')
-        else if (claims.isEmpty)
-          const Text('没有可核验依据'),
-        for (final claim in claims) ...[
-          SelectableText(readableExcerpt(claim['text']),
-              style: const TextStyle(height: 1.7)),
-          SourceReferences(claim['source_refs']),
-          const SizedBox(height: 12),
-        ],
-      ]),
+      section(
+          claims.isNotEmpty &&
+                  claims.every(
+                      (claim) => objectRows(claim['source_refs']).isEmpty)
+              ? 'AI 分析要点'
+              : '我参考了这些材料',
+          [
+            if (invalidObjectRows(result['claims']))
+              const Text('依据数据格式异常，请刷新或联系维护人员')
+            else if (claims.isEmpty)
+              const Text('没有可核验依据'),
+            for (final claim in claims) ...[
+              SelectableText(readableExcerpt(claim['text']),
+                  style: const TextStyle(height: 1.7)),
+              SourceReferences(claim['source_refs']),
+              const SizedBox(height: 12),
+            ],
+          ]),
       if (invalidStringRows(result['missing_inputs']))
         const Text('补充材料数据格式异常，请刷新或联系维护人员'),
       if (invalidStringRows(result['limitations']))
