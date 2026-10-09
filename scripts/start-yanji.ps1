@@ -128,6 +128,7 @@ try {
         if ($LASTEXITCODE -ne 0 -or -not (@($verifiedAvd) -contains $cfg.avd)) { throw '安装前设备核对失败，未操作该设备。' }
         $apk=Join-Path $cfg.mobile_root 'build/app/outputs/flutter-apk/app-debug.apk'
         if (-not (Test-Path -LiteralPath $apk)) { throw '缺少前端APK，请先 flutter build apk --debug。' }
+        & (Join-Path $cfg.mobile_root 'verify-apk-assets.ps1') -ApkPath $apk
         & $cfg.adb -s $cfg.serial install -r $apk
         if ($LASTEXITCODE -ne 0) { throw '前端安装失败。' }
         & $cfg.adb -s $cfg.serial shell am start -n ($cfg.package+'/.MainActivity')
