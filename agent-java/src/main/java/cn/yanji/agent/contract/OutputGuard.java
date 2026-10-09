@@ -70,6 +70,34 @@ public final class OutputGuard {
       for (JsonNode value : raw.at("/result/" + field))
         if (value.isTextual()) values.add(value.asText());
     }
+    ArrayNode nextSteps = result.putArray("next_steps");
+    JsonNode suppliedSteps = raw.at("/result/next_steps");
+    if (!suppliedSteps.isArray() && "research_followup".equals(context.path("kind").asText()))
+      suppliedSteps = raw.path("next_steps");
+    for (JsonNode rawStep : suppliedSteps) {
+      String title = rawStep.path("title").asText().trim();
+      if (title.isEmpty()) continue;
+      if (nextSteps.size() >= 5) {
+        claims.addObject().put("text", title).putArray("source_refs");
+        continue;
+      }
+      ObjectNode step = nextSteps.addObject();
+      step.put("title", title.substring(0, Math.min(title.length(), 200)));
+      String description = rawStep.path("description").asText();
+      step.put("description", description.substring(0, Math.min(description.length(), 5000)));
+      String type = rawStep.path("type").asText("other");
+      step.put(
+          "type",
+          Set.of("reading", "experiment", "writing", "other").contains(type) ? type : "other");
+      ArrayNode criteria = step.putArray("acceptance_criteria");
+      for (JsonNode value : rawStep.path("acceptance_criteria")) {
+        if (criteria.size() >= 10) break;
+        if (value.isTextual() && !value.asText().isBlank()) {
+          String text = value.asText();
+          criteria.add(text.substring(0, Math.min(text.length(), 1000)));
+        }
+      }
+    }
     ArrayNode actions = out.putArray("proposal_drafts");
     for (JsonNode proposal : raw.path("proposal_drafts")) {
       // Showing advice never grants execution permission. Keep existing executable

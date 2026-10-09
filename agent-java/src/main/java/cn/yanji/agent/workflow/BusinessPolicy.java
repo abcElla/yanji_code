@@ -12,7 +12,13 @@ import java.util.Set;
 /** Deterministic business boundaries run before spending tokens. */
 public final class BusinessPolicy {
   public static final Set<String> KINDS =
-      Set.of("stage_plan", "paper_guide", "weekly_report", "research_qa", "risk_brief");
+      Set.of(
+          "stage_plan",
+          "paper_guide",
+          "weekly_report",
+          "research_qa",
+          "risk_brief",
+          "research_followup");
   private final ObjectMapper json;
   private final Clock clock;
 

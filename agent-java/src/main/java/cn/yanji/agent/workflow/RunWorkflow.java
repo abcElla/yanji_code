@@ -139,7 +139,9 @@ public final class RunWorkflow {
       check(deadline, leaseFailure);
       ObjectNode draft = policy.preflight(context);
       ArrayNode ruleRisks = policy.risks(context);
-      boolean loop = researchLoopEnabled && Set.of("research_qa", "stage_plan").contains(kind);
+      boolean loop =
+          researchLoopEnabled
+              && Set.of("research_qa", "stage_plan", "research_followup").contains(kind);
       ModelCallBudget calls = new ModelCallBudget(2);
       boolean retrievalDegraded = false;
       boolean generated = false;
@@ -175,7 +177,9 @@ public final class RunWorkflow {
           metrics.counter("yanji.agent.search.calls", "kind", kind).increment(found.searches());
         } else evidence = retrieve(lease, context, deadline, leaseFailure);
         backend.event(lease, "retrieve", "retrieve", "completed", "检索并筛选授权证据");
-        if (evidence.isEmpty() && !(loop && "stage_plan".equals(kind)))
+        if (evidence.isEmpty()
+            && !"research_followup".equals(kind)
+            && !(loop && "stage_plan".equals(kind)))
           draft =
               policy.fallback(
                   "insufficient_evidence", "当前授权资料未检索到足够证据，暂无法给出可核验结论。", "与当前问题相关的已授权来源");

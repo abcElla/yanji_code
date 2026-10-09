@@ -9,6 +9,43 @@ import org.junit.jupiter.api.Test;
 
 class DisplayOutputTest {
   @Test
+  void followupAlsoPreservesStepsReturnedBesideTheResult() {
+    var answer = Fixtures.answer();
+    answer
+        .putArray("next_steps")
+        .addObject()
+        .put("title", "整理台灯计算复核表")
+        .put("description", "记录给定参数的单位换算，不冒充实测")
+        .put("type", "writing")
+        .putArray("acceptance_criteria")
+        .add("标明理论估算");
+    var out =
+        new OutputGuard(Fixtures.JSON, Clock.systemUTC(), false)
+            .prepare(answer, Fixtures.context("research_followup"), Fixtures.evidence(), 1);
+    assertThat(out.at("/result/next_steps/0/title").asText()).isEqualTo("整理台灯计算复核表");
+    assertThat(out.path("proposal_drafts")).isEmpty();
+  }
+
+  @Test
+  void followupNextStepsRemainEditableWithoutInventingExecutionActions() {
+    var answer = Fixtures.answer();
+    answer
+        .withObject("/result")
+        .putArray("next_steps")
+        .addObject()
+        .put("title", "核对台灯功率和每天使用时长")
+        .put("description", "先写清楚给定参数，再复核计算结果")
+        .put("type", "other")
+        .putArray("acceptance_criteria")
+        .add("记录完整的公式和单位");
+    var out =
+        new OutputGuard(Fixtures.JSON, Clock.systemUTC(), false)
+            .prepare(answer, Fixtures.context("research_followup"), Fixtures.evidence(), 1);
+    assertThat(out.at("/result/next_steps/0/title").asText()).isEqualTo("核对台灯功率和每天使用时长");
+    assertThat(out.path("proposal_drafts")).isEmpty();
+  }
+
+  @Test
   void excessExecutableActionsBecomeTextInsteadOfFailingTheDisplay() {
     var context = Fixtures.planningContext();
     context.withObject("/limits").put("max_proposals", 1);

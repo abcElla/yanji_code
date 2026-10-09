@@ -149,6 +149,14 @@ public final class SpringAiModelGateway implements ModelGateway {
       JsonNode parsed = json.readTree(raw);
       if (!parsed.isObject())
         throw new AgentFailure("MODEL_RESPONSE_INVALID", "模型响应必须是JSON对象", false);
+      if ("research_followup".equals(kind))
+        LOG.info(
+            "followup_model_shape run={} result_object={} next_steps_array={} next_steps_count={} top_level_steps_count={}",
+            org.slf4j.MDC.get("run_id"),
+            parsed.path("result").isObject(),
+            parsed.at("/result/next_steps").isArray(),
+            parsed.at("/result/next_steps").size(),
+            parsed.path("next_steps").size());
       return (ObjectNode) parsed;
     } catch (AgentFailure failure) {
       throw failure;

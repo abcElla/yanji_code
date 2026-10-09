@@ -16,6 +16,29 @@ import org.junit.jupiter.api.*;
 
 class ResearchLoopWorkflowTest {
   @Test
+  void followupStillGeneratesAMaterialPreparationPlanWhenSearchIsEmpty() {
+    var context = Fixtures.context("research_followup");
+    context.putObject("followup").putArray("changes").addObject().put("reason", "导师补充了修改意见");
+    when(backend.context(any())).thenReturn(context);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    var answer = Fixtures.answer();
+    answer
+        .withObject("/result")
+        .putArray("next_steps")
+        .addObject()
+        .put("title", "补充计算条件")
+        .put("type", "writing");
+    when(model.generate(any(), any(), any())).thenReturn(answer);
+    workflow(true, Duration.ofSeconds(1), false).execute(Fixtures.RUN);
+    verify(model, times(1)).plan(any());
+    verify(model, times(1)).generate(argThat(c -> c.path("followup").isObject()), any(), any());
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+    verify(backend)
+        .finalizeRun(
+            any(), argThat(out -> out.at("/result/next_steps/0/title").asText().equals("补充计算条件")));
+  }
+
+  @Test
   void displayModeFinalizesUnexpectedActionsWithoutFailingOrGeneratingAgain() {
     var answer = Fixtures.answer();
     answer.withArray("proposal_drafts").add(Fixtures.plan());

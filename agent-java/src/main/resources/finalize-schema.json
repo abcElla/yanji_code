@@ -105,6 +105,13 @@
           },
           "type": "array",
           "title": "Limitations"
+        },
+        "next_steps": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/ResearchNextStep"
+          }
         }
       },
       "additionalProperties": false,
@@ -312,6 +319,42 @@
         "version"
       ],
       "title": "BaseVersion"
+    },
+    "ResearchNextStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "reading",
+            "experiment",
+            "writing",
+            "other"
+          ]
+        },
+        "acceptance_criteria": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema"
