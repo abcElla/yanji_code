@@ -331,7 +331,7 @@ CREATE TABLE IF NOT EXISTS `weekly_reports` (
   `help_needed` JSON NOT NULL,
   `created_at` timestamp(6) NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE (`student_id`,`week_start`),
+  KEY ix_reports_week (`student_id`,`week_start`),
   FOREIGN KEY (`lab_id`) REFERENCES `labs` (`id`),
   FOREIGN KEY (`student_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -550,3 +550,14 @@ CREATE TABLE IF NOT EXISTS thesis_feedback (
  CONSTRAINT fk_thesis_feedback_revision FOREIGN KEY (revision_id) REFERENCES thesis_revisions(id),
  CONSTRAINT fk_thesis_feedback_mentor FOREIGN KEY (mentor_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS research_experiences (
+  id VARCHAR(36) PRIMARY KEY,
+  lab_id VARCHAR(36) NOT NULL,
+  student_id VARCHAR(36) NOT NULL,
+  recipient_id VARCHAR(36) NOT NULL,
+  payload JSON NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  version INT NOT NULL DEFAULT 1
+);
