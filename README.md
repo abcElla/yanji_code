@@ -1,7 +1,5 @@
-# 研迹 Agent 端
+# 研迹 AI Agent
 
-独立 Java Agent 服务源码位于 [agent-java](agent-java/README.md)。
+本分支属于研迹项目。完整软件安装、数据库与文件存储配置、电脑服务启动和 Android 手机部署步骤见 [部署指南](https://github.com/abcElla/yanji_code/blob/backend-java/README.md)。
 
-需要 Java 21 或更高版本与 Maven。模型密钥、接收密钥和后端服务密钥请在本机配置；仓库提供示例配置，不上传真实凭据。
-
-验证：2026-10-07 回归 98 项通过、7 项跳过，真实三端问答及周报复测完成。
+请按指南将三个分支分别克隆到同一父目录，并使用 backend-java 分支中的 deploy 脚本完成配置与运行。
