@@ -11,6 +11,7 @@ class AiActionPanel extends ConsumerStatefulWidget {
       {required this.title,
       required this.kind,
       this.stageId,
+      this.taskId,
       this.paperId,
       this.reportId,
       this.question,
@@ -19,7 +20,7 @@ class AiActionPanel extends ConsumerStatefulWidget {
       this.action = '开始分析',
       super.key});
   final String title, kind, action;
-  final String? stageId, paperId, reportId, question;
+  final String? stageId, taskId, paperId, reportId, question;
   final String description;
   final bool enabled;
   @override
@@ -57,6 +58,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
   void didUpdateWidget(AiActionPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stageId != widget.stageId ||
+        oldWidget.taskId != widget.taskId ||
         oldWidget.paperId != widget.paperId ||
         oldWidget.reportId != widget.reportId ||
         oldWidget.question != widget.question ||
@@ -91,6 +93,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
           'subject': {
             'student_id': requestedScope.split('|').last,
             if (widget.stageId != null) 'stage_id': widget.stageId,
+            if (widget.taskId != null) 'task_id': widget.taskId,
             if (widget.paperId != null) 'paper_id': widget.paperId
           },
           'input': widget.kind == 'risk_brief'
@@ -99,7 +102,14 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
                   if (widget.reportId != null) 'report_id': widget.reportId
                 }
               : widget.kind == 'weekly_report'
-                  ? {'week_start': currentWeek()}
+                  ? {
+                      'week_start': widget.reportId == null
+                          ? currentWeek()
+                          : (await api
+                                  .get('/weekly-reports/${widget.reportId}'))[
+                              'week_start'],
+                      if (widget.reportId != null) 'report_id': widget.reportId
+                    }
                   : widget.kind == 'paper_guide'
                       ? <String, dynamic>{}
                       : {

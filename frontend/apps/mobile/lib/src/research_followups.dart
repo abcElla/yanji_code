@@ -8,24 +8,23 @@ import 'package:uuid/uuid.dart';
 import 'data.dart';
 import 'models.dart';
 import 'design_system.dart';
+import 'agent_insights.dart';
 import 'agent_result_cards.dart';
+import 'governance_widgets.dart';
 
-String readableResearchText(dynamic value) => (value?.toString() ?? '')
-    .replaceAllMapped(
-      RegExp(r'\b(todo|in_progress|blocked|completed|cancelled)\b'),
-      (m) => const {
-        'todo': '待开始',
-        'in_progress': '进行中',
-        'blocked': '等待前置任务',
-        'completed': '已完成',
-        'cancelled': '已取消',
-      }[m[0]]!,
-    )
-    .replaceAll(
-      RegExp(
-        r'\s*[（(]\s*(?:id|task_id|stage_id|paper_id)\s*[:：]\s*[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\s*[）)]',
-      ),
-      '',
+String readableResearchText(dynamic value) => stripTechnicalIds(
+      (value?.toString() ?? '')
+          .replaceAll(RegExp(r'AI\s*导师'), 'AI助教')
+          .replaceAllMapped(
+            RegExp(r'\b(todo|in_progress|blocked|completed|cancelled)\b'),
+            (m) => const {
+              'todo': '待开始',
+              'in_progress': '进行中',
+              'blocked': '等待前置任务',
+              'completed': '已完成',
+              'cancelled': '已取消',
+            }[m[0]]!,
+          ),
     );
 
 Map<String, dynamic>? currentResearchPlan(List<Map<String, dynamic>> rows) {
@@ -42,47 +41,47 @@ Map<String, dynamic>? currentResearchPlan(List<Map<String, dynamic>> rows) {
 }
 
 bool researchPlanUpdating(List<Map<String, dynamic>> rows) => rows.any(
-  (r) =>
-      r['state'] == 'waiting' ||
-      (r['run'] is Map &&
-          ['queued', 'running'].contains((r['run'] as Map)['status'])),
-);
+      (r) =>
+          r['state'] == 'waiting' ||
+          (r['run'] is Map &&
+              ['queued', 'running'].contains((r['run'] as Map)['status'])),
+    );
 
 final researchFollowupsForScopeProvider = FutureProvider.autoDispose
     .family<List<Map<String, dynamic>>, String>((ref, scope) async {
-      final student = scope.split('|').last;
-      Timer? timer;
-      bool disposed = false;
-      ref.onDispose(() {
-        disposed = true;
-        timer?.cancel();
-      });
-      try {
-        final response = await ref
-            .read(apiClientProvider)
-            .get('/research-followups', query: {'student_id': student});
-        return (response['items'] as List)
-            .map((r) => Map<String, dynamic>.from(r as Map))
-            .toList();
-      } finally {
-        // Start the next interval after this request settles, never overlap slow reads.
-        if (!disposed) {
-          timer = Timer(const Duration(seconds: 8), ref.invalidateSelf);
-        }
-      }
-    });
+  final student = scope.split('|').last;
+  Timer? timer;
+  bool disposed = false;
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
+  try {
+    final response = await ref
+        .read(apiClientProvider)
+        .get('/research-followups', query: {'student_id': student});
+    return (response['items'] as List)
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList();
+  } finally {
+    // Start the next interval after this request settles, never overlap slow reads.
+    if (!disposed) {
+      timer = Timer(const Duration(seconds: 8), ref.invalidateSelf);
+    }
+  }
+});
 
 final researchFollowupsProvider =
     Provider<AsyncValue<List<Map<String, dynamic>>>>((ref) {
-      final scope = collaborationScope(
-        ref.watch(sessionProvider).valueOrNull,
-        ref.watch(roleProvider),
-        ref.watch(selectedStudentProvider),
-      );
-      return scope == null
-          ? const AsyncData([])
-          : ref.watch(researchFollowupsForScopeProvider(scope));
-    });
+  final scope = collaborationScope(
+    ref.watch(sessionProvider).valueOrNull,
+    ref.watch(roleProvider),
+    ref.watch(selectedStudentProvider),
+  );
+  return scope == null
+      ? const AsyncData([])
+      : ref.watch(researchFollowupsForScopeProvider(scope));
+});
 
 void refreshResearchPlans(WidgetRef ref) {
   final scope = collaborationScope(
@@ -100,16 +99,13 @@ class ResearchStudentSelector extends ConsumerWidget {
     if (ref.watch(roleProvider) != UserRole.mentor) {
       return const SizedBox.shrink();
     }
-    return ref
-        .watch(studentsProvider)
-        .when(
+    return ref.watch(studentsProvider).when(
           data: (students) => Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: DropdownButtonFormField<String>(
-              initialValue:
-                  students.any(
-                    (s) => s['id'] == ref.watch(selectedStudentProvider),
-                  )
+              initialValue: students.any(
+                (s) => s['id'] == ref.watch(selectedStudentProvider),
+              )
                   ? ref.watch(selectedStudentProvider)
                   : null,
               key: ValueKey(ref.watch(selectedStudentProvider)),
@@ -250,7 +246,8 @@ class ResearchPlanPanel extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
-                  '${((plan!['changes'] as List).last as Map)['reason'] ?? ''}',
+                  readableResearchText(
+                      ((plan!['changes'] as List).last as Map)['reason']),
                   style: const TextStyle(
                     fontSize: 12,
                     color: ResearchDesign.muted,
@@ -262,8 +259,8 @@ class ResearchPlanPanel extends ConsumerWidget {
               student == null
                   ? '先选择一位学生，查看他的科研进展。'
                   : updating
-                  ? '正在根据最新进展整理计划。你也可以先向 AI 导师提问。'
-                  : '告诉 AI 导师你的目标与困惑，一起理清下一步。提交新材料后，计划也会随进展更新。',
+                      ? '正在根据最新进展整理计划。你也可以先向 AI助教提问。'
+                      : '告诉 AI助教你的目标与困惑，一起理清下一步。提交新材料后，计划也会随进展更新。',
             ),
           const SizedBox(height: 10),
           Wrap(
@@ -280,8 +277,19 @@ class ResearchPlanPanel extends ConsumerWidget {
                 TextButton.icon(
                   onPressed: () => context.go('/ai-mentor'),
                   icon: const Icon(Icons.chat_bubble_outline, size: 17),
-                  label: const Text('问 AI 导师'),
+                  label: const Text('问 AI助教'),
                 ),
+              TextButton.icon(
+                onPressed: () => showLabExemplarsSheet(context),
+                icon: const Icon(Icons.auto_stories_outlined, size: 17),
+                label: const Text('同组典范'),
+              ),
+              TextButton.icon(
+                onPressed: () =>
+                    showMemoryEvolutionSheet(context, followupRows: rows),
+                icon: const Icon(Icons.hub_outlined, size: 17),
+                label: const Text('记忆图谱'),
+              ),
             ],
           ),
         ],
@@ -336,9 +344,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
       followLatest = true;
     });
     try {
-      await ref
-          .read(apiClientProvider)
-          .request(
+      await ref.read(apiClientProvider).request(
             'POST',
             '/research-followups',
             body: {'student_id': student, 'question': text},
@@ -406,13 +412,11 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
     });
     final plans = ref.watch(researchFollowupsProvider);
     final rows = plans.valueOrNull ?? [];
-    final signature = rows
-        .map((row) => '${row['id']}:${row['run']?['status']}')
-        .join('|');
+    final signature =
+        rows.map((row) => '${row['id']}:${row['run']?['status']}').join('|');
     if (signature != conversationSignature) {
       conversationSignature = signature;
-      final shouldFollow =
-          followLatest ||
+      final shouldFollow = followLatest ||
           !conversationScroll.hasClients ||
           conversationScroll.position.maxScrollExtent -
                   conversationScroll.position.pixels <
@@ -439,9 +443,16 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'AI 导师',
+                  'AI助教',
                   style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
                 ),
+              ),
+              TextButton.icon(
+                key: const ValueKey('memory-evolution-button'),
+                onPressed: () =>
+                    showMemoryEvolutionSheet(context, followupRows: rows),
+                icon: const Icon(Icons.hub_outlined, size: 18),
+                label: const Text('记忆图谱'),
               ),
               IconButton(
                 onPressed: () => context.push('/assistant'),
@@ -473,15 +484,27 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                   children: const [ResearchPlanPanel(compact: true)],
                 ),
                 const SizedBox(height: 14),
-                const Text(
-                  '围绕你的科研进展，继续聊一聊',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                Text(
+                  ref.watch(roleProvider) == UserRole.mentor
+                      ? '直接向 AI 导师端追问该学生情况'
+                      : '围绕你的科研进展，问问 AI 导师分身',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
-                  children: ['我现在应该先做什么？', '导师意见应该怎么落实？', '目前还缺哪些材料？']
+                  children: (ref.watch(roleProvider) == UserRole.mentor
+                          ? const [
+                              '上周遗留任务完成了吗？',
+                              '论文最新进度与待改项？',
+                              '汇总本周进展与卡点',
+                            ]
+                          : const [
+                              '我现在应该先做什么？',
+                              '导师意见应该怎么落实？',
+                              '目前还缺哪些材料？',
+                            ])
                       .map(
                         (q) => ActionChip(
                           label: Text(q, style: const TextStyle(fontSize: 12)),
@@ -497,13 +520,23 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                 ),
                 for (final row in rows.reversed)
                   if (!['closed', 'dismissed'].contains(row['state']))
-                    _ConversationTurn(row),
+                    _ConversationTurn(
+                      row,
+                      onClarify: sending
+                          ? null
+                          : (supplement) {
+                              question.text = supplement;
+                              ask();
+                            },
+                    ),
                 if (rows.isEmpty && !plans.isLoading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
-                      '你可以告诉我正在研究什么。我会结合任务、材料和导师反馈，帮你找到下一步。',
-                      style: TextStyle(
+                      ref.watch(roleProvider) == UserRole.mentor
+                          ? '在上方选择要查看的学生，直接问我 TA 的论文进度、上周遗留待办完成情况或本周卡点。'
+                          : '我会结合导师最新方向要求、课题组科研指导与你的实验记录，帮你理清下一步。',
+                      style: const TextStyle(
                         color: ResearchDesign.muted,
                         height: 1.7,
                       ),
@@ -536,7 +569,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                       maxLines: 4,
                       maxLength: 2000,
                       decoration: const InputDecoration(
-                        hintText: '有问题，问问 AI 导师…',
+                        hintText: '有问题，问问 AI助教…',
                         counterText: '',
                       ),
                     ),
@@ -564,8 +597,9 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
 }
 
 class _ConversationTurn extends StatelessWidget {
-  const _ConversationTurn(this.row);
+  const _ConversationTurn(this.row, {this.onClarify});
   final Map<String, dynamic> row;
+  final ValueChanged<String>? onClarify;
   @override
   Widget build(BuildContext context) {
     final run = row['run'] as Map?;
@@ -575,6 +609,23 @@ class _ConversationTurn extends StatelessWidget {
         .where((c) => c['question'] != null)
         .firstOrNull?['question'];
     final result = run?['result'] as Map?;
+    final normalizedResult = result == null
+        ? null
+        : <String, dynamic>{
+            for (final entry in result.entries)
+              if (entry.key is String) entry.key as String: entry.value,
+          };
+    final missingInputs = normalizedResult == null
+        ? const <String>[]
+        : stringRows(normalizedResult['missing_inputs']);
+    final explicitClarify = normalizedResult?['clarification'] is Map
+        ? normalizedResult!['clarification'] as Map
+        : null;
+    final showClarification = normalizedResult != null &&
+        onClarify != null &&
+        (missingInputs.isNotEmpty ||
+            normalizedResult['outcome'] == 'needs_input' ||
+            explicitClarify != null);
     return Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 6),
       child: Column(
@@ -608,21 +659,31 @@ class _ConversationTurn extends StatelessWidget {
                       ),
                       SizedBox(width: 8),
                       Text(
-                        '研迹 AI 导师',
+                        '研迹 AI助教',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  if (result != null)
-                    Text(
-                      readableResearchText(result['summary']),
-                      style: const TextStyle(height: 1.7),
-                    )
-                  else
+                  if (normalizedResult != null) ...[
+                    AgentTraceTimeline(result: normalizedResult),
+                    AgentInlineAnswer({
+                      ...normalizedResult,
+                      'summary': readableResearchText(normalizedResult['summary']),
+                    }),
+                    if (showClarification)
+                      ProactiveClarificationCard(
+                        missingInputs: missingInputs,
+                        clarificationPrompt:
+                            explicitClarify?['prompt']?.toString(),
+                        explicitOptions:
+                            stringRows(explicitClarify?['options']),
+                        onSelectOption: onClarify!,
+                      ),
+                  ] else
                     Text(
                       run?['status'] == 'failed'
-                          ? '这次分析没有完成，可以打开详情重试。'
+                          ? failedAdviceMessage(run?['error'])
                           : '正在结合你的科研进展整理建议…',
                     ),
                   TextButton.icon(
@@ -644,6 +705,23 @@ class _ConversationTurn extends StatelessWidget {
       ),
     );
   }
+}
+
+String failedAdviceMessage(dynamic error) {
+  final code = error is Map ? error['code'] : null;
+  return switch (code) {
+    'MODEL_AUTH_FAILED' || 'MODEL_ACCESS_DENIED' => '模型服务配置或权限异常，请联系维护人员检查后重试。',
+    'MODEL_READ_TIMEOUT' || 'RUN_BUDGET_EXCEEDED' => '模型响应超时，暂未收到回答，请重试。',
+    'MODEL_OUTPUT_INVALID' ||
+    'MODEL_RESPONSE_INVALID' ||
+    'MODEL_OUTPUT_TRUNCATED' =>
+      '回答未能完整整理，请打开详情重新生成。',
+    'MODEL_CONNECTION_FAILED' ||
+    'MODEL_CONNECT_TIMEOUT' ||
+    'MODEL_UNAVAILABLE' =>
+      '暂时无法连接模型服务，请检查服务连接后重试。',
+    _ => '本次未收到模型回答，请打开详情重试。',
+  };
 }
 
 class ResearchSkillActions extends ConsumerStatefulWidget {
@@ -691,9 +769,7 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
     final id = skill['id'].toString();
     final key = keys.putIfAbsent(id, () => const Uuid().v4());
     try {
-      final response = await ref
-          .read(apiClientProvider)
-          .request(
+      final response = await ref.read(apiClientProvider).request(
             'POST',
             '/agent-runs',
             body: {
@@ -732,49 +808,49 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final raw in widget.skills.take(3))
-        if (raw is Map)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if ('${raw['reason'] ?? ''}'.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      readableResearchText(raw['reason']),
-                      style: const TextStyle(
-                        color: ResearchDesign.muted,
-                        height: 1.5,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final raw in widget.skills.take(3))
+            if (raw is Map)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if ('${raw['reason'] ?? ''}'.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          readableResearchText(raw['reason']),
+                          style: const TextStyle(
+                            color: ResearchDesign.muted,
+                            height: 1.5,
+                          ),
+                        ),
+                      ),
+                    FilledButton.tonalIcon(
+                      onPressed: busy
+                          ? null
+                          : () => use(Map<String, dynamic>.from(raw)),
+                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      label: Text(
+                        '${raw['label']}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ),
-                FilledButton.tonalIcon(
-                  onPressed: busy
-                      ? null
-                      : () => use(Map<String, dynamic>.from(raw)),
-                  icon: const Icon(Icons.auto_awesome, size: 18),
-                  label: Text(
-                    '${raw['label']}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ),
-              ],
+              ),
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('正在打开专项分析…'),
             ),
-          ),
-      if (busy)
-        const Padding(
-          padding: EdgeInsets.only(top: 8),
-          child: Text('正在打开专项分析…'),
-        ),
-      if (error != null)
-        Text(error!, style: const TextStyle(color: ResearchDesign.red)),
-    ],
-  );
+          if (error != null)
+            Text(error!, style: const TextStyle(color: ResearchDesign.red)),
+        ],
+      );
 }
 
 class ResearchFollowupDetailScreen extends ConsumerStatefulWidget {
@@ -789,18 +865,19 @@ class _ResearchFollowupDetailScreenState
     extends ConsumerState<ResearchFollowupDetailScreen> {
   Map<String, dynamic>? plan;
   List<Map<String, dynamic>> edits = [];
+  String feedbackNote = '';
+  final Set<int> selected = {};
+  final Map<int, ResearchTask> linked = {};
   String? error;
-  bool busy = false, edited = false;
+  bool busy = false, edited = false, loading = false;
   Timer? timer;
   String? scope;
   final Map<String, String> writeKeys = {};
+  int readGeneration = 0;
   @override
   void initState() {
     super.initState();
     Future.microtask(load);
-    timer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!busy) load();
-    });
   }
 
   @override
@@ -810,11 +887,13 @@ class _ResearchFollowupDetailScreenState
   }
 
   String? currentScope() => collaborationScope(
-    ref.read(sessionProvider).valueOrNull,
-    ref.read(roleProvider),
-    ref.read(selectedStudentProvider),
-  );
+        ref.read(sessionProvider).valueOrNull,
+        ref.read(roleProvider),
+        ref.read(selectedStudentProvider),
+      );
   Future<void> load() async {
+    if (loading || busy) return;
+    timer?.cancel();
     final expected = currentScope();
     if (expected == null) return;
     scope ??= expected;
@@ -823,16 +902,25 @@ class _ResearchFollowupDetailScreenState
         setState(() {
           plan = null;
           edits = [];
+          selected.clear();
+          linked.clear();
           error = '账号或学生已切换，请返回后重新打开计划';
         });
       }
       return;
     }
+    loading = true;
+    final generation = readGeneration;
     try {
       final response = await ref
           .read(apiClientProvider)
           .get('/research-followups/${widget.id}');
-      if (!mounted || expected != currentScope()) return;
+      if (!mounted ||
+          expected != currentScope() ||
+          busy ||
+          generation != readGeneration) {
+        return;
+      }
       setState(() {
         plan = response;
         error = null;
@@ -840,17 +928,31 @@ class _ResearchFollowupDetailScreenState
           edits = ((response['run']?['result']?['next_steps'] as List?) ?? [])
               .map((s) => Map<String, dynamic>.from(s as Map))
               .toList();
+          selected
+            ..clear()
+            ..addAll(List.generate(edits.length, (i) => i));
         }
       });
     } catch (e) {
-      if (mounted && expected == currentScope()) {
+      if (mounted &&
+          expected == currentScope() &&
+          generation == readGeneration) {
         setState(() {
           error = e.toString();
           if (isAccessFailure(e)) {
             plan = null;
             edits = [];
+            selected.clear();
+            linked.clear();
+            edited = false;
           }
         });
+      }
+    } finally {
+      loading = false;
+      if (mounted && expected == currentScope() && !busy) {
+        timer?.cancel();
+        timer = Timer(const Duration(seconds: 8), load);
       }
     }
   }
@@ -858,9 +960,27 @@ class _ResearchFollowupDetailScreenState
   Future<void> write(String action) async {
     if (busy || plan == null || scope != currentScope()) return;
     final expected = scope;
+    readGeneration++;
+    timer?.cancel();
     final body = {
       'expected_version': plan!['version'],
-      if (action == 'apply') 'items': edits,
+      if (['apply', 'dismiss'].contains(action) &&
+          feedbackNote.trim().isNotEmpty)
+        'feedback_note': feedbackNote.trim(),
+      if (action == 'apply')
+        'items': [
+          for (int i = 0; i < edits.length; i++)
+            if (selected.contains(i))
+              if (linked[i] case final task?)
+                {
+                  'existing_task_id': task.id,
+                  'expected_version': task.version,
+                  if (edits[i]['step_id'] != null)
+                    'step_id': edits[i]['step_id'],
+                }
+              else
+                edits[i],
+        ],
     };
     final signature = '$action:$body';
     final key = writeKeys.putIfAbsent(signature, () => const Uuid().v4());
@@ -869,9 +989,7 @@ class _ResearchFollowupDetailScreenState
       error = null;
     });
     try {
-      final saved = await ref
-          .read(apiClientProvider)
-          .request(
+      final saved = await ref.read(apiClientProvider).request(
             'POST',
             '/research-followups/${widget.id}/$action',
             body: body,
@@ -890,7 +1008,11 @@ class _ResearchFollowupDetailScreenState
         setState(() => error = e.toString());
       }
     } finally {
-      if (mounted && expected == currentScope()) setState(() => busy = false);
+      if (mounted && expected == currentScope()) {
+        setState(() => busy = false);
+        timer?.cancel();
+        timer = Timer(const Duration(seconds: 8), load);
+      }
     }
   }
 
@@ -910,6 +1032,7 @@ class _ResearchFollowupDetailScreenState
         ),
       );
     }
+    final availableTasks = ref.watch(tasksProvider);
     final run = plan?['run'] as Map?;
     final result = run?['result'] as Map?;
     final canApply =
@@ -989,7 +1112,7 @@ class _ResearchFollowupDetailScreenState
             ),
             const SizedBox(height: 6),
             const Text(
-              '先检查和修改清单，再确认加入任务。AI 不会自动替你提交。',
+              '逐项选择；已有相近任务时可以关联，避免重复新建。关联不会修改原任务或替代导师验收。',
               style: TextStyle(color: ResearchDesign.muted),
             ),
             for (int i = 0; i < edits.length; i++)
@@ -998,60 +1121,157 @@ class _ResearchFollowupDetailScreenState
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      TextFormField(
-                        key: ValueKey('title-$i-${widget.id}'),
-                        initialValue: edits[i]['title']?.toString(),
-                        maxLength: 200,
-                        decoration: InputDecoration(
-                          labelText: '第 ${i + 1} 项 · 要做什么',
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('采用第 ${i + 1} 项'),
+                        value: selected.contains(i),
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                  edited = true;
+                                  if (value == true) {
+                                    selected.add(i);
+                                  } else {
+                                    selected.remove(i);
+                                  }
+                                }),
+                      ),
+                      availableTasks.when(
+                        data: (rows) => DropdownButtonFormField<String>(
+                          key: ValueKey('link-$i-${linked[i]?.id}'),
+                          initialValue: linked[i]?.id ?? '',
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: '新建或关联已有任务',
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: '',
+                              child: Text('新建任务'),
+                            ),
+                            for (final task in rows.where(
+                              (t) => t.status != TaskStatus.completed,
+                            ))
+                              DropdownMenuItem(
+                                value: task.id,
+                                child: Text(
+                                  task.title,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            if (linked[i] != null &&
+                                !rows.any(
+                                  (t) =>
+                                      t.id == linked[i]!.id &&
+                                      t.status != TaskStatus.completed,
+                                ))
+                              DropdownMenuItem(
+                                value: linked[i]!.id,
+                                child: const Text('原任务已变化，请重新选择'),
+                              ),
+                          ],
+                          onChanged: busy || !selected.contains(i)
+                              ? null
+                              : (id) => setState(() {
+                                    edited = true;
+                                    if (id == null || id.isEmpty) {
+                                      linked.remove(i);
+                                    } else {
+                                      linked[i] = rows.firstWhere(
+                                        (t) => t.id == id,
+                                      );
+                                    }
+                                  }),
                         ),
-                        onChanged: (v) {
-                          edited = true;
-                          edits[i]['title'] = v;
-                        },
+                        loading: () => const LinearProgressIndicator(),
+                        error: (e, _) => const Text('已有任务暂时无法加载，可以稍后重试'),
                       ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue: edits[i]['description']?.toString(),
-                        minLines: 2,
-                        maxLines: 5,
-                        maxLength: 5000,
-                        decoration: const InputDecoration(labelText: '怎么做'),
-                        onChanged: (v) {
-                          edited = true;
-                          edits[i]['description'] = v;
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        initialValue:
-                            (edits[i]['acceptance_criteria'] as List? ?? [])
-                                .join('\n'),
-                        minLines: 1,
-                        maxLines: 4,
-                        decoration: const InputDecoration(
-                          labelText: '完成后核对什么',
-                          hintText: '每行写一项',
+                      if (linked[i] == null) ...[
+                        if (edits[i]['task_mode'] == 'existing')
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: Text('此项将关联已有任务，不重复创建。任务内容可在任务详情修改。'),
+                          ),
+                        TextFormField(
+                          key: ValueKey('title-$i-${widget.id}'),
+                          enabled: !busy &&
+                              selected.contains(i) &&
+                              edits[i]['task_mode'] != 'existing',
+                          initialValue: edits[i]['title']?.toString(),
+                          maxLength: 200,
+                          decoration: InputDecoration(
+                            labelText: '第 ${i + 1} 项 · 要做什么',
+                          ),
+                          onChanged: (v) => setState(() {
+                            edited = true;
+                            edits[i]['title'] = v;
+                          }),
                         ),
-                        onChanged: (v) {
-                          edited = true;
-                          edits[i]['acceptance_criteria'] = v
-                              .split('\n')
-                              .map((s) => s.trim())
-                              .where((s) => s.isNotEmpty)
-                              .toList();
-                        },
-                      ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          initialValue: edits[i]['description']?.toString(),
+                          enabled: !busy &&
+                              selected.contains(i) &&
+                              edits[i]['task_mode'] != 'existing',
+                          minLines: 2,
+                          maxLines: 5,
+                          maxLength: 5000,
+                          decoration: const InputDecoration(labelText: '怎么做'),
+                          onChanged: (v) {
+                            edited = true;
+                            edits[i]['description'] = v;
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          enabled: !busy &&
+                              selected.contains(i) &&
+                              edits[i]['task_mode'] != 'existing',
+                          initialValue:
+                              (edits[i]['acceptance_criteria'] as List? ?? [])
+                                  .join('\n'),
+                          minLines: 1,
+                          maxLines: 4,
+                          decoration: const InputDecoration(
+                            labelText: '完成后核对什么',
+                            hintText: '每行写一项',
+                          ),
+                          onChanged: (v) {
+                            edited = true;
+                            edits[i]['acceptance_criteria'] = v
+                                .split('\n')
+                                .map((s) => s.trim())
+                                .where((s) => s.isNotEmpty)
+                                .toList();
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
+            TextFormField(
+              enabled: !busy,
+              maxLength: 2000,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: '修改或暂不采用的原因（选填）',
+                hintText: '例如：缺少基线步骤，或任务安排超出了本周时间',
+              ),
+              onChanged: (value) {
+                edited = true;
+                feedbackNote = value;
+              },
+            ),
             FilledButton.icon(
-              onPressed:
-                  busy ||
-                      edits.isEmpty ||
-                      edits.any(
-                        (s) => (s['title']?.toString().trim() ?? '').isEmpty,
+              onPressed: busy ||
+                      selected.isEmpty ||
+                      selected.any(
+                        (i) =>
+                            linked[i] == null &&
+                            (edits[i]['title']?.toString().trim() ?? '')
+                                .isEmpty,
                       )
                   ? null
                   : () => write('apply'),

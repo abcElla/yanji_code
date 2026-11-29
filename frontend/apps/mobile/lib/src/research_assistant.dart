@@ -184,16 +184,50 @@ class _ResearchAssistantScreenState
         ]),
         body: ListView(padding: const EdgeInsets.all(20), children: [
           ResearchPanel(
-              title: paperId != null ? '对照这版稿件与导师反馈' : '一起理清科研下一步',
+              title: paperId != null
+                  ? '对照这版稿件与导师反馈'
+                  : (mentor ? 'AI 导师端 · 快速掌握学生全盘进度' : 'AI 导师分身 · 结合导师经验理清下一步'),
               icon: Icons.auto_awesome,
               child: Text(paperId != null
-                  ? '围绕当前指定的稿件提问，AI 会结合你有权查看的原文和导师意见。'
-                  : '提出具体问题，结合阶段要求和已有材料查找依据。结论与处理过程都可查看。')),
+                  ? '围绕当前指定的稿件提问，AI 会结合你有权查看的原文、导师研究宪章与历史意见。'
+                  : (mentor
+                      ? '已同步该学生的任务、周报、实验与论文档案，可直接追问上周遗留待办与本周进展。'
+                      : '已融合导师最新研究方向、课题组通用科研指导与历史批注，帮你理清下一步。'))),
           if (!enabled) const Text('加入实验室并完成绑定后，可使用科研下一步。'),
           if (mentor && studentId == null) const Text('请先从总览或工作页面选择学生。'),
           if (studentId != null)
             Text(
-                '正在帮助：${mentor ? (names.isEmpty ? '当前学生' : names.first['display_name'] ?? '当前学生') : session?.name}'),
+                '正在关注：${mentor ? (names.isEmpty ? '当前学生' : names.first['display_name'] ?? '当前学生') : session?.name}'),
+          if (mentor && studentId != null && paperId == null) ...[
+            const SizedBox(height: 10),
+            const Text('导师快捷查进度（点击填入）',
+                style: TextStyle(fontSize: 12, color: Color(0xFF717180))),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final prompt in const [
+                  '帮我核对这位学生上周遗留任务完成了哪些，还有哪些卡点？',
+                  '这位学生目前的论文写到哪一步了，导师上一轮意见都改完了吗？',
+                  '汇总这位学生本周实际完成的实验与任务进展，列出组会需要拍板的事。',
+                ])
+                  ActionChip(
+                    label: Text(
+                      prompt.length > 16 ? '${prompt.substring(0, 16)}…' : prompt,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () {
+                            question.text = prompt;
+                            question.selection = TextSelection.fromPosition(
+                                TextPosition(offset: prompt.length));
+                          },
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
               initialValue: validStage,
@@ -251,7 +285,7 @@ class _ResearchAssistantScreenState
                         ? null
                         : () => create(true),
                 child: const Text('生成阶段任务建议')),
-          const Text('分析不会自动修改任务或记录；建议需在运行详情中确认。'),
+          const Text('采纳前不会改动原有记录，确认后才写入。'),
           if (enabled && studentId != null) ...[
             const SizedBox(height: 24),
             const Text('最近运行',

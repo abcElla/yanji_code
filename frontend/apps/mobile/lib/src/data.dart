@@ -150,7 +150,7 @@ class ApiClient {
       }
       throw ApiFailure(
           e.response == null
-              ? '无法连接后端，请检查 EasyTier 连接后重试'
+              ? '暂时连不上服务器，请检查网络后重试'
               : '请求失败（HTTP ${e.response?.statusCode}）',
           status: e.response?.statusCode);
     }

@@ -143,7 +143,7 @@ class AppShell extends ConsumerWidget {
           NavigationDestination(
               icon: Icon(Icons.auto_awesome_outlined),
               selectedIcon: Icon(Icons.auto_awesome),
-              label: 'AI 导师'),
+              label: 'AI助教'),
           NavigationDestination(
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person),

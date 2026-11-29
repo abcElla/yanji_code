@@ -16,8 +16,16 @@ final guidanceProvider =
       .toList();
 });
 
-class GuidancePage extends ConsumerWidget {
+class GuidancePage extends ConsumerStatefulWidget {
   const GuidancePage({super.key});
+
+  @override
+  ConsumerState<GuidancePage> createState() => _GuidancePageState();
+}
+
+class _GuidancePageState extends ConsumerState<GuidancePage> {
+  String selectedPhase = '全部';
+
   Future<void> add(BuildContext context, WidgetRef ref) async {
     final saved = await Navigator.of(context)
         .push<bool>(MaterialPageRoute(builder: (_) => const GuidanceEditor()));
@@ -25,7 +33,7 @@ class GuidancePage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
     final records = ref.watch(guidanceProvider);
     return Scaffold(
@@ -43,29 +51,65 @@ class GuidancePage extends ConsumerWidget {
                       title: mentor ? '把指导经验留下来' : '实验室的科研指导',
                       icon: Icons.school_outlined,
                       color: ResearchDesign.blue,
-                      child: const Text('阶段目标与材料要求会成为 AI 分析的依据。')),
+                      child: const Text('阶段目标与材料要求会成为 AI 分析与交稿自查的直接依据。')),
                   const SizedBox(height: 10),
                   Text(
                       mentor
-                          ? '写下学生需要准备的材料和注意事项，AI 会结合这些要求帮助学生安排下一步。'
-                          : '遇到不清楚的要求，可以结合这些内容向导师请教。',
+                          ? '写下学生需要准备的材料和注意事项，AI 会结合这些要求帮学生把关进度。'
+                          : '按阶段筛选导师沉淀的写作、实验与周报规范，随时对照自查。',
                       style: const TextStyle(
                           height: 1.7, color: Color(0xFF717180))),
-                  const SizedBox(height: 20),
-                  if (mentor)
+                  const SizedBox(height: 16),
+                  if (mentor) ...[
                     FilledButton.icon(
                         onPressed: () => add(context, ref),
                         icon: const Icon(Icons.add),
                         label: const Text('添加科研指导')),
-                  const SizedBox(height: 18),
+                    const SizedBox(height: 14),
+                  ],
                   ...records.when(
-                      data: (rows) => [
-                            if (rows.isEmpty)
-                              const Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Text('还没有科研指导内容',
-                                      textAlign: TextAlign.center)),
-                            for (final row in rows)
+                      data: (rows) {
+                        final phases = <String>{'全部'};
+                        for (final r in rows) {
+                          final p = r['phase']?.toString().trim() ?? '';
+                          if (p.isNotEmpty) phases.add(p);
+                        }
+                        final activePhase =
+                            phases.contains(selectedPhase) ? selectedPhase : '全部';
+                        final filtered = activePhase == '全部'
+                            ? rows
+                            : rows
+                                .where((r) =>
+                                    (r['phase']?.toString().trim() ?? '') ==
+                                    activePhase)
+                                .toList();
+                        return [
+                          if (phases.length > 2) ...[
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final p in phases)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: ChoiceChip(
+                                        label: Text(p),
+                                        selected: activePhase == p,
+                                        onSelected: (_) =>
+                                            setState(() => selectedPhase = p),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          if (filtered.isEmpty)
+                            const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Text('当前筛选下还没有科研指导内容',
+                                    textAlign: TextAlign.center)),
+                          for (final row in filtered)
                               Card(
                                   child: Padding(
                                       padding: const EdgeInsets.all(18),
@@ -130,7 +174,8 @@ class GuidancePage extends ConsumerWidget {
                                                         ])),
                                             ],
                                           ]))),
-                          ],
+                        ];
+                      },
                       loading: () =>
                           [const Center(child: CircularProgressIndicator())],
                       error: (e, _) => [

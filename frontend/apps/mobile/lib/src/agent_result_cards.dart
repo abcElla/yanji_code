@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'agent_insights.dart';
 import 'design_system.dart';
 
 String readableExcerpt(dynamic value) {
@@ -220,10 +221,15 @@ class AgentResultCards extends StatelessWidget {
   Widget build(BuildContext context) {
     final claims = objectRows(result['claims']);
     final missing = stringRows(result['missing_inputs']);
-    final limitations = stringRows(result['limitations']);
+    final steps = objectRows(result['next_steps']);
+    final normalizedResult = <String, dynamic>{
+      for (final entry in result.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (result['outcome'] == 'insufficient_evidence') const Text('材料不足'),
       if (result['outcome'] == 'needs_input') const Text('需要补充材料'),
+      AgentTraceTimeline(result: normalizedResult),
       section('接下来怎么做', [
         for (final paragraph in displayValue(result['summary'])
             .split(RegExp(r'\n\s*\n|\n'))
@@ -233,37 +239,81 @@ class AgentResultCards extends StatelessWidget {
               child: SelectableText(paragraph.trim(),
                   style: const TextStyle(fontSize: 15, height: 1.8))),
       ]),
-      const SizedBox(height: 12),
-      section(
-          claims.isNotEmpty &&
-                  claims.every(
-                      (claim) => objectRows(claim['source_refs']).isEmpty)
-              ? 'AI 分析要点'
-              : '我参考了这些材料',
-          [
-            if (invalidObjectRows(result['claims']))
-              const Text('依据数据格式异常，请刷新或联系维护人员')
-            else if (claims.isEmpty)
-              const Text('没有可核验依据'),
-            for (final claim in claims) ...[
-              SelectableText(readableExcerpt(claim['text']),
-                  style: const TextStyle(height: 1.7)),
-              SourceReferences(claim['source_refs']),
-              const SizedBox(height: 12),
-            ],
-          ]),
+      if (steps.isNotEmpty) MiniTaskDagCard(steps: steps),
+      if (claims.isNotEmpty || invalidObjectRows(result['claims'])) ...[
+        const SizedBox(height: 12),
+        section(
+            claims.isNotEmpty &&
+                    claims.every(
+                        (claim) => objectRows(claim['source_refs']).isEmpty)
+                ? 'AI 分析要点'
+                : '我参考了这些材料',
+            [
+              if (invalidObjectRows(result['claims']))
+                const Text('依据数据格式异常，请刷新或联系维护人员'),
+              for (final claim in claims) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: CiteGuardStatusBadge(
+                      level: inferAttributionLevel(claim),
+                    ),
+                  ),
+                ),
+                SelectableText(readableExcerpt(claim['text']),
+                    style: const TextStyle(height: 1.7)),
+                SourceReferences(claim['source_refs']),
+                const SizedBox(height: 12),
+              ],
+            ]),
+      ],
       if (invalidStringRows(result['missing_inputs']))
         const Text('补充材料数据格式异常，请刷新或联系维护人员'),
-      if (invalidStringRows(result['limitations']))
-        const Text('限制说明数据格式异常，请刷新或联系维护人员'),
       if (missing.isNotEmpty) ...[
         const SizedBox(height: 12),
-        section('需要补充', [for (final value in missing) Text(value)])
+        section('需要补充',
+            [for (final value in missing) Text(stripTechnicalIds(value))])
       ],
-      if (limitations.isNotEmpty) ...[
+    ]);
+  }
+}
+
+/// Show the response and proposed actions in the conversation without opening details.
+class AgentInlineAnswer extends StatelessWidget {
+  const AgentInlineAnswer(this.result, {super.key});
+  final Map result;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = objectRows(result['next_steps']);
+    final claims = objectRows(result['claims']);
+    final summary = displayValue(result['summary']);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (summary.trim().isNotEmpty)
+        SelectableText(summary, style: const TextStyle(height: 1.7)),
+      for (final claim in claims)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: SelectableText(readableExcerpt(claim['text']),
+              style: const TextStyle(height: 1.7)),
+        ),
+      if (steps.isNotEmpty) ...[
         const SizedBox(height: 12),
-        section('当前限制', [for (final value in limitations) Text(value)])
+        const Text('建议行动', style: TextStyle(fontWeight: FontWeight.w700)),
+        for (final (index, step) in steps.indexed) ...[
+          const SizedBox(height: 8),
+          Text('${index + 1}. ${displayValue(step['title'])}',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (displayValue(step['description']).isNotEmpty)
+            SelectableText(displayValue(step['description']),
+                style: const TextStyle(height: 1.7)),
+          for (final criterion in stringRows(step['acceptance_criteria']))
+            Text('• $criterion', style: const TextStyle(height: 1.7)),
+        ],
       ],
+      if (summary.isEmpty && claims.isEmpty && steps.isEmpty)
+        const Text('未收到回答内容，请重试。'),
     ]);
   }
 }

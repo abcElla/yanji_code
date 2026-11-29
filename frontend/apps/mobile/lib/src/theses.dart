@@ -12,7 +12,9 @@ import 'package:uuid/uuid.dart';
 import 'data.dart';
 import 'models.dart';
 import 'design_system.dart';
+import 'agent_insights.dart';
 import 'agent_result_cards.dart';
+import 'governance_widgets.dart';
 
 String? thesisScope(WidgetRef ref) {
   final session = ref.read(sessionProvider).valueOrNull;
@@ -577,6 +579,16 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                 title: archive!['title']?.toString() ?? '论文',
                 icon: Icons.article_outlined,
                 child: Text('${revisions.length} 版稿件 · 每次发布都保留历史')),
+            if (revisions.isNotEmpty)
+              ThesisFeedbackTrackerCard(revisions: revisions),
+            ResearchCharterCard(
+              thesisId: widget.thesisId,
+              isMentor: mentor,
+            ),
+            ThesisGovernanceActionsCard(
+              thesisId: widget.thesisId,
+              draftSummaryProvider: () => summary.text.trim(),
+            ),
             if (!mentor)
               ResearchPanel(
                   title: '发布新稿',
@@ -659,7 +671,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                           ResearchHero(
                               title: 'AI 修改建议',
                               description: selected['ingest_status'] == 'ready'
-                                  ? '尚未生成。结合这版稿件和可查看的导师反馈，找出优先修改的内容。'
+                                  ? '对照这版稿件与导师历史意见，帮你挑出最优先要改的地方。'
                                   : '材料正在准备，解析完成后可请 AI 分析。',
                               action: selected['ingest_status'] == 'ready'
                                   ? '分析这版稿件'

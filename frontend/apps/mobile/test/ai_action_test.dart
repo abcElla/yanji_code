@@ -10,6 +10,51 @@ import 'improvement_support.dart';
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  for (final reportId in [null, 'report-selected']) {
+    testWidgets('weekly AI pins only the explicitly selected draft ($reportId)',
+        (tester) async {
+      final api = ApiClient('http://localhost');
+      RequestOptions? write;
+      api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+        if (r.path == '/weekly-reports/report-selected') {
+          resolveData(r, h, {'id': reportId, 'week_start': '2026-09-28'});
+        } else if (r.method == 'POST') {
+          write = r;
+          resolveData(r, h, {'run_id': 'weekly-run', 'status': 'queued'});
+        } else {
+          resolveData(r, h, {'id': 'weekly-run', 'status': 'succeeded'});
+        }
+      }));
+      final container = testContainer(api);
+      addTearDown(container.dispose);
+      final router = GoRouter(routes: [
+        GoRoute(
+            path: '/',
+            builder: (_, s) => Scaffold(
+                body: AiActionPanel(
+                    title: '周报',
+                    kind: 'weekly_report',
+                    reportId: reportId,
+                    action: '生成周报'))),
+        GoRoute(
+            path: '/agent',
+            builder: (c, s) => Scaffold(
+                body: TextButton(
+                    onPressed: () => c.pop(), child: const Text('返回')))),
+      ]);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router)));
+      await tester.pumpAndSettle();
+      await tapText(tester, '生成周报');
+      expect(write!.data['input'], {
+        'week_start': reportId == null ? currentWeek() : '2026-09-28',
+        if (reportId != null) 'report_id': reportId,
+      });
+      await tapText(tester, '返回');
+    });
+  }
   for (final mentor in [false, true]) {
     testWidgets(
         'real AI ${mentor ? 'risk' : 'question'} preserves selected student and material scope',

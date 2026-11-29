@@ -103,7 +103,12 @@ class ExperimentSavedSummary extends StatelessWidget {
 
 class ExperimentEditorScreen extends ConsumerStatefulWidget {
   const ExperimentEditorScreen(
-      {required this.taskId, this.studentId, this.stageId, super.key});
+      {required this.taskId,
+      this.studentId,
+      this.stageId,
+      this.returnOnSave = false,
+      super.key});
+  final bool returnOnSave;
   final String taskId;
   final String? studentId, stageId;
   @override
@@ -265,6 +270,9 @@ class _ExperimentEditorScreenState
           taskId: widget.taskId,
           visibility: visibility,
           existing: record);
+      if (widget.returnOnSave && results.text.trim().isEmpty) {
+        throw const ApiFailure('请填写材料结果，保存并确认后 AI 才能使用。');
+      }
       final saved = await api.write(
           record == null ? '/experiments' : '/experiments/$selectedId', body,
           method: record == null ? 'POST' : 'PATCH');
@@ -292,7 +300,13 @@ class _ExperimentEditorScreenState
     } finally {
       if (mounted && current == epoch) setState(() => busy = false);
     }
-    if (mounted && current == epoch && error == null) await loadList();
+    if (mounted && current == epoch && error == null) {
+      if (widget.returnOnSave) {
+        await confirm();
+      } else {
+        await loadList();
+      }
+    }
   }
 
   Future<void> confirm() async {
@@ -326,7 +340,13 @@ class _ExperimentEditorScreenState
     } finally {
       if (mounted && current == epoch) setState(() => busy = false);
     }
-    if (mounted && current == epoch && error == null) await loadList();
+    if (mounted && current == epoch && error == null) {
+      if (widget.returnOnSave && record?['status'] == 'confirmed') {
+        Navigator.of(context).pop(true);
+      } else {
+        await loadList();
+      }
+    }
   }
 
   @override
@@ -509,7 +529,7 @@ class _ExperimentEditorScreenState
                             (record != null && !dirty)
                         ? null
                         : save,
-                    child: const Text('保存草稿')),
+                    child: Text(widget.returnOnSave ? '保存并确认材料' : '保存草稿')),
                 if (results.text.trim().isEmpty) const Text('请补充实验结果后再确认。'),
                 if (dirty && record != null) const Text('有未保存的修改，请先保存并核对内容。'),
                 OutlinedButton(

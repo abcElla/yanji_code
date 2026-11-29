@@ -13,7 +13,9 @@ import 'widgets.dart';
 import 'design_system.dart';
 import 'reminder_presentation.dart';
 import 'mentor_onboarding.dart';
+import 'agent_insights.dart';
 import 'agent_result_cards.dart';
+import 'governance_widgets.dart';
 import 'experiment_editor.dart';
 import 'ai_action.dart';
 import 'theses.dart' show ingestLabel;
@@ -486,6 +488,7 @@ class OverviewScreen extends ConsumerWidget {
                   ])),
               const SizedBox(height: 14),
               if (enabled) ...[
+                if (mentor) const MentorLabRadarCard(),
                 const ResearchStudentSelector(),
                 const ResearchPlanPanel(compact: true),
                 const SizedBox(height: 14),
@@ -703,7 +706,9 @@ class OverviewEntry extends StatelessWidget {
                       Expanded(
                           child: Text(title,
                               style: const TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w600)))
+                                  fontSize: 12, fontWeight: FontWeight.w600))),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 16, color: color.withValues(alpha: .65)),
                     ]),
                     const SizedBox(height: 10),
                     Text(value,
@@ -830,13 +835,28 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
               }, onSelectionChanged: (s) => setState(() => tab = s.first)),
               const SizedBox(height: 18),
               if (tab == 0) ...[
+                if (ref.watch(tasksProvider).valueOrNull case final rows?
+                    when rows.isNotEmpty)
+                  WorkPulseSummaryStrip(
+                    inProgress: rows
+                        .where((t) => t.status == TaskStatus.inProgress)
+                        .length,
+                    todo:
+                        rows.where((t) => t.status == TaskStatus.todo).length,
+                    submitted: rows
+                        .where((t) => t.status == TaskStatus.submitted)
+                        .length,
+                    completed: rows
+                        .where((t) => t.status == TaskStatus.completed)
+                        .length,
+                  ),
                 AiActionPanel(
                     title: mentor ? 'AI 调整安排' : 'AI 下一步',
                     kind: mentor ? 'risk_brief' : 'research_qa',
                     question: '对照我的任务和当前阶段目标，哪些任务需要优先完成？缺少什么材料？请说明依据。',
                     description: mentor
                         ? '分析未来 7 天的风险，调整建议由导师确认后生效。'
-                        : '根据实际任务与记录梳理行动顺序，生成前不会自动排序。',
+                        : '结合当前任务与实验进展，帮你排好下一步优先级。',
                     action: '分析任务安排'),
                 const TaskList(),
                 if (!mentor)
@@ -873,7 +893,7 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                     kind: mentor ? 'risk_brief' : 'weekly_report',
                     description: mentor
                         ? '结合这位学生的任务和周报梳理需要指导的问题。'
-                        : '从已确认的记录提炼事实，核对引用并确认建议后创建草稿。',
+                        : '汇总本周已确认的实验与进展，核对后生成周报草稿。',
                     action: mentor ? '分析本周风险' : '生成周报草稿'),
                 RemoteView(
                     value: ref.watch(reportsProvider),
@@ -1255,7 +1275,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 }
 
 class TaskDetailScreen extends ConsumerStatefulWidget {
-  const TaskDetailScreen({super.key});
+  const TaskDetailScreen({this.updateMaterials = false, super.key});
+  final bool updateMaterials;
   @override
   ConsumerState<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
@@ -1404,6 +1425,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   title: mentor ? 'AI 调整安排' : 'AI 下一步行动',
                                   kind: mentor ? 'risk_brief' : 'research_qa',
                                   stageId: task.stageId,
+                                  taskId: task.id,
                                   question:
                                       '当前任务：${task.title}。目标：${task.description}。请对照已保存材料和阶段要求，说明缺少的证据和建议完成顺序。',
                                   description: mentor
@@ -1592,16 +1614,31 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                 OutlinedButton.icon(
                                     onPressed: busy
                                         ? null
-                                        : () => Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                                builder: (_) =>
-                                                    ExperimentEditorScreen(
-                                                        taskId: task.id,
-                                                        stageId: task.stageId,
-                                                        studentId: ref.read(
-                                                            selectedStudentProvider)))),
+                                        : () async {
+                                            final saved = await Navigator.of(
+                                                    context)
+                                                .push<bool>(MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        ExperimentEditorScreen(
+                                                            taskId: task.id,
+                                                            stageId:
+                                                                task.stageId,
+                                                            returnOnSave: widget
+                                                                .updateMaterials,
+                                                            studentId: ref.read(
+                                                                selectedStudentProvider))));
+                                            if (saved == true &&
+                                                context.mounted &&
+                                                widget.updateMaterials) {
+                                              Navigator.of(context).pop(true);
+                                            }
+                                          },
                                     icon: const Icon(Icons.science_outlined),
-                                    label: Text(mentor ? '查看实验记录' : '记录实验')),
+                                    label: Text(mentor
+                                        ? '查看实验记录'
+                                        : widget.updateMaterials
+                                            ? '修改或添加材料'
+                                            : '记录实验')),
                             ]))));
   }
 }
@@ -1679,13 +1716,13 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                             AiActionPanel(
                                 title: mentor ? 'AI 反馈建议' : 'AI 周报草稿',
                                 kind: mentor ? 'risk_brief' : 'weekly_report',
-                                reportId: mentor ? id : null,
+                                reportId: id,
                                 enabled: !mentor ||
                                     ['submitted', 'changes_requested']
                                         .contains(r['status']),
                                 description: mentor
                                     ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
-                                    : '基于已确认的实验、笔记和任务提炼事实。请检查引用后，在分析详情中确认草稿建议。',
+                                    : '汇总本周已确认的实验、笔记与任务进展，核对后一键生成周报草稿。',
                                 action: mentor ? '分析指导重点' : '生成本周草稿'),
                             for (final section in sections.entries)
                               ResearchPanel(
@@ -1902,6 +1939,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
   Map<String, dynamic>? input;
   String? targetRunId;
   bool foreground = true, accessLost = false;
+  bool materialsUpdated = false;
   @override
   void initState() {
     super.initState();
@@ -1930,6 +1968,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
   }
 
   void clearAccess() {
+    materialsUpdated = false;
     timer?.cancel();
     pollEpoch++;
     accessEpoch++;
@@ -2111,6 +2150,53 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
     }
   }
 
+  Future<void> updateMaterials() async {
+    if (busy || run == null) return;
+    final epoch = accessEpoch;
+    final subject = Map<String, dynamic>.from(run!['subject'] as Map);
+    setState(() => busy = true);
+    try {
+      final api = ref.read(apiClientProvider);
+      final taskId = subject['task_id'];
+      final List<ResearchTask> tasks;
+      if (taskId is String && taskId.isNotEmpty) {
+        tasks = [ResearchTask.fromJson(await api.get('/tasks/$taskId'))];
+      } else {
+        tasks = (await api.list('/tasks', query: {
+          'student_id': subject['student_id'],
+          if (subject['stage_id'] != null) 'stage_id': subject['stage_id'],
+        }))
+            .map(ResearchTask.fromJson)
+            .toList();
+      }
+      if (!mounted || epoch != accessEpoch) return;
+      if (tasks.isEmpty) throw const ApiFailure('暂无可更新材料的任务，请先新建任务。');
+      final task = tasks.length == 1
+          ? tasks.first
+          : await showDialog<ResearchTask>(
+              context: context,
+              builder: (c) =>
+                  SimpleDialog(title: const Text('选择要更新材料的任务'), children: [
+                    for (final task in tasks)
+                      SimpleDialogOption(
+                          onPressed: () => Navigator.pop(c, task),
+                          child: Text(task.title))
+                  ]));
+      if (task == null || !mounted || epoch != accessEpoch) return;
+      ref.read(selectedTaskProvider.notifier).state = task;
+      final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+          builder: (_) => const TaskDetailScreen(updateMaterials: true)));
+      if (!mounted || epoch != accessEpoch) return;
+      if (saved == true) {
+        ref.invalidate(tasksProvider);
+        ref.invalidate(taskProvider(task.id));
+        setState(() => materialsUpdated = true);
+      }
+    } finally {
+      if (mounted && epoch == accessEpoch) setState(() => busy = false);
+    }
+  }
+
   Future<void> decide(Map<String, dynamic> p, bool approve) async {
     if (busy) return;
     final epoch = accessEpoch;
@@ -2201,7 +2287,12 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
           if (run?['result'] is Map) AgentResultCards(run!['result']),
           if (run?['status'] != null &&
               !['queued', 'running'].contains(run!['status'])) ...[
-            if (canReanalyse)
+            if (canReanalyse) ...[
+              OutlinedButton.icon(
+                  onPressed:
+                      busy ? null : () => perform(context, updateMaterials),
+                  icon: const Icon(Icons.edit_note),
+                  label: Text(materialsUpdated ? '继续更新' : '更新材料')),
               OutlinedButton(
                   onPressed: busy
                       ? null
@@ -2217,8 +2308,8 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen>
                               'paper_id': paper,
                           }).toString());
                         },
-                  child: const Text('更新材料后重新分析'))
-            else
+                  child: const Text('重新分析')),
+            ] else
               Text(reanalysisHint(run!['kind'])),
           ],
           if (run?['error'] != null)
