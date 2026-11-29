@@ -1770,5 +1770,47 @@
       "default": "@now",
       "nullable": false
     }
+  },
+  "research_experiences": {
+    "id": {
+      "kind": "string",
+      "default": "@uuid",
+      "nullable": false
+    },
+    "lab_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "student_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "recipient_id": {
+      "kind": "string",
+      "default": null,
+      "nullable": false
+    },
+    "payload": {
+      "kind": "json",
+      "default": {},
+      "nullable": false
+    },
+    "created_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    },
+    "updated_at": {
+      "kind": "datetime",
+      "default": "@now",
+      "nullable": false
+    },
+    "version": {
+      "kind": "integer",
+      "default": 1,
+      "nullable": false
+    }
   }
 }

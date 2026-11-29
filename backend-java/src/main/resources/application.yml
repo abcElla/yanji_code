@@ -40,6 +40,8 @@ spring:
   jackson:
     time-zone: UTC
 yanji:
+  feedback-learning-enabled: ${FEEDBACK_LEARNING_ENABLED:true}
+  constrained-reasoning-enabled: ${CONSTRAINED_REASONING_ENABLED:true}
   retrieval-mode: ${RETRIEVAL_MODE:lexical}
   embedding-url: ${EMBEDDING_URL:http://127.0.0.1:8092/v1/embeddings}
   embedding-model: ${EMBEDDING_MODEL:BAAI/bge-small-zh-v1.5}

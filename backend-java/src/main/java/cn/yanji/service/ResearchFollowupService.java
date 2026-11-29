@@ -20,16 +20,23 @@ public class ResearchFollowupService {
     this.db=db; this.access=access; this.agents=agents; this.tasks=tasks; this.env=env;
   }
   public Map<String,Object> readable(String actor,String id) {
+    var row=readablePlan(actor,id);
+    if(row.get("run_id")!=null) agents.run(actor,str(row,"run_id"));
+    return row;
+  }
+  private Map<String,Object> readablePlan(String actor,String id) {
     var row=access.found(db.lock("research_followups",id));
     require(eq(row.get("recipient_id"),actor)
         && access.canStudent(actor,str(row,"student_id"),str(row,"lab_id"),false),
         404,"NOT_FOUND","推进计划不存在");
-    if(row.get("run_id")!=null) agents.run(actor,str(row,"run_id"));
     return row;
   }
   Map<String,Object> detail(String actor,Map<String,Object> row) {
+    return detail(actor,row,row.get("run_id")==null?null:agents.run(actor,str(row,"run_id")));
+  }
+  private Map<String,Object> detail(String actor,Map<String,Object> row,Map<String,Object> run) {
     var out=pick(row,"id","student_id","state","changes","task_ids","created_at","updated_at","version");
-    out.put("run", row.get("run_id")==null?null:agents.detail(agents.run(actor,str(row,"run_id"))));
+    out.put("run", run==null?null:agents.detail(run));
     out.put("tasks",list(row.get("task_ids")).stream().map(Object::toString)
         .map(id->access.visible(actor,"tasks",id)).map(tasks::taskData).toList());
     return out;
@@ -43,7 +50,7 @@ public class ResearchFollowupService {
         require(question!=null&&!question.isBlank()&&question.length()<=2000,422,"VALIDATION_ERROR","请填写具体的科研问题，最多2000字");
         db.lock("users",student);
         var row=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",actor,
-            "changes",List.of(map("reason","你向 AI 导师提出了新的问题","question",question,"happened_at",now()))));
+            "changes",List.of(map("reason","你向 AI助教提出了新的问题","question",question,"happened_at",now()))));
         var subject=map("student_id",student,"followup_id",row.get("id"));
         var stage=db.one("stages","WHERE student_id=? AND lab_id=? AND status='active' ORDER BY created_at DESC,id DESC",student,lab);
         if(stage!=null)subject.put("stage_id",stage.get("id"));
@@ -53,17 +60,19 @@ public class ResearchFollowupService {
       }
       if(query.get("student_id")!=null) access.lab(actor,str(query,"student_id"),false);
       var items=new ArrayList<Map<String,Object>>();
-      for(var row:db.query("research_followups","WHERE recipient_id=? ORDER BY created_at DESC,id DESC",actor)) {
-        if(query.get("student_id")!=null && !eq(query.get("student_id"),row.get("student_id")))continue;
+      var rows=query.get("student_id")==null
+          ? db.query("research_followups","WHERE recipient_id=? AND state<>'closed' ORDER BY created_at DESC,id DESC",actor)
+          : db.query("research_followups","WHERE recipient_id=? AND student_id=? AND state<>'closed' ORDER BY created_at DESC,id DESC",actor,query.get("student_id"));
+      for(var row:rows) {
         if(!access.canStudent(actor,str(row,"student_id"),str(row,"lab_id"),false))continue;
-        if(eq(row.get("state"),"closed"))continue;
         // A revoked source also revokes a plan that contains its contents.
-        if(row.get("run_id")!=null && !access.runReadable(actor,db.get("agent_runs",str(row,"run_id"))))continue;
-        items.add(detail(actor,row)); if(items.size()==20)break;
+        var run=row.get("run_id")==null?null:db.get("agent_runs",str(row,"run_id"));
+        if(row.get("run_id")!=null && !access.runReadable(actor,run))continue;
+        items.add(detail(actor,row,run)); if(items.size()==20)break;
       }
       return map("items",items);
     }
-    var row=readable(actor,parts[2]);
+    var row=readablePlan(actor,parts[2]);
     if(method.equals("GET"))return detail(actor,row);
     db.lock("users",str(row,"student_id"));
     row=readable(actor,parts[2]);
@@ -72,9 +81,13 @@ public class ResearchFollowupService {
       return detail(actor,row);
     }
     db.version(row,body);
+    String feedbackNote=str(body,"feedback_note");
+    require(feedbackNote==null||feedbackNote.length()<=2000,422,"VALIDATION_ERROR","修改或忽略原因最多2000字");
     if(parts[3].equals("dismiss")) {
       require(!eq(row.get("state"),"applied"),409,"INVALID_STATE","已落实的计划不能忽略");
-      row.put("state","dismissed"); db.bump("research_followups",row); return detail(actor,row);
+      row.put("state","dismissed");
+      row.put("applied_items",map("feedback_note",feedbackNote==null?"":feedbackNote));
+      db.bump("research_followups",row); return detail(actor,row);
     }
     if(parts[3].equals("retry")) {
       require(!Set.of("applied","closed").contains(str(row,"state")),409,"INVALID_STATE","请在新的进展上继续分析");
@@ -106,14 +119,41 @@ public class ResearchFollowupService {
     var items=list(body.get("items"));
     require(!items.isEmpty()&&items.size()<=5,422,"VALIDATION_ERROR","一次请选择一至五项任务");
     var ids=new ArrayList<String>();
+    var stepIds=new LinkedHashMap<String,String>();
     for(Object raw:items) {
       var task=new LinkedHashMap<String,Object>(obj(raw));
+      String stepId=str(task,"step_id");
+      if(stepId!=null)require(!stepIds.containsKey(stepId),422,"VALIDATION_ERROR","计划步骤编号重复");
+      if(task.get("existing_task_id")!=null) {
+        var existing=access.visible(actor,"tasks",str(task,"existing_task_id"));
+        require(eq(existing.get("student_id"),row.get("student_id"))
+            && eq(existing.get("lab_id"),row.get("lab_id")),404,"NOT_FOUND","任务不存在");
+        require(!eq(existing.get("status"),"completed"),409,"TASK_ALREADY_COMPLETED","任务已经完成，请选择待推进的任务");
+        db.version(existing,map("expected_version",task.get("expected_version")));
+        String id=str(existing,"id");
+        require(!ids.contains(id),422,"VALIDATION_ERROR","不能重复关联同一任务");
+        ids.add(id);
+        if(stepId!=null)stepIds.put(stepId,id);
+        continue;
+      }
       require(str(task,"title")!=null&&!str(task,"title").isBlank(),422,"VALIDATION_ERROR","任务标题不能为空");
       task.put("student_id",row.get("student_id"));task.put("lab_id",row.get("lab_id"));
+      if(task.containsKey("depends_on")) {
+        var dependencies=new ArrayList<String>();
+        for(Object ref:list(task.get("depends_on"))) {
+          String requested=ref.toString();String dependency=stepIds.getOrDefault(requested,requested);
+          var prerequisite=access.visible(actor,"tasks",dependency);
+          require(eq(prerequisite.get("student_id"),row.get("student_id"))&&eq(prerequisite.get("lab_id"),row.get("lab_id")),404,"NOT_FOUND","前置任务不存在，请选择前置步骤或已有任务");
+          dependencies.add(dependency);
+        }
+        task.put("dependency_ids",dependencies);
+      }
+      for(String field:List.of("step_id","task_mode","existing_task_id","depends_on","expected_version"))task.remove(field);
       if(body.get("stage_id")!=null)task.put("stage_id",body.get("stage_id"));
       String id=str(tasks.createTask(actor,task),"id");
       var created=db.get("tasks",id);created.put("origin","agent_approved");db.update("tasks",created);
       ids.add(id);
+      if(stepId!=null)stepIds.put(stepId,id);
     }
     row.put("task_ids",ids);row.put("applied_items",body);row.put("state","applied");
     db.bump("research_followups",row);return detail(actor,row);

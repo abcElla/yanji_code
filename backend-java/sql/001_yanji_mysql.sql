@@ -401,7 +401,7 @@ CREATE TABLE IF NOT EXISTS weekly_reports (
   help_needed JSON NOT NULL,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  UNIQUE KEY uq_report_week (student_id,week_start),
+  KEY ix_reports_week (student_id,week_start),
   KEY ix_reports_scope (lab_id,student_id,status,week_start),
   CONSTRAINT fk_reports_lab FOREIGN KEY (lab_id) REFERENCES labs(id),
   CONSTRAINT fk_reports_student FOREIGN KEY (student_id) REFERENCES users(id),

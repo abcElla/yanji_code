@@ -53963,7 +53963,7 @@
         "tags": [
           "科研推进计划"
         ],
-        "summary": "向 AI 导师提问并更新推进计划",
+        "summary": "向 AI助教提问并更新推进计划",
         "operationId": "research_followups_ask",
         "parameters": [
           {
@@ -54333,6 +54333,54 @@
             "items": {
               "$ref": "#/components/schemas/ResearchSkill"
             }
+          },
+          "feedback_interpretations": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "memory_index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source_quote": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "direct_request": {
+                  "type": "boolean"
+                },
+                "intent": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "requested_change": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "applicable_scenario": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "reuse_scope": {
+                  "type": "string"
+                },
+                "interpretation_is_confirmed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "memory_index",
+                "source_quote",
+                "direct_request",
+                "intent"
+              ]
+            }
           }
         },
         "additionalProperties": false,
@@ -54429,6 +54477,10 @@
             },
             "type": "array",
             "title": "Source Refs"
+          },
+          "anchor_id": {
+            "type": "string",
+            "maxLength": 40
           }
         },
         "additionalProperties": false,
@@ -57088,6 +57140,34 @@
               "minLength": 1,
               "maxLength": 1000
             }
+          },
+          "step_id": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "task_mode": {
+            "type": "string",
+            "enum": [
+              "existing",
+              "new"
+            ]
+          },
+          "existing_task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "depends_on": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -57108,12 +57188,42 @@
             "minItems": 1,
             "maxItems": 5,
             "items": {
-              "$ref": "#/components/schemas/ResearchNextStep"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ResearchNextStep"
+                },
+                {
+                  "$ref": "#/components/schemas/FollowupExistingTask"
+                }
+              ]
             }
           },
           "stage_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "feedback_note": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "用户明确填写的修改或暂不采用原因；不填写时系统不能猜测原因"
+          }
+        }
+      },
+      "FollowupExistingTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "existing_task_id",
+          "expected_version"
+        ],
+        "properties": {
+          "existing_task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -57127,6 +57237,11 @@
           "expected_version": {
             "type": "integer",
             "minimum": 1
+          },
+          "feedback_note": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "用户明确填写的修改或暂不采用原因；不填写时系统不能猜测原因"
           }
         }
       },

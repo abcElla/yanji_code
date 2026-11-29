@@ -41,7 +41,7 @@ public class Repository {
                 if (p instanceof String t) p = parse(t);
                 v = p;
               } else if (kind.equals("datetime")) v = rs.getTimestamp(name).toInstant().toString();
-              else if (kind.equals("date")) v = rs.getDate(name).toLocalDate().toString();
+              else if (kind.equals("date")) v = rs.getObject(name, java.time.LocalDate.class).toString();
               else if (kind.equals("boolean")) v = rs.getBoolean(name);
               else if (kind.equals("integer")) v = rs.getLong(name);
               else v = rs.getString(name);
@@ -76,7 +76,7 @@ public class Repository {
     return switch (kind) {
       case "json" -> json(value);
       case "datetime" -> Timestamp.from(instant(value));
-      case "date" -> java.sql.Date.valueOf(value.toString());
+      case "date" -> java.time.LocalDate.parse(value.toString());
       default -> value;
     };
   }

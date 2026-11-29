@@ -30,6 +30,86 @@ import org.springframework.transaction.support.TransactionTemplate;
     })
 @AutoConfigureMockMvc
 class BackendIntegrationTest {
+  @Autowired cn.yanji.service.ResearchExperienceService experiences;
+
+  @Test
+  void explicitDismissReasonIsStoredAndLearntAsPrivateCorrection() throws Exception {
+    var previous=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,"kind","research_followup",
+        "subject",map(),"input",map("question","基线实验的前置步骤"),"status","succeeded","result",map("summary","计划待确认")));
+    var snapshot=db.insert("context_snapshots",map("run_id",previous.get("id"),"authorized_scope",map(),"source_versions",List.of(),"business_versions",List.of()));
+    previous.put("snapshot_id",snapshot.get("id"));db.update("agent_runs",previous);
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"run_id",previous.get("id"),"state","active"));
+    call("POST","/api/v1/research-followups/"+plan.get("id")+"/dismiss",studentToken,
+        map("expected_version",plan.get("version"),"feedback_note","缺少基线实验的前置步骤，请先核对数据划分"),200,uid());
+    assertThat(json(db.get("research_followups",str(plan,"id")).get("applied_items"))).contains("前置步骤");
+    new TransactionTemplate(tm).execute(tx->{
+      var context=map("tasks",List.of(),"source_versions",List.of());
+      experiences.enrich(map("requested_by",student,"student_id",student,"lab_id",lab,"subject",map(),"input",map("question","基线实验前置步骤")),context);
+      assertThat(json(context.get("feedback_memories"))).contains("user_correction","reason_known\":true","前置步骤");
+      return null;
+    });
+  }
+
+  @Test
+  void experiencesLearnChosenTasksRefreshCompletionAndRespectRecipientScope() {
+    new TransactionTemplate(tm).execute(s -> {
+      var previous=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+          "kind","research_followup","subject",map("student_id",student),"input",map("question","怎么补充基线对照"),
+          "status","succeeded","result",map("next_steps",List.of(map("title","阅读论文")))));
+      var snapshot=db.insert("context_snapshots",map("run_id",previous.get("id"),"authorized_scope",map("requested_by",student),"source_versions",List.of(),"business_versions",List.of()));
+      previous.put("snapshot_id",snapshot.get("id"));db.update("agent_runs",previous);
+      var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",student,"title","补充基线对照","status","pending"));
+      db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"run_id",previous.get("id"),"state","applied","task_ids",List.of(task.get("id"))));
+      var current=map("requested_by",student,"student_id",student,"lab_id",lab,"subject",map(),"input",map("question","基线对照下一步"));
+      var context=map("source_versions",List.of(),"tasks",List.of(task));
+      experiences.enrich(current,context);
+      assertThat(json(context.get("feedback_memories"))).contains("补充基线对照","customized_task_count","adoption_is_correctness\":false");
+      int count=db.query("research_experiences","WHERE recipient_id=?",student).size();
+      experiences.enrich(current,map("source_versions",List.of(),"tasks",List.of(task)));
+      assertThat(db.query("research_experiences","WHERE recipient_id=?",student)).hasSize(count);
+      task.put("status","completed");db.update("tasks",task);
+      experiences.enrich(current,context);
+      assertThat(json(context.get("feedback_memories"))).contains("completed_count\":1");
+      assertThat(list(obj(context.get("reasoning_constraints")).get("completed_task_ids"))).contains(task.get("id"));
+      current.put("requested_by",mentor);
+      experiences.enrich(current,context);
+      assertThat(list(context.get("feedback_memories"))).isEmpty();
+      return null;
+    });
+  }
+
+  @Test
+  void feedbackLearningCanBeDisabledWithoutRemovingCurrentConstraints() {
+    var disabled=new cn.yanji.service.ResearchExperienceService(db,access,
+        new org.springframework.mock.env.MockEnvironment().withProperty("yanji.feedback-learning-enabled","false"));
+    var context=map("mentor_constraints",List.of(map("content","当前导师要求")),"tasks",List.of());
+    disabled.enrich(map("requested_by",student,"student_id",student,"lab_id",lab),context);
+    assertThat(list(context.get("feedback_memories"))).isEmpty();
+    assertThat(json(context.get("mentor_constraints"))).contains("当前导师要求");
+    assertThat(obj(context.get("learning_policy")).get("feedback_learning_enabled")).isEqualTo(false);
+  }
+
+  @Test
+  void historicalExperienceCannotCrossChangedSourceRevisionOrRevocation() {
+    new TransactionTemplate(tm).execute(s -> {
+      var source=db.insert("sources",map("lab_id",lab,"owner_id",student,"kind","guidance","entity_id",uid(),"visibility","lab","active_revision",1));
+      var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,"kind","research_followup","subject",map(),"input",map("question","独有实验方案"),"status","succeeded"));
+      var snapshot=db.insert("context_snapshots",map("run_id",run.get("id"),"authorized_scope",map(),"source_versions",List.of(map("source_id",source.get("id"),"revision",1)),"business_versions",List.of()));
+      run.put("snapshot_id",snapshot.get("id"));db.update("agent_runs",run);
+      var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",student,"title","独有实验方案","status","pending"));
+      db.insert("research_followups",map("lab_id",lab,"student_id",student,"recipient_id",student,"run_id",run.get("id"),"state","applied","task_ids",List.of(task.get("id"))));
+      var current=map("requested_by",student,"student_id",student,"lab_id",lab,"subject",map(),"input",map("question","独有实验方案"));
+      var context=map("source_versions",List.of(map("source_id",source.get("id"),"revision",1)),"tasks",List.of());
+      experiences.enrich(current,context);assertThat(list(context.get("feedback_memories"))).isNotEmpty();
+      source.put("active_revision",2);db.update("sources",source);
+      context.put("source_versions",List.of(map("source_id",source.get("id"),"revision",2)));
+      experiences.enrich(current,context);assertThat(list(context.get("feedback_memories"))).isEmpty();
+      source.put("revoked_at",now());db.update("sources",source);
+      experiences.enrich(current,context);assertThat(list(context.get("feedback_memories"))).isEmpty();
+      return null;
+    });
+  }
+
   @Autowired cn.yanji.service.ResearchFollowupService followups;
   @Test
   void completedResearchSkillUpdatesOnlyItsRequesterAndDoesNotLoop() {
@@ -191,6 +271,87 @@ class BackendIntegrationTest {
     call("GET", "/api/v1/research-followups?student_id=" + student, mentorToken, null, 200);
   }
   @Autowired MockMvc mvc;
+  @Test
+  void riskContextIncludesCurrentTaskDependenciesWithoutSourceHits() throws Exception {
+    var prerequisite=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",mentor,
+        "title","核对参数","type","other","status","submitted"));
+    var blocked=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",mentor,
+        "title","整理结论","type","other","status","blocked"));
+    db.insert("task_dependencies",map("task_id",blocked.get("id"),"depends_on_task_id",prerequisite.get("id")));
+    var created=call("POST","/api/v1/agent-runs",studentToken,map("kind","risk_brief",
+        "subject",map("student_id",student),"input",map("horizon_days",7)),202,uid());
+    String run=str(created,"run_id");
+    var lease=internal("/runs/"+run+"/claim",map("worker_id","dependency-test"),200,0,null);
+    var context=internal("/runs/"+run+"/context",null,200,num(lease,"attempt"),str(lease,"lease_token"));
+    var task=list(context.get("tasks")).stream().map(cn.yanji.core.Data::obj)
+        .filter(t->eq(t.get("id"),blocked.get("id"))).findFirst().orElseThrow();
+    assertThat(list(task.get("dependency_ids"))).containsExactly(prerequisite.get("id"));
+  }
+  @Test
+  void followupLinksExistingTaskWithoutCreatingOrCompletingIt() throws Exception {
+    var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",mentor,
+        "title","核对参数","type","other","status","submitted"));
+    var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),"input",map("question","下一步"),
+        "status","succeeded","result",map("outcome","ok")));
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,
+        "recipient_id",student,"state","active","run_id",run.get("id")));
+    int before=db.query("tasks","WHERE student_id=?",student).size();
+    String path="/api/v1/research-followups/"+plan.get("id")+"/apply";
+    var body=map("expected_version",plan.get("version"),"items",List.of(
+        map("existing_task_id",task.get("id"),"expected_version",task.get("version"))));
+    var saved=call("POST",path,studentToken,body,200,uid());
+    call("POST",path,studentToken,body,200,uid());
+    assertThat(list(saved.get("task_ids"))).containsExactly(task.get("id"));
+    assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before);
+    assertThat(db.get("tasks",str(task,"id")).get("status")).isEqualTo("submitted");
+    assertThat(num(db.get("tasks",str(task,"id")),"version")).isEqualTo(num(task,"version"));
+  }
+  @Test
+  void structuredFollowupCreatesRealDependenciesAndRollsBackMissingPrerequisite() throws Exception {
+    var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),"input",map("question","安排基线"),
+        "status","succeeded","result",map("outcome","ok")));
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,
+        "recipient_id",student,"state","active","run_id",run.get("id")));
+    String path="/api/v1/research-followups/"+plan.get("id")+"/apply";
+    int before=db.query("tasks","WHERE student_id=?",student).size();
+    call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(
+        map("step_id","s1","title","基线","type","experiment","depends_on",List.of()),
+        map("step_id","s2","title","改进","type","experiment","depends_on",List.of("omitted-step")))),404,uid());
+    assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before);
+    var saved=call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(
+        map("step_id","s1","title","基线","type","experiment","depends_on",List.of()),
+        map("step_id","s2","title","改进","type","experiment","depends_on",List.of("s1")))),200,uid());
+    var ids=list(saved.get("task_ids"));
+    assertThat(ids).hasSize(2);
+    assertThat(db.query("task_dependencies","WHERE task_id=?",ids.get(1))).hasSize(1);
+    assertThat(db.query("task_dependencies","WHERE task_id=?",ids.get(1)).get(0).get("depends_on_task_id")).isEqualTo(ids.get(0));
+  }
+  @Test
+  void followupLinkRejectsOtherStudentStaleCompletedAndDuplicateTasksAtomically() throws Exception {
+    var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",student,
+        "title","核对参数","type","other","status","todo"));
+    var foreign=db.insert("tasks",map("lab_id",lab,"student_id",other,"created_by",other,
+        "title","其他学生任务","type","other","status","todo"));
+    var run=db.insert("agent_runs",map("lab_id",lab,"requested_by",student,"student_id",student,
+        "kind","research_followup","subject",map("student_id",student),"input",map("question","下一步"),
+        "status","succeeded","result",map("outcome","ok")));
+    var plan=db.insert("research_followups",map("lab_id",lab,"student_id",student,
+        "recipient_id",student,"state","active","run_id",run.get("id")));
+    String path="/api/v1/research-followups/"+plan.get("id")+"/apply";
+    int before=db.query("tasks","WHERE student_id=?",student).size();
+    call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(
+        map("title","不应留下的新任务"),map("existing_task_id",foreign.get("id"),"expected_version",1))),404,uid());
+    call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(
+        map("existing_task_id",task.get("id"),"expected_version",99))),409,uid());
+    var link=map("existing_task_id",task.get("id"),"expected_version",task.get("version"));
+    call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(link,link)),422,uid());
+    task.put("status","completed");db.update("tasks",task);
+    call("POST",path,studentToken,map("expected_version",plan.get("version"),"items",List.of(link)),409,uid());
+    assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before);
+    assertThat(db.get("research_followups",str(plan,"id")).get("state")).isEqualTo("active");
+  }
   @Autowired Repository db;
   @Autowired Contract contract;
   @Autowired BackgroundWorkers workers;
@@ -417,6 +578,10 @@ class BackendIntegrationTest {
     int attempt = num(claim, "attempt");
     String lease = str(claim, "lease_token");
     var context = internal("/runs/" + runId + "/context", null, 200, attempt, lease);
+    assertThat(json(context.get("feedback_memories")))
+        .contains("模拟样本取得方法和等待时间中位数", "mentor_feedback");
+    assertThat(db.query("research_experiences", "WHERE recipient_id=? AND student_id=?", student, student))
+        .isNotEmpty();
     assertThat(list(context.get("source_versions")))
         .extracting(v -> str(obj(v), "source_id"))
         .contains(
@@ -1039,6 +1204,11 @@ class BackendIntegrationTest {
   @Test
   void proposalApprovalChecksBaseVersionsAndCreatesDraft() throws Exception {
     String week = "2026-10-05";
+    var previousReport = call("POST", "/api/v1/weekly-reports", studentToken,
+        map("week_start", week), 201);
+    var secondReport = call("POST", "/api/v1/weekly-reports", studentToken,
+        map("week_start", week), 201);
+    assertThat(secondReport.get("id")).isNotEqualTo(previousReport.get("id"));
     String id =
         str(
             call(
@@ -1113,6 +1283,8 @@ class BackendIntegrationTest {
             200,
             "approve");
     assertThat(obj(receipt.get("execution_receipt")).get("status")).isEqualTo("draft");
+    assertThat(list(obj(receipt.get("execution_receipt")).get("resource_ids")))
+        .doesNotContain(previousReport.get("id"), secondReport.get("id"));
     assertThat(
             call(
                 "POST",
@@ -1122,6 +1294,47 @@ class BackendIntegrationTest {
                 200,
                 "approve"))
         .isEqualTo(receipt);
+  }
+
+  @Test
+  void weeklyAiUpdatesOnlyExplicitDraftAndPreservesHumanItems() throws Exception {
+    String week = "2026-10-05";
+    var experiment = call("POST", "/api/v1/experiments", studentToken,
+        map("purpose", "整理参数", "results", "参数已整理"), 201);
+    var confirmed = call("POST", "/api/v1/experiments/" + str(experiment, "id") + "/confirm", studentToken,
+        map("expected_version", 1), 200, "confirm-report-evidence");
+    var evidence = map("source_id", confirmed.get("source_id"), "source_revision", confirmed.get("source_revision"),
+        "locator", map("kind", "record_field", "field", "results"), "quote", "参数已整理");
+    var report = call("POST", "/api/v1/weekly-reports", studentToken,
+        map("week_start", week, "issues", List.of(map("id", uid(), "text", "需要补充参数", "origin", "human"))), 201);
+    var sibling = call("POST", "/api/v1/weekly-reports", studentToken, map("week_start", week), 201);
+    String reportId = str(report, "id");
+    assertThat(db.get("weekly_reports", reportId)).containsEntry("week_start", week)
+        .containsEntry("student_id", student).containsEntry("status", "draft").containsEntry("lab_id", lab);
+    String runId = str(call("POST", "/api/v1/agent-runs", studentToken,
+        map("kind", "weekly_report", "subject", map("student_id", student),
+            "input", map("week_start", week, "report_id", reportId)), 202, "update-report-run"), "run_id");
+    var claim = internal("/runs/" + runId + "/claim", map("worker_id", "test"), 200, 0, null);
+    int attempt = num(claim, "attempt");
+    String lease = str(claim, "lease_token");
+    var context = internal("/runs/" + runId + "/context", null, 200, attempt, lease);
+    assertThat(list(context.get("business_versions")))
+        .anySatisfy(raw -> assertThat(obj(raw)).containsEntry("type", "weekly_report").containsEntry("id", reportId));
+    var finalized = internal("/runs/" + runId + "/finalize", map("attempt", attempt,
+        "result", map("outcome", "ok", "summary", "草稿"), "proposal_drafts", List.of(map(
+            "action_type", "weekly_report.draft", "target_student_id", student,
+            "payload", map("week_start", week, "done_items", List.of(), "issues", List.of(),
+                "next_plan", List.of(map("id", uid(), "text", "整理参数", "origin", "agent", "source_refs", List.of(evidence))), "help_needed", List.of()),
+            "reason", "整理草稿", "base_versions", List.of(map("type", "weekly_report", "id", reportId, "version", report.get("version"))),
+            "expires_at", Instant.now().plusSeconds(3600).toString()))), 200, 0, lease);
+    String pid = list(finalized.get("proposal_ids")).get(0).toString();
+    var approved = call("POST", "/api/v1/proposals/" + pid + "/approve", studentToken, map("expected_version", 1), 200, "update-report-approve");
+    assertThat(list(obj(approved.get("execution_receipt")).get("resource_ids"))).containsExactly(reportId);
+    var updated = call("GET", "/api/v1/weekly-reports/" + reportId, studentToken, null, 200);
+    assertThat(list(updated.get("issues"))).hasSize(1);
+    assertThat(list(updated.get("next_plan"))).hasSize(1);
+    var unchanged = call("GET", "/api/v1/weekly-reports/" + str(sibling, "id"), studentToken, null, 200);
+    assertThat(unchanged.get("version")).isEqualTo(sibling.get("version"));
   }
 
   @Test

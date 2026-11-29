@@ -253,9 +253,6 @@ public class RecordService {
           400,
           "INVALID_PERIOD",
           "week_start 必须是周一");
-      var existing =
-          db.one(table, "WHERE student_id=? AND week_start=?", actor, b.get("week_start"));
-      if (existing != null) return data(table, existing, null, false);
       content = reportContent(actor, lab, b);
     }
     Map<String, Object> values =

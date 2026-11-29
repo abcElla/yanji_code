@@ -17,6 +17,7 @@ public class InternalAgentService {
   final RecordService records;
   final FileSourceService files;
   final RetrievalService retrieval;
+  final ResearchExperienceService experiences;
 
   public InternalAgentService(
       Repository db,
@@ -24,13 +25,14 @@ public class InternalAgentService {
       AgentService agents,
       RecordService records,
       FileSourceService files,
-      RetrievalService retrieval) {
+      RetrievalService retrieval, ResearchExperienceService experiences) {
     this.db = db;
     this.access = access;
     this.agents = agents;
     this.records = records;
     this.files = files;
     this.retrieval = retrieval;
+    this.experiences = experiences;
   }
 
   public static List<String> actions(String kind) {
@@ -430,13 +432,10 @@ public class InternalAgentService {
     if (stage != null)
       business.add(map("type", "stage", "id", stage.get("id"), "version", stage.get("version")));
     var report =
-        feedbackReport != null ? feedbackReport : week == null
-            ? null
-            : db.one(
-                "weekly_reports",
-                "WHERE student_id=? AND week_start=?",
-                run.get("student_id"),
-                week);
+        feedbackReport != null ? feedbackReport
+            : eq(run.get("kind"), "weekly_report") && obj(run.get("input")).get("report_id") != null
+                ? records.record(actor, "weekly_reports", str(obj(run.get("input")), "report_id"), false)
+                : null;
     if (report != null)
       business.add(
           map("type", "weekly_report", "id", report.get("id"), "version", report.get("version")));
@@ -467,8 +466,8 @@ public class InternalAgentService {
             "tasks",
             tasks.stream()
                 .map(
-                    t ->
-                        pick(
+                    t -> {
+                      var snapshot = pick(
                             t,
                             "id",
                             "stage_id",
@@ -476,7 +475,11 @@ public class InternalAgentService {
                             "description",
                             "status",
                             "due_at",
-                            "version"))
+                            "version");
+                      snapshot.put("dependency_ids", db.query("task_dependencies", "WHERE task_id=?", t.get("id"))
+                          .stream().map(d -> d.get("depends_on_task_id")).toList());
+                      return snapshot;
+                    })
                 .toList(),
             "confirmed_experiments",
             experiments,
@@ -524,7 +527,7 @@ public class InternalAgentService {
       selectedReport.put("source_revision", feedbackSource.get("active_revision"));
       c.put("weekly_report", selectedReport);
     }
-    if (eq(run.get("kind"), "research_followup")) {
+    {
       // Only the newest revision's current mentor feedback is an active requirement.
       // Historical feedback remains searchable, but must not silently override it.
       var constraints=new ArrayList<Map<String,Object>>();
@@ -544,6 +547,8 @@ public class InternalAgentService {
         }
       }
       c.put("mentor_constraints",constraints);
+    }
+    if (eq(run.get("kind"), "research_followup")) {
       var skillCatalog=new ArrayList<Map<String,Object>>();
       var studentSubject=map("student_id",run.get("student_id"));
       skillCatalog.add(map("id","risk_overview","label","检查任务安排","kind","risk_brief",
@@ -636,6 +641,7 @@ public class InternalAgentService {
                     map("kind", "record_field", "field", field)));
         }
     }
+    experiences.enrich(run,c);
     db.insert(
         "context_snapshots",
         map(

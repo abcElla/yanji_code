@@ -1,0 +1,94 @@
+package cn.yanji;
+
+import static cn.yanji.core.Data.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import cn.yanji.core.AppError;
+import cn.yanji.mapper.Repository;
+import cn.yanji.service.GovernanceService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+
+@SpringBootTest(
+    properties = {
+      "spring.datasource.url=jdbc:h2:mem:govtest;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+      "spring.sql.init.mode=always",
+      "spring.sql.init.schema-locations=classpath:schema-h2.sql",
+      "spring.task.scheduling.enabled=false"
+    })
+class GovernanceServiceTest {
+  @Autowired Repository db;
+  @Autowired GovernanceService governance;
+
+  @Test
+  void charterExemplarPreflightAdversarialAndRadarEndToEnd() {
+    String labId = uid();
+    String mentorId = uid();
+    String studentId = uid();
+    String thesisId = uid();
+
+    db.insert("labs", map("id", labId, "name", "智能系统课题组"));
+    db.insert("users", map("id", mentorId, "username", "m_" + mentorId.substring(0, 6), "password_hash", "x", "display_name", "王老师", "account_role", "mentor"));
+    db.insert("users", map("id", studentId, "username", "s_" + studentId.substring(0, 6), "password_hash", "x", "display_name", "李雨桐", "account_role", "student"));
+    db.insert("memberships", map("lab_id", labId, "user_id", mentorId, "role", "mentor"));
+    db.insert("memberships", map("lab_id", labId, "user_id", studentId, "role", "student"));
+    db.insert("mentorships", map("lab_id", labId, "mentor_id", mentorId, "student_id", studentId));
+    db.insert("theses", map("id", thesisId, "lab_id", labId, "student_id", studentId, "title", "食堂排队等待时间研究", "version", 1));
+
+    // 1. 导师可实时编辑锁定最新方向红线；学生试图编辑应被 403 拦截
+    assertThrows(AppError.class, () -> governance.upsertCharter(studentId, thesisId, map("focus_direction", "改方向")));
+    var ch = governance.upsertCharter(mentorId, thesisId, map(
+        "title", "王老师最新方向要求",
+        "focus_direction", "先定稿匿名观察表，再开展实地采样",
+        "red_lines", "严禁将预设模拟均值外推为全校真实排队拥堵结论"));
+    assertEquals(1, ch.get("version"));
+    assertEquals(true, ch.get("custom_locked"));
+
+    // 2. 导师与同实验室学生均可脱敏分享至实验室共享知识库，支持关键词与分类检索
+    var ex = governance.createExemplar(mentorId, map(
+        "lab_id", labId,
+        "category", "weekly_report",
+        "title", "优秀周报范例：先写数据边界再谈下一步",
+        "takeaway", "每次汇报先说明样本来源和限制，再列下周可验收动作。",
+        "excerpt", "学号2024123456 本周完成12条预设样本验证，明确非实地数据。"));
+    assertFalse(ex.get("excerpt").toString().contains("2024123456"));
+    var exStudent = governance.createExemplar(studentId, map(
+        "lab_id", labId,
+        "category", "career_experience",
+        "title", "大厂算法岗秋招面经与项目深挖复盘",
+        "takeaway", "面试官最看重实验消融与失败案例分析，提前准备量化对比表。",
+        "excerpt", "分享三面高频追问与简历写法建议。"));
+    assertTrue(exStudent.get("anonymous_source").toString().contains("同组分享"));
+    var exList = governance.listExemplars(studentId, labId);
+    assertEquals(2, list(exList.get("items")).size());
+    var searched = governance.listExemplars(studentId, labId, "秋招", "career_experience");
+    assertEquals(1, list(searched.get("items")).size());
+
+    // 3. 交稿前预审：越界表述触发 block 拦回；规范表述通过
+    var blocked = governance.preflightAudit(studentId, thesisId, map("draft_summary", "本实验已直接推广全校，证明真实效果显著优于真实食堂拥堵水平"));
+    assertEquals("revise_first", blocked.get("verdict"));
+    assertTrue(((Number) blocked.get("score")).intValue() < 75);
+
+    var clean = governance.preflightAudit(studentId, thesisId, map("draft_summary", "已按导师要求补充匿名观察表字段，并明确当前12条预设数据仅用于验证计算流程。"));
+    assertTrue(((Number) clean.get("score")).intValue() >= 80);
+
+    // 4. 模拟盲审/答辩拷问 + 模拟作答点评
+    var review = governance.adversarialReview(studentId, thesisId);
+    assertEquals(3, list(review.get("challenges")).size());
+    var eval = governance.evaluateDefenseAnswer(studentId, thesisId, map(
+        "answer", "当前12条数据属于模拟预设输入，我们已在方法局限中明确边界，下一步将请导师确认匿名观察表后开展实地采集。"));
+    assertTrue(((Number) eval.get("score")).intValue() >= 85);
+
+    // 5. 导师全组风险雷达与本周全组简报
+    var radar = governance.labRadar(mentorId);
+    assertEquals(1, list(radar.get("students")).size());
+    assertEquals(1, list(radar.get("meeting_agenda")).size());
+    var brief = governance.mentorWeeklyBrief(mentorId);
+    assertEquals(1, list(brief.get("students")).size());
+    assertTrue(brief.get("markdown_brief").toString().contains("李雨桐"));
+  }
+}

@@ -281,8 +281,7 @@ CREATE TABLE IF NOT EXISTS `weekly_reports` (
   `next_plan` clob NOT NULL,
   `help_needed` clob NOT NULL,
   `created_at` timestamp(6) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE (`student_id`,`week_start`)
+  PRIMARY KEY (`id`)
 );
 
 CREATE TABLE IF NOT EXISTS `weekly_report_revisions` (
@@ -629,3 +628,14 @@ CREATE TABLE IF NOT EXISTS research_followup_settings (
  id VARCHAR(36) PRIMARY KEY, enabled_since TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT INTO research_followup_settings(id) SELECT 'global' WHERE NOT EXISTS (SELECT 1 FROM research_followup_settings WHERE id='global');
+
+CREATE TABLE IF NOT EXISTS research_experiences (
+  id VARCHAR(36) PRIMARY KEY,
+  lab_id VARCHAR(36) NOT NULL,
+  student_id VARCHAR(36) NOT NULL,
+  recipient_id VARCHAR(36) NOT NULL,
+  payload JSON NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  version INT NOT NULL DEFAULT 1
+);

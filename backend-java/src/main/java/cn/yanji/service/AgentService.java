@@ -14,6 +14,7 @@ public class AgentService {
   final StageTaskService tasks;
   final RecordService records;
   final Contract contract;
+  final AlgorithmInsightsService insights;
 
   static List<Object> mergeReportItems(Object saved, Object suggested) {
     var merged = new ArrayList<Object>(list(saved));
@@ -31,11 +32,23 @@ public class AgentService {
       StageTaskService tasks,
       RecordService records,
       Contract contract) {
+    this(db, access, tasks, records, contract, new AlgorithmInsightsService(db));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public AgentService(
+      Repository db,
+      Access access,
+      StageTaskService tasks,
+      RecordService records,
+      Contract contract,
+      AlgorithmInsightsService insights) {
     this.db = db;
     this.access = access;
     this.tasks = tasks;
     this.records = records;
     this.contract = contract;
+    this.insights = insights;
   }
 
   public Map<String, Object> run(String actor, String id) {
@@ -79,6 +92,9 @@ public class AgentService {
   public Map<String, Object> detail(Map<String, Object> r) {
     var out = summary(r);
     out.putAll(pick(r, "result", "error"));
+    if (out.get("result") != null && insights != null) {
+      out.put("result", insights.enrichRunResult(r, out.get("result")));
+    }
     out.put(
         "proposal_ids",
         db.query("proposals", "WHERE run_id=?", r.get("id")).stream()
@@ -135,6 +151,13 @@ public class AgentService {
       } catch (java.time.format.DateTimeParseException | NullPointerException e) {
         throw new AppError(422, "VALIDATION_ERROR", "需要 week_start 日期");
       }
+    }
+    if (kind.equals("weekly_report") && input.get("report_id") != null) {
+      var report = records.record(actor, "weekly_reports", str(input, "report_id"), false);
+      require(eq(report.get("student_id"), student) && eq(report.get("lab_id"), lab)
+          && eq(report.get("week_start").toString(), input.get("week_start"))
+          && eq(report.get("status"), "draft"),
+          422, "VALIDATION_ERROR", "请选择当前学生、当前周的周报草稿");
     }
     if (kind.equals("research_qa"))
       require(
@@ -271,16 +294,8 @@ public class AgentService {
             422,
             "VALIDATION_ERROR",
             "无效的空版本基线");
-        require(
-            db.one(
-                    "weekly_reports",
-                    "WHERE student_id=? AND week_start=?",
-                    r.get("student_id"),
-                    payload.get("week_start"))
-                == null,
-            409,
-            "VERSION_CONFLICT",
-            "周报已创建");
+        require(obj(r.get("input")).get("report_id") == null,
+            422, "VALIDATION_ERROR", "更新周报需要指定草稿版本");
         checked.add(type + ":null");
         continue;
       }
@@ -311,13 +326,10 @@ public class AgentService {
           required.add("task:" + str(obj(raw), "task_id"));
       }
       case "weekly_report.draft" -> {
-        var report =
-            db.one(
-                "weekly_reports",
-                "WHERE student_id=? AND week_start=?",
-                r.get("student_id"),
-                payload.get("week_start"));
-        required.add("weekly_report:" + (report == null ? "null" : str(report, "id")));
+        String reportId = str(obj(r.get("input")), "report_id");
+        require(eq(payload.get("week_start"), obj(r.get("input")).get("week_start")),
+            422, "VALIDATION_ERROR", "周报日期与本次分析不一致");
+        required.add("weekly_report:" + (reportId == null ? "null" : reportId));
       }
       case "reading_note.draft" -> required.add("paper:" + str(payload, "paper_id"));
       case "mentor_feedback.draft" -> required.add("weekly_report:" + str(payload, "report_id"));
@@ -466,12 +478,8 @@ public class AgentService {
       }
       case "weekly_report.draft" -> {
         contract.validateNamed(payload, "ReportCreate");
-        var existing =
-            db.one(
-                "weekly_reports",
-                "WHERE student_id=? AND week_start=?",
-                student,
-                payload.get("week_start"));
+        String reportId = str(obj(r.get("input")), "report_id");
+        var existing = reportId == null ? null : db.get("weekly_reports", reportId);
         Map<String, Object> d;
         if (existing == null) d = records.create(actor, "weekly_reports", payload);
         else {
