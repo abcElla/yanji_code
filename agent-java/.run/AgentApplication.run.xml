@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="研迹 Agent" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="cn.yanji.agent.AgentApplication" />
+    <module name="yanji-agent" />
+    <option name="ALTERNATIVE_JRE_PATH" value="D:/Software/Android Studio/jbr" />
+    <option name="ALTERNATIVE_JRE_PATH_ENABLED" value="true" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <method v="2"><option name="Make" enabled="true" /></method>
+  </configuration>
+</component>
