@@ -71,7 +71,7 @@ void main() {
       ),
     ));
 
-    expect(find.text('SAGE-EVPI 主动澄清'), findsOneWidget);
+    expect(find.text('补充信息'), findsOneWidget);
     expect(find.textContaining('Jetson Orin'), findsOneWidget);
 
     await tester.tap(find.textContaining('Jetson Orin'));
@@ -125,7 +125,8 @@ void main() {
     expect(find.text('CiteGuard · 原文强支撑'), findsOneWidget);
   });
 
-  testWidgets('MemoryEvolutionSheetBody shows empty guide, toggles demo, and persists promotion',
+  testWidgets(
+      'MemoryEvolutionSheetBody shows empty guide, toggles demo, and persists promotion',
       (tester) async {
     resetSessionPromotedMemories();
     final items = collectMemoryEvolutionItems(const []);
@@ -158,7 +159,8 @@ void main() {
     expect(find.text('已确认长期规范'), findsOneWidget);
   });
 
-  testWidgets('ThesisFeedbackTrackerCard summarizes multi-revision feedback progress',
+  testWidgets(
+      'ThesisFeedbackTrackerCard summarizes multi-revision feedback progress',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: ResearchDesign.theme(),
@@ -182,13 +184,15 @@ void main() {
       ),
     ));
 
-    expect(find.text('稿件演进与导师意见落实进度'), findsOneWidget);
-    expect(find.text('已闭环 2/2 项'), findsOneWidget);
+    expect(find.text('修改进度'), findsOneWidget);
+    expect(find.text('已处理 2/2 项'), findsOneWidget);
     expect(find.text('第 2 稿 · 审阅已通过'), findsOneWidget);
     expect(find.text('第 1 稿意见 · 已在第 2 稿跟进'), findsOneWidget);
   });
 
-  test('collectMemoryEvolutionItems prioritizes backend memory_evolution payload', () {
+  test(
+      'collectMemoryEvolutionItems prioritizes backend memory_evolution payload',
+      () {
     final items = collectMemoryEvolutionItems([
       {
         'run': {

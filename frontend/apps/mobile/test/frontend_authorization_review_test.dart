@@ -108,7 +108,8 @@ void main() {
     pending.complete({'run_id': 'stale-run', 'status': 'queued'});
     await tester.pumpAndSettle();
     expect(find.text('迟到的旧运行'), findsNothing);
-    expect(find.text('尚未生成'), findsOneWidget);
+    expect(find.text('尚未生成'), findsNothing);
+    expect(find.byType(FilledButton), findsWidgets);
   });
   for (final status in [403, 404]) {
     testWidgets('thesis feedback $status clears the already opened draft',

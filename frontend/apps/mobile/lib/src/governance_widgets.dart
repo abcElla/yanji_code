@@ -44,7 +44,7 @@ class MentorLabRadarCard extends ConsumerWidget {
         border: Border.all(color: const Color(0xFFE3DCFF)),
         boxShadow: [
           BoxShadow(
-            color: ResearchDesign.purple.withValues(alpha: 0.06),
+            color: ResearchDesign.accent.withValues(alpha: 0.06),
             blurRadius: 14,
             offset: const Offset(0, 4),
           ),
@@ -55,7 +55,8 @@ class MentorLabRadarCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const ResearchIcon(Icons.radar_rounded, color: ResearchDesign.purple),
+              const ResearchIcon(Icons.radar_rounded,
+                  color: ResearchDesign.accent),
               const SizedBox(width: 10),
               const Expanded(
                 child: Column(
@@ -63,11 +64,13 @@ class MentorLabRadarCard extends ConsumerWidget {
                   children: [
                     Text(
                       '本组本周状态雷达',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                     Text(
                       '组会前 1 分钟看清卡点与待拍板事项',
-                      style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                      style:
+                          TextStyle(fontSize: 12, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
@@ -82,9 +85,8 @@ class MentorLabRadarCard extends ConsumerWidget {
           const SizedBox(height: 12),
           radar.when(
             data: (data) {
-              final summary = data['summary'] is Map
-                  ? data['summary'] as Map
-                  : const {};
+              final summary =
+                  data['summary'] is Map ? data['summary'] as Map : const {};
               final agenda = (data['meeting_agenda'] as List? ?? [])
                   .whereType<Map>()
                   .toList();
@@ -135,9 +137,11 @@ class MentorLabRadarCard extends ConsumerWidget {
                         onTap: () {
                           final sid = item['student_id']?.toString();
                           final sname = item['student_name']?.toString() ??
-                              (item['topic']?.toString().split('：').first ?? '该学生');
+                              (item['topic']?.toString().split('：').first ??
+                                  '该学生');
                           if (sid != null && sid.isNotEmpty) {
-                            ref.read(selectedStudentProvider.notifier).state = sid;
+                            ref.read(selectedStudentProvider.notifier).state =
+                                sid;
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text('已切换至 $sname 的研究视角，正在打开工作台'),
@@ -427,10 +431,9 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFF3F0FF), Color(0xFFFAF9FF)],
-        ),
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFF3F0FF), Color(0xFFFAF9FF)]),
         border: Border.all(color: const Color(0xFFD9CFFF)),
       ),
       child: Column(
@@ -439,7 +442,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
           Row(
             children: [
               const Icon(Icons.explore_outlined,
-                  color: ResearchDesign.purple, size: 20),
+                  color: ResearchDesign.accent, size: 20),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -448,10 +451,9 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: ResearchDesign.purple.withValues(alpha: 0.12),
+                  color: ResearchDesign.accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -459,7 +461,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: ResearchDesign.purple,
+                    color: ResearchDesign.accent,
                   ),
                 ),
               ),
@@ -693,7 +695,7 @@ class _ThesisGovernanceActionsCardState
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: ResearchDesign.purple,
+                  color: ResearchDesign.accent,
                 ),
               ),
               const SizedBox(height: 6),
@@ -829,7 +831,9 @@ class _AdversarialReviewBodyState
   Future<void> _createSuggestedTask(Map ch) async {
     final cid = ch['id'].toString();
     final title = ch['suggested_task_title']?.toString().trim() ?? '';
-    if (title.isEmpty || _addingTaskIds.contains(cid) || _addedTaskIds.contains(cid)) {
+    if (title.isEmpty ||
+        _addingTaskIds.contains(cid) ||
+        _addedTaskIds.contains(cid)) {
       return;
     }
     final session = ref.read(sessionProvider).valueOrNull;
@@ -917,16 +921,15 @@ class _AdversarialReviewBodyState
 
   @override
   Widget build(BuildContext context) {
-    final challenges = (data?['challenges'] as List? ?? [])
-        .whereType<Map>()
-        .toList();
+    final challenges =
+        (data?['challenges'] as List? ?? []).whereType<Map>().toList();
     return ListView(
       controller: widget.scrollController,
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
       children: [
         const Row(
           children: [
-            ResearchIcon(Icons.forum_outlined, color: ResearchDesign.purple),
+            ResearchIcon(Icons.forum_outlined, color: ResearchDesign.accent),
             SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1011,8 +1014,7 @@ class _ChallengeCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: badgeColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
@@ -1051,7 +1053,7 @@ class _ChallengeCard extends StatelessWidget {
             child: Text(
               '应答思路：${challenge['defense_tip'] ?? ''}',
               style: const TextStyle(
-                  fontSize: 12, color: ResearchDesign.purple, height: 1.45),
+                  fontSize: 12, color: ResearchDesign.accent, height: 1.45),
             ),
           ),
           const SizedBox(height: 10),
@@ -1079,9 +1081,7 @@ class _ChallengeCard extends StatelessWidget {
                     color: taskAdded ? ResearchDesign.teal : null,
                   ),
                   label: Text(
-                    taskAdded
-                        ? '已加入待办'
-                        : (addingTask ? '添加中…' : '漏洞转待办'),
+                    taskAdded ? '已加入待办' : (addingTask ? '添加中…' : '漏洞转待办'),
                   ),
                 ),
               FilledButton.tonal(
@@ -1291,7 +1291,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
         Row(
           children: [
             const ResearchIcon(Icons.auto_stories_outlined,
-                color: ResearchDesign.purple),
+                color: ResearchDesign.accent),
             const SizedBox(width: 12),
             const Expanded(
               child: Column(
@@ -1302,7 +1302,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    '沉淀好文资料、优秀周报、论文改稿与师兄师姐求职经验，组内一键检索复用',
+                    '搜索组内文献、周报、论文与求职经验',
                     style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
                   ),
                 ],
@@ -1421,7 +1421,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                         Text(
                           '${ex['anonymous_source'] ?? ''} · ${ex['curated_by_name'] ?? '同组'}',
                           style: const TextStyle(
-                              fontSize: 11.5, color: ResearchDesign.purple),
+                              fontSize: 11.5, color: ResearchDesign.accent),
                         ),
                         const SizedBox(height: 6),
                         Text(
@@ -1528,7 +1528,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
         Row(
           children: [
             const ResearchIcon(Icons.summarize_outlined,
-                color: ResearchDesign.purple),
+                color: ResearchDesign.accent),
             const SizedBox(width: 12),
             const Expanded(
               child: Column(
@@ -1539,7 +1539,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    '自动汇总每位学生上周遗留待办闭环情况与本周进展',
+                    '本周进展与上周待办完成情况',
                     style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
                   ),
                 ],
@@ -1562,9 +1562,9 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: _RadarPill(
-                        label: '遗留闭环率',
+                        label: '待办完成率',
                         count: '${ov['carryover_rate_pct'] ?? 0}%',
-                        color: ResearchDesign.purple,
+                        color: ResearchDesign.accent,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -1598,7 +1598,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                       }
                     },
                     icon: const Icon(Icons.copy_all_outlined, size: 18),
-                    label: const Text('一键复制全组简报'),
+                    label: const Text('复制全组简报'),
                   ),
                 const SizedBox(height: 14),
                 for (final s in students)
@@ -1630,7 +1630,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: ResearchDesign.purple
+                                color: ResearchDesign.accent
                                     .withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(999),
                               ),
@@ -1639,7 +1639,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                                 style: const TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
-                                    color: ResearchDesign.purple),
+                                    color: ResearchDesign.accent),
                               ),
                             ),
                           ],

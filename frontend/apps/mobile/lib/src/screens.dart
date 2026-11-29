@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
@@ -151,24 +152,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             children: [
                               const Align(
                                   alignment: Alignment.centerLeft,
-                                  child:
-                                      ResearchIcon(Icons.auto_stories_rounded)),
+                                  child: ResearchIcon(LucideIcons.bookOpen)),
                               const SizedBox(height: 18),
                               Text('欢迎回到研迹',
                                   style: Theme.of(context)
                                       .textTheme
                                       .headlineSmall),
-                              const SizedBox(height: 8),
-                              const Text('把任务、记录和导师反馈连成一条可追溯的科研路径。'),
-                              const SizedBox(height: 34),
+                              const SizedBox(height: 32),
                               TextField(
                                   controller: username,
+                                  autofillHints: const [AutofillHints.username],
+                                  textInputAction: TextInputAction.next,
                                   decoration: const InputDecoration(
                                       labelText: '账号',
                                       prefixIcon: Icon(Icons.person_outline))),
                               const SizedBox(height: 14),
                               TextField(
                                   controller: password,
+                                  autofillHints: const [AutofillHints.password],
+                                  textInputAction: TextInputAction.done,
                                   obscureText: true,
                                   onSubmitted: (_) => login(),
                                   decoration: const InputDecoration(
@@ -353,12 +355,12 @@ class OverviewScreen extends ConsumerWidget {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      Text(mentor ? '导师移动工作台' : '学生移动工作台',
-                          style: const TextStyle(
-                              color: ResearchDesign.purple,
-                              fontSize: 12,
+                      const Text('研迹',
+                          style: TextStyle(
+                              color: ResearchDesign.accent,
+                              fontSize: 14,
                               fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 8),
                       Text('你好，${session?.name ?? ''}',
                           style: const TextStyle(
                               fontSize: 21, fontWeight: FontWeight.w700)),
@@ -366,7 +368,7 @@ class OverviewScreen extends ConsumerWidget {
                 IconButton(
                     tooltip: '消息',
                     onPressed: () => messages(context),
-                    icon: const Icon(Icons.notifications_none, size: 23)),
+                    icon: const Icon(LucideIcons.bell, size: 21)),
                 Container(
                     width: 38,
                     height: 38,
@@ -376,116 +378,52 @@ class OverviewScreen extends ConsumerWidget {
                         borderRadius: BorderRadius.circular(13)),
                     child: Text(session?.name.characters.firstOrNull ?? '研',
                         style: const TextStyle(
-                            color: ResearchDesign.purple,
+                            color: ResearchDesign.accent,
                             fontSize: 18,
                             fontWeight: FontWeight.w600))),
               ]),
               const SizedBox(height: 18),
               Container(
-                  key: const ValueKey('overview-brand'),
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(20),
-                      gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFF191D3D),
-                            Color(0xFF3D397A),
-                            Color(0xFF7560E5)
-                          ]),
-                      boxShadow: [
-                        BoxShadow(
-                            color: ResearchDesign.purple.withValues(alpha: .12),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6))
-                      ]),
-                  child: Stack(children: [
-                    Positioned(
-                        right: -30,
-                        top: -35,
-                        child: Container(
-                            width: 180,
-                            height: 180,
-                            decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                    color: Colors.white.withValues(alpha: .13),
-                                    width: 1)))),
-                    Positioned(
-                        right: -5,
-                        top: -10,
-                        child: Container(
-                            width: 130,
-                            height: 130,
-                            decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                    color: Colors.white.withValues(alpha: .12),
-                                    width: 1)))),
-                    Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Text('科研协同工作台',
-                                  style: TextStyle(
-                                      color: Color(0xFFBBAFFF),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 6),
-                              const Text('研迹',
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 2)),
-                              const SizedBox(height: 6),
-                              Text(
-                                  mentor
-                                      ? '把论文、周报、进度与文献连在一起。\n留出更多时间，陪学生理清下一步。'
-                                      : '让每一步研究，有记录、有依据。\n把任务、材料与导师反馈连成科研路径。',
-                                  style: const TextStyle(
-                                      color: Color(0xFFEEEBFF),
-                                      fontSize: 13,
-                                      height: 1.6)),
-                              const SizedBox(height: 14),
-                              dashboard.when(
-                                  data: (d) {
-                                    final c = d['counters'] is Map
-                                        ? d['counters'] as Map
-                                        : const {};
-                                    return Wrap(
-                                        spacing: 18,
-                                        runSpacing: 8,
-                                        children: [
-                                          _HeroMetric(
-                                              mentor ? '绑定学生' : '任务总数',
-                                              _counter(
-                                                  c,
-                                                  mentor
-                                                      ? 'students_total'
-                                                      : 'tasks_total')),
-                                          _HeroMetric(
-                                              mentor ? '任务总数' : '已完成',
-                                              _counter(
-                                                  c,
-                                                  mentor
-                                                      ? 'tasks_total'
-                                                      : 'tasks_completed')),
-                                          _HeroMetric('逾期任务',
-                                              _counter(c, 'tasks_overdue')),
-                                        ]);
-                                  },
-                                  loading: () => const Text('正在读取科研概况…',
-                                      style: TextStyle(
-                                          color: Colors.white70, fontSize: 12)),
-                                  error: (e, _) => const Text('概况暂时无法加载，下拉重试',
-                                      style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12))),
-                            ])),
-                  ])),
+                key: const ValueKey('overview-brand'),
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF191D3D),
+                          Color(0xFF3D397A),
+                          Color(0xFF7560E5)
+                        ]),
+                    borderRadius: ResearchDesign.radius),
+                child: dashboard.when(
+                  data: (d) {
+                    final c =
+                        d['counters'] is Map ? d['counters'] as Map : const {};
+                    return Row(children: [
+                      Expanded(
+                          child: _HeroMetric(
+                              mentor ? '学生' : '任务',
+                              _counter(c,
+                                  mentor ? 'students_total' : 'tasks_total'))),
+                      const SizedBox(width: 16),
+                      Expanded(
+                          child: _HeroMetric(
+                              mentor ? '任务' : '已完成',
+                              _counter(c,
+                                  mentor ? 'tasks_total' : 'tasks_completed'))),
+                      const SizedBox(width: 16),
+                      Expanded(
+                          child:
+                              _HeroMetric('已逾期', _counter(c, 'tasks_overdue'))),
+                    ]);
+                  },
+                  loading: () => const LinearProgressIndicator(
+                      color: Colors.white70, backgroundColor: Colors.white24),
+                  error: (e, _) => const Text('概况加载失败，下拉重试',
+                      style: TextStyle(color: Colors.white70)),
+                ),
+              ),
               const SizedBox(height: 14),
               if (enabled) ...[
                 if (mentor) const MentorLabRadarCard(),
@@ -499,7 +437,6 @@ class OverviewScreen extends ConsumerWidget {
                   final archiveCount = counters['theses_total'];
                   final reportCount = counters['reports_submitted'] ??
                       counters['weekly_reports_submitted'];
-                  final overdue = counters['tasks_overdue'];
                   final readyCount = counters['papers_ready'] is num
                       ? counters['papers_ready']
                       : papers.valueOrNull
@@ -516,11 +453,10 @@ class OverviewScreen extends ConsumerWidget {
                                   value: archiveCount is num
                                       ? '$archiveCount 份档案'
                                       : '查看档案',
-                                  detail: '稿件与修改意见',
-                                  icon: Icons.article_outlined,
-                                  color: ResearchDesign.purple,
+                                  icon: LucideIcons.fileText,
+                                  color: ResearchDesign.accent,
                                   onTap: () => context.push('/theses'))),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Expanded(
                               child: OverviewEntry(
                                   key: const ValueKey('overview-reports'),
@@ -530,8 +466,7 @@ class OverviewScreen extends ConsumerWidget {
                                       : dashboard.isLoading
                                           ? '加载中'
                                           : '查看周报',
-                                  detail: '记录进展与困难',
-                                  icon: Icons.description_outlined,
+                                  icon: LucideIcons.notebookPen,
                                   color: ResearchDesign.blue,
                                   onTap: () =>
                                       context.go('/work?tab=reports'))),
@@ -543,13 +478,11 @@ class OverviewScreen extends ConsumerWidget {
                               child: OverviewEntry(
                                   key: const ValueKey('overview-progress'),
                                   title: '科研进度',
-                                  value:
-                                      overdue is num ? '$overdue 项逾期' : '查看阶段',
-                                  detail: '阶段目标与任务',
-                                  icon: Icons.flag_outlined,
+                                  value: '查看阶段',
+                                  icon: LucideIcons.flag,
                                   color: ResearchDesign.orange,
                                   onTap: () => context.push('/progress'))),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Expanded(
                               child: OverviewEntry(
                                   key: const ValueKey('overview-library'),
@@ -559,8 +492,7 @@ class OverviewScreen extends ConsumerWidget {
                                       : papers.isLoading
                                           ? '加载中'
                                           : '查看资料',
-                                  detail: '导读与阅读笔记',
-                                  icon: Icons.menu_book_outlined,
+                                  icon: LucideIcons.bookOpen,
                                   color: ResearchDesign.teal,
                                   onTap: () => context.go('/library'))),
                         ]),
@@ -601,42 +533,21 @@ class OverviewScreen extends ConsumerWidget {
                                     }))),
                 const SizedBox(height: 12),
                 if (mentor)
-                  RemoteView(
-                      value: ref.watch(studentsProvider),
-                      retry: () => ref.invalidate(studentsProvider),
-                      builder: (rows) => DropdownButtonFormField<String>(
-                          key: ValueKey(ref.watch(selectedStudentProvider)),
-                          initialValue: rows.any((s) =>
-                                  s['id'] == ref.watch(selectedStudentProvider))
-                              ? ref.watch(selectedStudentProvider)
-                              : null,
-                          isExpanded: true,
-                          decoration:
-                              const InputDecoration(labelText: '选择学生开始指导'),
-                          items: rows
-                              .map((s) => DropdownMenuItem(
-                                  value: s['id'].toString(),
-                                  child: Text(_text(s['display_name']))))
-                              .toList(),
-                          onChanged: (v) => ref
-                              .read(selectedStudentProvider.notifier)
-                              .state = v)),
-                if (mentor)
                   const AiActionPanel(
-                      title: 'AI 风险简报',
+                      title: '风险简报',
                       kind: 'risk_brief',
-                      description: '汇总这位学生的任务、周报和材料，检查未来 7 天需要优先指导的问题。',
+                      description: '',
                       action: '生成风险简报'),
                 if (!mentor)
                   const AiActionPanel(
-                      title: 'AI 本周周报',
+                      title: '本周周报',
                       kind: 'weekly_report',
-                      description: '从已确认的记录提炼事实，核对依据后创建草稿。',
+                      description: '',
                       action: '生成本周周报'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   TextButton.icon(
                       onPressed: () => context.push('/assistant'),
-                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      icon: const Icon(LucideIcons.messageCircle, size: 18),
                       label: const Text('科研下一步')),
                   TextButton.icon(
                       onPressed: () => context.push('/agent-runs'),
@@ -652,7 +563,7 @@ class OverviewScreen extends ConsumerWidget {
   }
 
   String _counter(Map counters, String key) =>
-      counters[key] is num ? counters[key].toString() : '待完善';
+      counters[key] is num ? counters[key].toString() : '—';
 }
 
 class _HeroMetric extends StatelessWidget {
@@ -662,12 +573,10 @@ class _HeroMetric extends StatelessWidget {
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(value,
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w700)),
+            style: ResearchDesign.metricStyle.copyWith(color: Colors.white)),
+        const SizedBox(height: 8),
         Text(label,
-            style: const TextStyle(color: Color(0xFFDBD5FC), fontSize: 11)),
+            style: const TextStyle(color: Color(0xFFDBD5FC), fontSize: 12)),
       ]);
 }
 
@@ -675,22 +584,21 @@ class OverviewEntry extends StatelessWidget {
   const OverviewEntry(
       {required this.title,
       required this.value,
-      required this.detail,
       required this.icon,
       required this.color,
       required this.onTap,
       super.key});
-  final String title, value, detail;
+  final String title, value;
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => Card(
       child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: ResearchDesign.radius,
           onTap: onTap,
           child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(16),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -700,13 +608,13 @@ class OverviewEntry extends StatelessWidget {
                           height: 28,
                           decoration: BoxDecoration(
                               color: color.withValues(alpha: .12),
-                              borderRadius: BorderRadius.circular(9)),
+                              borderRadius: BorderRadius.circular(6)),
                           child: Icon(icon, color: color, size: 17)),
                       const SizedBox(width: 8),
                       Expanded(
                           child: Text(title,
                               style: const TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w600))),
+                                  fontSize: 14, fontWeight: FontWeight.w600))),
                       Icon(Icons.chevron_right_rounded,
                           size: 16, color: color.withValues(alpha: .65)),
                     ]),
@@ -714,9 +622,6 @@ class OverviewEntry extends StatelessWidget {
                     Text(value,
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.w700)),
-                    Text(detail,
-                        style: const TextStyle(
-                            fontSize: 11, color: ResearchDesign.muted)),
                   ]))));
 }
 
@@ -841,8 +746,7 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                     inProgress: rows
                         .where((t) => t.status == TaskStatus.inProgress)
                         .length,
-                    todo:
-                        rows.where((t) => t.status == TaskStatus.todo).length,
+                    todo: rows.where((t) => t.status == TaskStatus.todo).length,
                     submitted: rows
                         .where((t) => t.status == TaskStatus.submitted)
                         .length,
@@ -1079,7 +983,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       leading: const ResearchIcon(Icons.article_outlined,
                           color: ResearchDesign.blue),
                       title: const Text('论文档案'),
-                      subtitle: const Text('发布修订稿、查看导师反馈和历史版本'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => context.push('/theses'))),
               const SizedBox(height: 18),
@@ -1189,8 +1092,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                                             context
                                                                 .push('/agent');
                                                           },
-                                                    icon: const Icon(
-                                                        Icons.auto_awesome),
+                                                    icon: const Icon(LucideIcons
+                                                        .messageCircle),
                                                     label:
                                                         const Text('AI 导读'))),
                                           ],
@@ -1234,7 +1137,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             child: ListTile(
                 leading: const Icon(Icons.school_outlined),
                 title: const Text('科研指导'),
-                subtitle: const Text('整理指导经验和阶段要求'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/guidance'))),
       if (session != null &&
@@ -1254,7 +1156,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               leading: const ResearchIcon(Icons.article_outlined,
                   color: ResearchDesign.blue),
               title: const Text('论文档案'),
-              subtitle: const Text('上传稿件与查看修改意见'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('/theses'))),
       OutlinedButton(
@@ -1404,7 +1305,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                       : Icons.task_alt,
                                   color: task.type == '实验'
                                       ? ResearchDesign.blue
-                                      : ResearchDesign.purple,
+                                      : ResearchDesign.accent,
                                   child: Wrap(
                                       spacing: 10,
                                       runSpacing: 8,
@@ -1416,7 +1317,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                       ])),
                               ResearchPanel(
                                   title: '任务目标',
-                                  icon: Icons.flag_outlined,
+                                  icon: LucideIcons.flag,
                                   color: ResearchDesign.blue,
                                   child: Text(task.description.isEmpty
                                       ? '暂未填写目标，可向导师确认要求。'
@@ -1686,7 +1587,7 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
       'done_items': ResearchDesign.blue,
       'issues': ResearchDesign.orange,
       'next_plan': ResearchDesign.teal,
-      'help_needed': ResearchDesign.purple
+      'help_needed': ResearchDesign.accent
     };
     return Scaffold(
         appBar: AppBar(title: const Text('周报')),
@@ -1722,7 +1623,7 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                         .contains(r['status']),
                                 description: mentor
                                     ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
-                                    : '汇总本周已确认的实验、笔记与任务进展，核对后一键生成周报草稿。',
+                                    : '根据本周已确认记录生成草稿。',
                                 action: mentor ? '分析指导重点' : '生成本周草稿'),
                             for (final section in sections.entries)
                               ResearchPanel(

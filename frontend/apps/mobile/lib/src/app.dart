@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,7 +16,7 @@ import 'theses.dart';
 import 'paper_reader.dart';
 import 'research_followups.dart';
 
-const _violet = Color(0xFF6C4CF1);
+const _accent = ResearchDesign.accent;
 
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
@@ -122,34 +123,55 @@ class AppShell extends ConsumerWidget {
     final location = GoRouterState.of(context).uri.path;
     const paths = ['/overview', '/work', '/library', '/ai-mentor', '/profile'];
     final index = paths.indexOf(location).clamp(0, 4).toInt();
+    const labels = ['总览', '工作', '资料', 'AI助教', '我的'];
+    const icons = [
+      LucideIcons.layoutDashboard,
+      LucideIcons.listTodo,
+      LucideIcons.bookOpen,
+      LucideIcons.messageCircle,
+      LucideIcons.userRound
+    ];
+    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final content = SafeArea(
+        child: Center(
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1040),
+                child: child)));
     return Scaffold(
-      body: SafeArea(child: child),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (value) => context.go(paths[value]),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.space_dashboard_outlined),
-              selectedIcon: Icon(Icons.space_dashboard),
-              label: '总览'),
-          NavigationDestination(
-              icon: Icon(Icons.checklist_outlined),
-              selectedIcon: Icon(Icons.checklist),
-              label: '工作'),
-          NavigationDestination(
-              icon: Icon(Icons.library_books_outlined),
-              selectedIcon: Icon(Icons.library_books),
-              label: '资料'),
-          NavigationDestination(
-              icon: Icon(Icons.auto_awesome_outlined),
-              selectedIcon: Icon(Icons.auto_awesome),
-              label: 'AI助教'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: '我的'),
-        ],
-      ),
+      body: wide
+          ? Row(children: [
+              SafeArea(
+                  child: NavigationRail(
+                extended: MediaQuery.sizeOf(context).width >= 1200,
+                minExtendedWidth: 208,
+                selectedIndex: index,
+                onDestinationSelected: (value) => context.go(paths[value]),
+                destinations: [
+                  for (var i = 0; i < labels.length; i++)
+                    NavigationRailDestination(
+                        icon: Icon(icons[i]), label: Text(labels[i]))
+                ],
+              )),
+              const VerticalDivider(width: 1),
+              Expanded(child: content),
+            ])
+          : content,
+      bottomNavigationBar: wide
+          ? null
+          : DecoratedBox(
+              decoration: const BoxDecoration(
+                  border:
+                      Border(top: BorderSide(color: ResearchDesign.border))),
+              child: NavigationBar(
+                selectedIndex: index,
+                animationDuration: const Duration(milliseconds: 160),
+                onDestinationSelected: (value) => context.go(paths[value]),
+                destinations: [
+                  for (var i = 0; i < labels.length; i++)
+                    NavigationDestination(
+                        icon: Icon(icons[i]), label: labels[i])
+                ],
+              )),
     );
   }
 }
@@ -167,5 +189,5 @@ Color statusColor(TaskStatus status) => switch (status) {
       TaskStatus.completed => const Color(0xFF168568),
       TaskStatus.blocked => const Color(0xFFD45A3A),
       TaskStatus.submitted => const Color(0xFFBE7A12),
-      _ => _violet,
+      _ => _accent,
     };

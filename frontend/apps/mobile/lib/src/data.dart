@@ -7,7 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'models.dart';
 
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL',
-    defaultValue: 'http://192.168.8.230:8000');
+    defaultValue: 'http://10.0.2.2:8000');
 final apiClientProvider = Provider<ApiClient>((ref) {
   final api = ApiClient(apiBaseUrl);
   api.onSessionExpired = () {

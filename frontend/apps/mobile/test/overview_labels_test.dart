@@ -173,7 +173,7 @@ void main() {
             home: const Scaffold(body: OverviewScreen()))));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('任务总数'), findsOneWidget);
+    expect(find.text('任务'), findsOneWidget);
   });
   testWidgets('overview translates real risk and notification types',
       (tester) async {

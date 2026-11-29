@@ -141,7 +141,7 @@ class StatusPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
           color: color.withValues(alpha: .10),
-          borderRadius: BorderRadius.circular(99)),
+          borderRadius: BorderRadius.circular(6)),
       child: Text(statusLabel(status),
           style: TextStyle(
               color: color, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -157,10 +157,10 @@ class TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: ResearchDesign.radius,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
@@ -178,7 +178,7 @@ class TaskCard extends StatelessWidget {
                             ? ResearchDesign.blue
                             : task.type == '阅读'
                                 ? ResearchDesign.teal
-                                : ResearchDesign.purple),
+                                : ResearchDesign.accent),
                 const SizedBox(width: 12),
                 Expanded(
                     child: Text(task.title,
@@ -220,11 +220,11 @@ class EvidenceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const Icon(Icons.link_rounded, color: Color(0xFF6C4CF1)),
+              const Icon(Icons.link_rounded, color: Color(0xFF5740F7)),
               const SizedBox(width: 8),
               Expanded(
                   child: Text(evidence.title,

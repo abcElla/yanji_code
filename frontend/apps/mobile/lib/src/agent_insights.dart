@@ -171,7 +171,7 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
         detail: feedback.isNotEmpty
             ? '优先锁定当前稿次导师要求，过滤过时或跨范围历史偏置。'
             : '已按有效稿次与适用范围筛选历史记忆，无冲突覆盖。',
-        color: ResearchDesign.purple,
+        color: ResearchDesign.accent,
         icon: Icons.hub_outlined,
       ),
       _TraceNodeData(
@@ -185,7 +185,8 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
       ),
       _TraceNodeData(
         title: 'DAG 任务拓扑约束求解',
-        badge: steps.isNotEmpty ? '${steps.length} 节点 · $depEdges 依赖' : '前置约束校验通过',
+        badge:
+            steps.isNotEmpty ? '${steps.length} 节点 · $depEdges 依赖' : '前置约束校验通过',
         detail: steps.isNotEmpty
             ? '已完成有向无环图（DAG）前置校验，避免重复安排已完成任务。'
             : '当前以文字指导为主，未检测到循环或冲突任务依赖。',
@@ -231,13 +232,13 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
                     width: 24,
                     height: 24,
                     decoration: BoxDecoration(
-                      color: ResearchDesign.purple.withValues(alpha: 0.14),
+                      color: ResearchDesign.accent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: const Icon(
                       Icons.psychology_alt_outlined,
                       size: 15,
-                      color: ResearchDesign.purple,
+                      color: ResearchDesign.accent,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -249,7 +250,7 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: ResearchDesign.purple,
+                        color: ResearchDesign.accent,
                       ),
                     ),
                   ),
@@ -257,7 +258,7 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
                   Icon(
                     _expanded ? Icons.expand_less : Icons.expand_more,
                     size: 18,
-                    color: ResearchDesign.purple,
+                    color: ResearchDesign.accent,
                   ),
                 ],
               ),
@@ -453,10 +454,10 @@ class ProactiveClarificationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final options = deriveQuickOptions(missingInputs, explicitOptions);
     if (options.isEmpty) return const SizedBox.shrink();
-    final prompt = (clarificationPrompt != null &&
-            clarificationPrompt!.trim().isNotEmpty)
-        ? clarificationPrompt!.trim()
-        : '检测到以下关键信息尚不明确，点选一项即可补齐槽位并继续精准规划：';
+    final prompt =
+        (clarificationPrompt != null && clarificationPrompt!.trim().isNotEmpty)
+            ? clarificationPrompt!.trim()
+            : '请补充以下信息，或选择一个回答继续。';
     return Container(
       key: const ValueKey('sage-clarification-card'),
       margin: const EdgeInsets.only(top: 10),
@@ -464,10 +465,9 @@ class ProactiveClarificationCard extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFFF8EE), Color(0xFFF9F6FF)],
-        ),
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFF8EE), Color(0xFFF9F6FF)]),
         border: Border.all(color: const Color(0xFFF2D3A4)),
       ),
       child: Column(
@@ -484,26 +484,11 @@ class ProactiveClarificationCard extends StatelessWidget {
                 color: ResearchDesign.orange,
               ),
               const Text(
-                'SAGE-EVPI 主动澄清',
+                '补充信息',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: ResearchDesign.ink,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: ResearchDesign.orange.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: const Text(
-                  '高信息增益追问',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFB36212),
-                  ),
                 ),
               ),
             ],
@@ -520,7 +505,7 @@ class ProactiveClarificationCard extends StatelessWidget {
           if (missingInputs.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
-              '待补槽位：${missingInputs.take(3).map(stripTechnicalIds).join(' · ')}',
+              '待补充：${missingInputs.take(3).map(stripTechnicalIds).join(' · ')}',
               style: const TextStyle(
                 fontSize: 12,
                 color: ResearchDesign.muted,
@@ -537,10 +522,10 @@ class ProactiveClarificationCard extends StatelessWidget {
                   avatar: const Icon(
                     Icons.touch_app_outlined,
                     size: 15,
-                    color: ResearchDesign.purple,
+                    color: ResearchDesign.accent,
                   ),
                   backgroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFFDCD5FF)),
+                  side: const BorderSide(color: Color(0xFFE1DAFF)),
                   label: Text(
                     option,
                     style: const TextStyle(
@@ -642,7 +627,7 @@ class _DagStepTile extends StatelessWidget {
         : 'S${index + 1}';
     final isExisting = step['task_mode'] == 'existing';
     final deps = stringRows(step['depends_on']);
-    final accent = isExisting ? ResearchDesign.blue : ResearchDesign.purple;
+    final accent = isExisting ? ResearchDesign.blue : ResearchDesign.accent;
     final title = displayValue(step['title']).trim().isEmpty
         ? '未命名步骤'
         : displayValue(step['title']).trim();
@@ -902,7 +887,9 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
   Widget build(BuildContext context) {
     final isEmptyReal = widget.items.isEmpty;
     final activeItems = isEmptyReal
-        ? (_showDemoSamples ? kMemoryEvolutionDemoSamples : const <MemoryEvolutionItem>[])
+        ? (_showDemoSamples
+            ? kMemoryEvolutionDemoSamples
+            : const <MemoryEvolutionItem>[])
         : widget.items;
 
     final activeCount =
@@ -924,7 +911,8 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
       children: [
         Row(
           children: [
-            const ResearchIcon(Icons.hub_outlined, color: ResearchDesign.purple),
+            const ResearchIcon(Icons.hub_outlined,
+                color: ResearchDesign.accent),
             const SizedBox(width: 12),
             const Expanded(
               child: Column(
@@ -1042,7 +1030,7 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
                 child: _MemoryStatBox(
                   label: '归纳规范',
                   count: consolidatedCount,
-                  color: ResearchDesign.purple,
+                  color: ResearchDesign.accent,
                 ),
               ),
             ],
@@ -1162,7 +1150,7 @@ class _MemoryEvolutionCard extends StatelessWidget {
         ),
       MemoryNodeStatus.consolidated => (
           promoted ? '已确认长期规范' : 'Consolidated · 归纳候选',
-          promoted ? ResearchDesign.teal : ResearchDesign.purple,
+          promoted ? ResearchDesign.teal : ResearchDesign.accent,
           promoted ? Icons.verified_outlined : Icons.auto_awesome_outlined,
         ),
     };
@@ -1240,7 +1228,7 @@ class _MemoryEvolutionCard extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 12,
                     height: 1.45,
-                    color: ResearchDesign.purple,
+                    color: ResearchDesign.accent,
                   ),
                 ),
               ),
@@ -1262,7 +1250,6 @@ class _MemoryEvolutionCard extends StatelessWidget {
     );
   }
 }
-
 
 /// 论文详情页：导师修改意见逐版落实状态追踪卡
 class ThesisFeedbackTrackerCard extends StatelessWidget {
@@ -1287,7 +1274,11 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
       final fbList = objectRows(rev['feedback']);
       if (fbList.isEmpty) {
         if (revNum == latestNumber) {
-          badges.add(('第 $revNum 稿 · 待导师审阅', ResearchDesign.blue, Icons.hourglass_top_rounded));
+          badges.add((
+            '第 $revNum 稿 · 待导师审阅',
+            ResearchDesign.blue,
+            Icons.hourglass_top_rounded
+          ));
         }
         continue;
       }
@@ -1295,12 +1286,16 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
       final allAccepted = fbList.every((f) => f['decision'] == 'accepted');
       if (allAccepted) {
         addressedOrAccepted += fbList.length;
-        badges.add(('第 $revNum 稿 · 审阅已通过', ResearchDesign.teal, Icons.verified_outlined));
+        badges.add((
+          '第 $revNum 稿 · 审阅已通过',
+          ResearchDesign.teal,
+          Icons.verified_outlined
+        ));
       } else if (revNum < latestNumber) {
         addressedOrAccepted += fbList.length;
         badges.add((
           '第 $revNum 稿意见 · 已在第 $latestNumber 稿跟进',
-          ResearchDesign.purple,
+          ResearchDesign.accent,
           Icons.published_with_changes_rounded,
         ));
       } else {
@@ -1323,8 +1318,7 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
-          colors: [Color(0xFFF5F3FF), Color(0xFFFCFBFF)],
-        ),
+            colors: [Color(0xFFF5F3FF), Color(0xFFFCFBFF)]),
         border: Border.all(color: const Color(0xFFE1DAFF)),
       ),
       child: Column(
@@ -1333,22 +1327,22 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
           Row(
             children: [
               const Icon(Icons.track_changes_rounded,
-                  size: 18, color: ResearchDesign.purple),
+                  size: 18, color: ResearchDesign.accent),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  '稿件演进与导师意见落实进度',
+                  '修改进度',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
               ),
               Text(
                 totalFeedback == 0
                     ? '共 ${revisions.length} 稿'
-                    : '已闭环 $addressedOrAccepted/$totalFeedback 项',
+                    : '已处理 $addressedOrAccepted/$totalFeedback 项',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: ResearchDesign.purple,
+                  color: ResearchDesign.accent,
                 ),
               ),
             ],
@@ -1359,9 +1353,9 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 7,
-              backgroundColor: const Color(0xFFE6E1FF),
+              backgroundColor: const Color(0xFFE1DAFF),
               valueColor:
-                  const AlwaysStoppedAnimation<Color>(ResearchDesign.purple),
+                  const AlwaysStoppedAnimation<Color>(ResearchDesign.accent),
             ),
           ),
           if (badges.isNotEmpty) ...[
@@ -1435,7 +1429,7 @@ class WorkPulseSummaryStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _PulseCell('进行中', inProgress, ResearchDesign.purple),
+          _PulseCell('进行中', inProgress, ResearchDesign.accent),
           _PulseCell('待开始', todo, ResearchDesign.blue),
           _PulseCell('待验收', submitted, ResearchDesign.orange),
           _PulseCell('已完成', completed, ResearchDesign.teal),

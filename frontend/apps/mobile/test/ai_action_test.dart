@@ -99,7 +99,8 @@ void main() {
           child: MaterialApp.router(routerConfig: router)));
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
-      expect(find.text('尚未生成'), findsOneWidget);
+      expect(find.text('尚未生成'), findsNothing);
+      expect(find.byType(FilledButton), findsWidgets);
       await tapText(tester, '开始分析');
       expect(writes.single.path, '/agent-runs');
       expect(writes.single.data['subject'], {

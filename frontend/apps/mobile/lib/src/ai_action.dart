@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'data.dart';
@@ -186,44 +187,61 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE1DAFF)),
             gradient: const LinearGradient(
-                colors: [Color(0xFFF0EDFF), Color(0xFFFCFBFF)])),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            const ResearchIcon(Icons.auto_awesome),
-            const SizedBox(width: 12),
-            Expanded(
-                child: Text(widget.title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)))
-          ]),
-          const SizedBox(height: 10),
-          Text(status,
-              style: const TextStyle(
-                  color: ResearchDesign.purple, fontWeight: FontWeight.w600)),
-          Text(widget.description),
-          if (scope() == null) const Text('请先选择已绑定的学生。'),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: ResearchDesign.red)),
-          if (busy) const LinearProgressIndicator(),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            TextButton.icon(
-                onPressed: enabled ? () => launch() : null,
-                icon: const Icon(Icons.auto_awesome, size: 18),
-                label: Text(runId == null ? widget.action : '重新分析')),
-            if (runId != null)
-              TextButton(
-                  onPressed: enabled ? () => launch(existing: true) : null,
-                  child: const Text('查看分析与待确认建议'))
-          ]),
-          if (result != null)
-            ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('展开分析结果与依据'),
-                children: [AgentResultCards(result)]),
-        ]));
+                colors: [Color(0xFFF0EDFF), Color(0xFFFCFBFF)]),
+            borderRadius: ResearchDesign.radius,
+            border: Border.all(color: const Color(0xFFE1DAFF))),
+        child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    const Icon(LucideIcons.notebookPen,
+                        size: 20, color: ResearchDesign.accent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Text(widget.title,
+                            style: const TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700)))
+                  ]),
+                  if (run != null || busy || error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(status,
+                        style: const TextStyle(color: ResearchDesign.muted)),
+                  ],
+                  if (widget.description.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(widget.description,
+                        style: const TextStyle(color: ResearchDesign.muted)),
+                  ],
+                  const SizedBox(height: 12),
+                  if (scope() == null) const Text('请先选择已绑定的学生。'),
+                  if (error != null)
+                    Text(error!,
+                        style: const TextStyle(color: ResearchDesign.red)),
+                  if (busy) const LinearProgressIndicator(),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    FilledButton.icon(
+                        onPressed: enabled ? () => launch() : null,
+                        icon: busy
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(LucideIcons.arrowRight, size: 16),
+                        label: Text(runId == null ? widget.action : '重新分析')),
+                    if (runId != null)
+                      TextButton(
+                          onPressed:
+                              enabled ? () => launch(existing: true) : null,
+                          child: const Text('查看分析与待确认建议'))
+                  ]),
+                  if (result != null)
+                    ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('展开分析结果与依据'),
+                        children: [AgentResultCards(result)]),
+                ])));
   }
 }

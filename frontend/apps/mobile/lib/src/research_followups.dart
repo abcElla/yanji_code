@@ -153,31 +153,30 @@ class ResearchPlanPanel extends ConsumerWidget {
       (s) => s['status'] == 'active',
     );
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: ResearchDesign.radius,
         border: Border.all(color: const Color(0xFFE1DAFF)),
         gradient: const LinearGradient(
-          colors: [Color(0xFFF0EBFF), Color(0xFFFCFBFF)],
-        ),
+            colors: [Color(0xFFF0EBFF), Color(0xFFFCFBFF)]),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome, color: ResearchDesign.purple),
+              const Icon(Icons.route_outlined, color: ResearchDesign.accent),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  'AI 当前推进计划',
+                  '当前计划',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                 ),
               ),
               if (updating)
                 const Text(
                   '更新中',
-                  style: TextStyle(color: ResearchDesign.purple, fontSize: 12),
+                  style: TextStyle(color: ResearchDesign.accent, fontSize: 12),
                 ),
             ],
           ),
@@ -215,7 +214,7 @@ class ResearchPlanPanel extends ConsumerWidget {
                     const Icon(
                       Icons.arrow_circle_right_outlined,
                       size: 18,
-                      color: ResearchDesign.purple,
+                      color: ResearchDesign.accent,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -259,8 +258,8 @@ class ResearchPlanPanel extends ConsumerWidget {
               student == null
                   ? '先选择一位学生，查看他的科研进展。'
                   : updating
-                      ? '正在根据最新进展整理计划。你也可以先向 AI助教提问。'
-                      : '告诉 AI助教你的目标与困惑，一起理清下一步。提交新材料后，计划也会随进展更新。',
+                      ? '正在更新计划…'
+                      : '暂无计划，可以向 AI助教提问。',
             ),
           const SizedBox(height: 10),
           Wrap(
@@ -279,16 +278,20 @@ class ResearchPlanPanel extends ConsumerWidget {
                   icon: const Icon(Icons.chat_bubble_outline, size: 17),
                   label: const Text('问 AI助教'),
                 ),
-              TextButton.icon(
-                onPressed: () => showLabExemplarsSheet(context),
-                icon: const Icon(Icons.auto_stories_outlined, size: 17),
-                label: const Text('同组典范'),
-              ),
-              TextButton.icon(
-                onPressed: () =>
-                    showMemoryEvolutionSheet(context, followupRows: rows),
-                icon: const Icon(Icons.hub_outlined, size: 17),
-                label: const Text('记忆图谱'),
+              PopupMenuButton<String>(
+                tooltip: '更多计划操作',
+                icon: const Icon(Icons.more_horiz),
+                onSelected: (action) {
+                  if (action == 'examples') {
+                    showLabExemplarsSheet(context);
+                  } else {
+                    showMemoryEvolutionSheet(context, followupRows: rows);
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'examples', child: Text('同组典范')),
+                  PopupMenuItem(value: 'memory', child: Text('记忆图谱')),
+                ],
               ),
             ],
           ),
@@ -439,7 +442,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Row(
             children: [
-              const Icon(Icons.auto_awesome, color: ResearchDesign.purple),
+              const Icon(Icons.route_outlined, color: ResearchDesign.accent),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -474,13 +477,13 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                   tilePadding: EdgeInsets.zero,
                   leading: const Icon(
                     Icons.route_rounded,
-                    color: ResearchDesign.purple,
+                    color: ResearchDesign.accent,
                   ),
                   title: const Text(
                     '查看当前推进计划',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  subtitle: const Text('和总览保持一致，随科研进展更新'),
+                  subtitle: const Text('查看当前计划与执行记录'),
                   children: const [ResearchPlanPanel(compact: true)],
                 ),
                 const SizedBox(height: 14),
@@ -654,7 +657,7 @@ class _ConversationTurn extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.smart_toy_outlined,
-                        color: ResearchDesign.purple,
+                        color: ResearchDesign.accent,
                         size: 20,
                       ),
                       SizedBox(width: 8),
@@ -669,7 +672,8 @@ class _ConversationTurn extends StatelessWidget {
                     AgentTraceTimeline(result: normalizedResult),
                     AgentInlineAnswer({
                       ...normalizedResult,
-                      'summary': readableResearchText(normalizedResult['summary']),
+                      'summary':
+                          readableResearchText(normalizedResult['summary']),
                     }),
                     if (showClarification)
                       ProactiveClarificationCard(

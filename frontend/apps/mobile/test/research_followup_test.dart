@@ -313,7 +313,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('查看当前推进计划'), findsOneWidget);
-      expect(find.text('AI 当前推进计划'), findsNothing);
+      expect(find.text('当前计划'), findsNothing);
       expect(find.byTooltip('发送问题'), findsOneWidget);
     },
   );
@@ -379,7 +379,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('AI 当前推进计划'), findsOneWidget);
+      expect(find.text('当前计划'), findsOneWidget);
       expect(find.text('当前阶段 · 台灯用电理论计算复核'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
