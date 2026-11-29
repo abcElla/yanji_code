@@ -220,7 +220,42 @@ class WorkflowTest {
                         && body.at("/result/summary").asText().contains("遇到困难")
                         && !body.at("/result/summary").asText().contains("task-a")
                         && body.at("/result/claims").isEmpty()
-                        && body.at("/result/outcome").asText().equals("insufficient_evidence")));
+                        && body.at("/result/outcome").asText().equals("ok")));
+  }
+
+  @Test
+  void blockedTasksExplainOnlyVisibleUnfinishedDependenciesWithoutLiterature() {
+    var context = Fixtures.context("risk_brief");
+    context
+        .withArray("tasks")
+        .add(
+            Fixtures.object(
+                "{\"id\":\"task-a\",\"title\":\"撰写结论\",\"version\":2,\"status\":\"blocked\","
+                    + "\"dependency_ids\":[\"pending\",\"done\",\"hidden\"]}"));
+    context
+        .withArray("tasks")
+        .add(Fixtures.object("{\"id\":\"pending\",\"title\":\"核对参数\",\"status\":\"submitted\"}"));
+    context
+        .withArray("tasks")
+        .add(Fixtures.object("{\"id\":\"done\",\"title\":\"已验收阅读\",\"status\":\"completed\"}"));
+    when(backend.context(any())).thenReturn(context);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    workflow(Duration.ofSeconds(30)).execute(Fixtures.RUN);
+    verifyNoInteractions(model);
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                body -> {
+                  String summary = body.at("/result/summary").asText();
+                  return summary.contains("核对参数")
+                      && summary.contains("验收")
+                      && summary.contains("不在当前可查看范围")
+                      && !summary.contains("已验收阅读")
+                      && !summary.contains("hidden")
+                      && body.at("/result/outcome").asText().equals("ok")
+                      && body.path("proposals").isEmpty();
+                }));
   }
 
   @Test

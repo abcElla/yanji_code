@@ -128,7 +128,7 @@ public final class RunWorkflow {
               heartbeatInterval.toMillis(),
               heartbeatInterval.toMillis(),
               TimeUnit.MILLISECONDS);
-      ObjectNode context = backend.context(lease);
+      ObjectNode context = ConstraintAwarePlanning.prepare(backend.context(lease));
       if (!runId.equals(context.path("run_id").asText()))
         throw new AgentFailure("BACKEND_PROTOCOL_INVALID", "上下文运行ID不匹配", false);
       kind =
@@ -137,7 +137,9 @@ public final class RunWorkflow {
               : "unknown";
       backend.event(lease, "context", "context", "completed", "已读取授权上下文");
       check(deadline, leaseFailure);
-      ObjectNode draft = policy.preflight(context);
+      boolean adviceMode = !guard.contentValidationEnabled();
+      if (adviceMode) context.put("advice_mode", true);
+      ObjectNode draft = policy.preflight(context, adviceMode);
       ArrayNode ruleRisks = policy.risks(context);
       boolean loop =
           researchLoopEnabled
@@ -145,6 +147,7 @@ public final class RunWorkflow {
       ModelCallBudget calls = new ModelCallBudget(2);
       boolean retrievalDegraded = false;
       boolean generated = false;
+      boolean taskStateOnly = false;
       ArrayNode evidence = json.createArrayNode();
       if (draft == null) {
         if (loop) {
@@ -153,6 +156,7 @@ public final class RunWorkflow {
           backend.event(lease, "plan", "plan", "running", "正在选择受限证据检索需求");
           try {
             plan = plan(context, deadline, leaseFailure);
+            SemanticFeedback.attach(context, plan.feedbackInterpretations());
             check(deadline, leaseFailure);
             backend.event(
                 lease,
@@ -177,7 +181,15 @@ public final class RunWorkflow {
           metrics.counter("yanji.agent.search.calls", "kind", kind).increment(found.searches());
         } else evidence = retrieve(lease, context, deadline, leaseFailure);
         backend.event(lease, "retrieve", "retrieve", "completed", "检索并筛选授权证据");
-        if (evidence.isEmpty()
+        if (!adviceMode
+            && evidence.isEmpty()
+            && "risk_brief".equals(kind)
+            && context.at("/input/report_id").asText().isBlank()
+            && !ruleRisks.isEmpty()) {
+          draft = policy.taskRiskSummary(context);
+          taskStateOnly = true;
+        } else if (!adviceMode
+            && evidence.isEmpty()
             && !"research_followup".equals(kind)
             && !(loop && "stage_plan".equals(kind)))
           draft =
@@ -192,6 +204,23 @@ public final class RunWorkflow {
                   "导师阶段规则缺少当前可引用来源，暂不生成任务建议。",
                   "导师规则的source_id/source_revision与可检索规则原文");
         } else {
+          if (!loop
+              && SemanticFeedback.enabled(context)
+              && !context.path("feedback_memories").isEmpty()) {
+            calls.reserve();
+            backend.event(lease, "feedback-extract", "plan", "running", "正在核对反馈原文并整理修改要求");
+            try {
+              SemanticFeedback.attach(context, interpretFeedback(context, deadline, leaseFailure));
+            } catch (AgentFailure failure) {
+              if (failure.ownershipLost()
+                  || Set.of("MODEL_AUTH_FAILED", "MODEL_ACCESS_DENIED", "WORKER_INTERRUPTED")
+                      .contains(failure.code())) throw failure;
+              context.putArray("feedback_interpretations");
+              context.withObject("/learning_policy").put("semantic_feedback_status", "unavailable");
+              backend.event(
+                  lease, "feedback-extract-degraded", "plan", "completed", "反馈语义提取未完成，本次仅保留原文指导");
+            }
+          }
           backend.event(lease, "generate", "generate", "running", "正在生成带来源的科研建议");
           calls.reserve();
           draft =
@@ -205,10 +234,43 @@ public final class RunWorkflow {
         }
       }
       check(deadline, leaseFailure);
+      context = GroundedGuidance.prepare(context, evidence);
+      draft = GroundedGuidance.publish(context, draft);
+      var preconditionErrors =
+          new java.util.ArrayList<>(ConstraintAwarePlanning.violations(context, draft));
+      preconditionErrors.addAll(GroundedGuidance.violations(context, draft));
+      if (!preconditionErrors.isEmpty()) {
+        metrics
+            .counter("yanji.agent.constraint.violations", "kind", kind)
+            .increment(preconditionErrors.size());
+        backend.event(lease, "constraint-feedback", "validate", "running", "计划前置条件未满足，正在调整任务顺序");
+        if (generated && calls.remaining() > 0) {
+          calls.reserve();
+          draft =
+              generate(
+                  ConstraintAwarePlanning.repairContext(context, preconditionErrors),
+                  evidence,
+                  ruleRisks,
+                  deadline,
+                  leaseFailure);
+          check(deadline, leaseFailure);
+          draft = GroundedGuidance.publish(context, draft);
+          preconditionErrors =
+              new java.util.ArrayList<>(ConstraintAwarePlanning.violations(context, draft));
+          preconditionErrors.addAll(GroundedGuidance.violations(context, draft));
+        }
+        if (!preconditionErrors.isEmpty()) {
+          draft =
+              adviceMode
+                  ? GuidancePublication.forReview(context, draft, preconditionErrors)
+                  : GroundedGuidance.fallback(context, preconditionErrors);
+          generated = false;
+          metrics.counter("yanji.agent.constraint.fallback", "kind", kind).increment();
+        }
+      }
       ObjectNode result;
       try {
         result = guard.prepare(draft, context, evidence, lease.attempt());
-        policy.retainRuleObservations(result, ruleRisks);
         if (loop && guard.contentValidationEnabled())
           ResearchOutputPolicy.validate(result, context);
       } catch (AgentFailure invalid) {
@@ -236,16 +298,30 @@ public final class RunWorkflow {
                   + "不得补造来源或更改授权范围。建议外层source_refs不可为空。");
           draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure);
           check(deadline, leaseFailure);
+          draft = GroundedGuidance.publish(context, draft);
+          var repairedErrors =
+              new java.util.ArrayList<>(ConstraintAwarePlanning.violations(context, draft));
+          repairedErrors.addAll(GroundedGuidance.violations(context, draft));
+          if (!repairedErrors.isEmpty())
+            draft =
+                adviceMode
+                    ? GuidancePublication.forReview(context, draft, repairedErrors)
+                    : GroundedGuidance.fallback(context, repairedErrors);
           try {
             result = guard.prepare(draft, context, evidence, lease.attempt());
           } catch (UnsupportedRequirementEvidence unsupported) {
             result = requirementNeedsInput(context, evidence, lease);
           }
-          policy.retainRuleObservations(result, ruleRisks);
           if (loop && guard.contentValidationEnabled())
             ResearchOutputPolicy.validate(result, context);
         }
       }
+      // The display guard replaces free-form model summaries. Restore only program-generated
+      // task dependency text after that guard; never restore a model's unverified explanation.
+      if (taskStateOnly)
+        ((ObjectNode) result.path("result"))
+            .put("summary", policy.taskRiskSummary(context).at("/result/summary").asText());
+      policy.retainRuleObservations(result, ruleRisks);
       if (loop && retrievalDegraded)
         ((ObjectNode) result.path("result"))
             .withArray("limitations")
@@ -322,7 +398,7 @@ public final class RunWorkflow {
       long deadline,
       AtomicReference<AgentFailure> leaseFailure) {
     check(deadline, leaseFailure);
-    ObjectNode modelContext = context.deepCopy();
+    ObjectNode modelContext = GroundedGuidance.prepare(context, evidence);
     for (String field :
         List.of(
             "requested_by",
@@ -607,6 +683,42 @@ public final class RunWorkflow {
     }
     if (node.isContainerNode())
       for (JsonNode child : node) revalidateSources(child, lease, deadline, failures, checked);
+  }
+
+  private ArrayNode interpretFeedback(
+      ObjectNode context, long deadline, AtomicReference<AgentFailure> failures) {
+    var input = json.createObjectNode();
+    input.putObject("learning_policy").put("feedback_learning_enabled", true);
+    var memories = input.putArray("feedback_memories");
+    for (var memory : context.path("feedback_memories")) {
+      if (memories.size() >= 5) break;
+      memories
+          .addObject()
+          .put("lesson", memory.path("lesson").asText())
+          .put("reuse_scope", memory.path("reuse_scope").asText("project_local"));
+    }
+    Future<ArrayNode> future = models.submit(() -> model.extractFeedback(input));
+    try {
+      while (true) {
+        check(deadline, failures);
+        try {
+          return future.get(
+              Math.min(
+                  100, Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))),
+              TimeUnit.MILLISECONDS);
+        } catch (TimeoutException waiting) {
+          /* Recheck lease and deadline. */
+        }
+      }
+    } catch (ExecutionException failed) {
+      if (failed.getCause() instanceof AgentFailure failure) throw failure;
+      throw new AgentFailure("FEEDBACK_EXTRACTION_UNAVAILABLE", "反馈提取未完成", true);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AgentFailure("WORKER_INTERRUPTED", "运行已中断", true, true);
+    } finally {
+      future.cancel(true);
+    }
   }
 
   private void check(long deadline, AtomicReference<AgentFailure> failures) {

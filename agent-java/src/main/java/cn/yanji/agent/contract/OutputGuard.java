@@ -43,7 +43,25 @@ public final class OutputGuard {
   }
 
   public ObjectNode prepare(ObjectNode raw, ObjectNode context, ArrayNode evidence, int attempt) {
-    if (!contentValidationEnabled) return display(raw, context, evidence, attempt);
+    if (raw != null && raw.path("result").isObject()) {
+      raw = raw.deepCopy();
+      var interpreted =
+          cn.yanji.agent.workflow.SemanticFeedback.accept(
+              context, raw.at("/result/feedback_interpretations"));
+      if (interpreted.isEmpty())
+        interpreted =
+            cn.yanji.agent.workflow.SemanticFeedback.accept(
+                context, context.path("feedback_interpretations"));
+      if (!interpreted.isEmpty())
+        ((ObjectNode) raw.path("result")).set("feedback_interpretations", interpreted);
+      else ((ObjectNode) raw.path("result")).remove("feedback_interpretations");
+    }
+    if (!contentValidationEnabled)
+      return display(
+          raw == null ? null : cn.yanji.agent.model.ReadableModelAnswer.normalize(json, raw),
+          context,
+          evidence,
+          attempt);
     return prepareChecked(raw, context, evidence, attempt);
   }
 
@@ -62,9 +80,11 @@ public final class OutputGuard {
     String summary = raw.at("/result/summary").asText();
     require(!summary.isBlank(), "模型未返回可显示的内容");
     result.put("summary", summary.substring(0, Math.min(summary.length(), 5000)));
+    if (raw.at("/result/feedback_interpretations").isArray())
+      result.set("feedback_interpretations", raw.at("/result/feedback_interpretations").deepCopy());
     ArrayNode claims = result.putArray("claims");
     for (JsonNode claim : raw.at("/result/claims"))
-      addDisplayText(claims, claim.path("text").asText());
+      addDisplayText(claims, claim.isTextual() ? claim.asText() : claim.path("text").asText());
     for (String field : List.of("missing_inputs", "limitations")) {
       ArrayNode values = result.putArray(field);
       for (JsonNode value : raw.at("/result/" + field))
@@ -97,6 +117,22 @@ public final class OutputGuard {
           criteria.add(text.substring(0, Math.min(text.length(), 1000)));
         }
       }
+      if (rawStep.path("step_id").isTextual() && rawStep.path("step_id").asText().length() <= 40)
+        step.put("step_id", rawStep.path("step_id").asText());
+      if (Set.of("existing", "new").contains(rawStep.path("task_mode").asText()))
+        step.put("task_mode", rawStep.path("task_mode").asText());
+      if (rawStep.path("existing_task_id").isTextual())
+        step.put("existing_task_id", rawStep.path("existing_task_id").asText());
+      if (rawStep.path("depends_on").isArray()) {
+        var dependencies = step.putArray("depends_on");
+        for (JsonNode dependency : rawStep.path("depends_on"))
+          if (dependency.isTextual() && dependencies.size() < 50) dependencies.add(dependency);
+      }
+      if (!step.path("existing_task_id").asText().isBlank())
+        for (JsonNode task : context.path("tasks"))
+          if (step.path("existing_task_id").equals(task.path("id"))
+              && task.path("version").isNumber())
+            step.set("expected_version", task.path("version"));
     }
     ArrayNode skills = result.putArray("suggested_skills");
     if ("research_followup".equals(context.path("kind").asText())) {
@@ -142,6 +178,16 @@ public final class OutputGuard {
         addDisplayText(claims, text.toString());
       }
     }
+    replaceText(result, "summary");
+    for (JsonNode claim : claims)
+      if (claim instanceof ObjectNode object) replaceText(object, "text");
+    for (JsonNode step : nextSteps)
+      if (step instanceof ObjectNode object) {
+        replaceText(object, "title");
+        replaceText(object, "description");
+        humanizeArray(object.path("acceptance_criteria"));
+      }
+    humanizeArray(result.path("missing_inputs"));
     require(schema.validate(out).isEmpty(), "模型内容超过可显示的数据格式限制");
     return out;
   }
@@ -307,7 +353,12 @@ public final class OutputGuard {
         .replace("stage_rules", "科研指导")
         .replace("rule_risks", "需要关注的任务")
         .replace("核验", "确认")
-        .replace("evidence", "参考材料");
+        .replace("evidence", "参考材料")
+        .replaceAll("\\s*[（(]\\s*(?:task_id|stage_id|paper_id)\\s*[:：][^）)\\n]{1,150}[）)]", "")
+        .replaceAll("\\b(?:todo|ready)\\b", "待开始")
+        .replaceAll("\\bin_progress\\b", "进行中")
+        .replaceAll("\\bblocked\\b", "等待前置任务")
+        .replaceAll("\\bcompleted\\b", "已完成");
   }
 
   private ArrayNode baselines(String action, JsonNode payload, ObjectNode context) {

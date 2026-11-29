@@ -9,4 +9,9 @@ public interface ModelGateway {
   }
 
   ObjectNode generate(ObjectNode context, ArrayNode evidence, ArrayNode risks);
+
+  default com.fasterxml.jackson.databind.node.ArrayNode extractFeedback(ObjectNode context) {
+    throw new cn.yanji.agent.contract.AgentFailure(
+        "FEEDBACK_EXTRACTION_UNSUPPORTED", "模型不支持反馈提取", false);
+  }
 }

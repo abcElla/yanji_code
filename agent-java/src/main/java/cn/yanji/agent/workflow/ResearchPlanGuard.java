@@ -4,7 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 public final class ResearchPlanGuard {
   public ResearchPlan parse(JsonNode raw) {
-    require(raw != null && raw.isObject() && only(raw, java.util.Set.of("goal", "queries")));
+    require(
+        raw != null
+            && raw.isObject()
+            && only(raw, java.util.Set.of("goal", "queries", "feedback_interpretations")));
+    require(
+        !raw.has("feedback_interpretations")
+            || (raw.path("feedback_interpretations").isArray()
+                && raw.path("feedback_interpretations").size() <= 5));
     String goal = text(raw.path("goal"), 500);
     var queries = raw.path("queries");
     require(queries.isArray() && queries.size() <= 2);
@@ -22,7 +29,7 @@ public final class ResearchPlanGuard {
       if (!query.isBlank() && seen.add(query.toLowerCase(java.util.Locale.ROOT)))
         selected.add(new ResearchPlan.Query(query, reason));
     }
-    return new ResearchPlan(goal.trim(), selected);
+    return new ResearchPlan(goal.trim(), selected, raw.path("feedback_interpretations"));
   }
 
   private static String text(JsonNode node, int max) {

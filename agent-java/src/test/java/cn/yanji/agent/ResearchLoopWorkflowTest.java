@@ -16,6 +16,101 @@ import org.junit.jupiter.api.*;
 
 class ResearchLoopWorkflowTest {
   @Test
+  void adviceModeAnswersEvenWhenResearchQaSearchIsEmpty() {
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    workflow(false, Duration.ofSeconds(1), false).execute(Fixtures.RUN);
+    verify(model).generate(argThat(c -> c.path("advice_mode").asBoolean()), any(), any());
+    verify(backend)
+        .finalizeRun(
+            any(), argThat(out -> out.at("/result/summary").asText().equals("有实验结果，尚需验证。")));
+  }
+
+  @Test
+  void riskAdviceDoesNotStopAtTheNoRiskTemplate() {
+    var context = Fixtures.context("risk_brief");
+    context
+        .putArray("tasks")
+        .addObject()
+        .put("title", "阅读论文")
+        .put("status", "todo")
+        .putNull("due_at");
+    when(backend.context(any())).thenReturn(context);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    var raw = Fixtures.answer();
+    raw.withObject("/result").put("summary", "目前没有任务阻塞，建议先整理论文的问题、方法和实验设计。");
+    when(model.generate(any(), any(), any())).thenReturn(raw);
+    workflow(false, Duration.ofSeconds(1), false).execute(Fixtures.RUN);
+    verify(model).generate(any(), any(), any());
+    verify(backend)
+        .finalizeRun(any(), argThat(out -> out.at("/result/summary").asText().contains("实验设计")));
+  }
+
+  @Test
+  void adviceModeRetainsRejectedPlanningAsTextWithoutMakingItAdoptable() {
+    when(backend.context(any())).thenReturn(ConstraintAwarePlanningTest.context());
+    var raw = Fixtures.answer();
+    raw.withObject("/result").put("summary", "先评估改进方案的收益，再核对基线实验的依赖。");
+    raw.withObject("/result")
+        .putArray("next_steps")
+        .addObject()
+        .put("title", "改进模型")
+        .put("description", "对比模块结构和训练设置。");
+    when(model.generate(any(), any(), any())).thenReturn(raw);
+    workflow(false, Duration.ofSeconds(1), false).execute(Fixtures.RUN);
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                out ->
+                    out.at("/result/summary").asText().contains("改进方案的收益")
+                        && out.at("/result/claims").toString().contains("对比模块结构")
+                        && out.at("/result/next_steps").isEmpty()
+                        && out.path("proposal_drafts").isEmpty()));
+    verify(backend, never()).fail(any(), anyString(), anyString(), anyBoolean());
+  }
+
+  @Test
+  void explicitFeedbackPassIsUsedBeforeGenerationAndCannotSpendAThirdCall() {
+    var context = Fixtures.context("research_followup");
+    context
+        .putObject("learning_policy")
+        .put("feedback_learning_enabled", true)
+        .put("constrained_reasoning_enabled", true)
+        .put("grounded_guidance_enabled", true);
+    context.putArray("feedback_memories").addObject().put("lesson", "请先固定数据划分");
+    when(backend.context(any())).thenReturn(context);
+    when(backend.search(any(), any())).thenReturn(Fixtures.object("{\"chunks\":[]}"));
+    var interpretations = Fixtures.JSON.createArrayNode();
+    interpretations
+        .addObject()
+        .put("memory_index", 0)
+        .put("source_quote", "请先固定数据划分")
+        .put("direct_request", true)
+        .put("intent", "data_split")
+        .put("requested_change", "先固定划分");
+    when(model.extractFeedback(any())).thenReturn(interpretations);
+    var wrong = Fixtures.answer();
+    wrong.withObject("/result").putArray("claims").addObject().put("text", "模型准确率98%");
+    when(model.generate(any(), any(), any())).thenReturn(wrong);
+    workflow(false, Duration.ofSeconds(2), false).execute(Fixtures.RUN);
+    verify(model).extractFeedback(argThat(c -> !c.has("student_id") && !c.has("source_versions")));
+    verify(model, times(1))
+        .generate(
+            argThat(
+                c -> c.at("/feedback_interpretations/0/requested_change").asText().equals("先固定划分")),
+            any(),
+            any());
+    verify(model, never()).plan(any());
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                out ->
+                    out.at("/result/summary").asText().contains("有实验结果，尚需验证。")
+                        && out.at("/result/claims").toString().contains("待核对的分析")));
+  }
+
+  @Test
   void followupStillGeneratesAMaterialPreparationPlanWhenSearchIsEmpty() {
     var context = Fixtures.context("research_followup");
     context.putObject("followup").putArray("changes").addObject().put("reason", "导师补充了修改意见");
@@ -357,5 +452,46 @@ class ResearchLoopWorkflowTest {
     workflow(false, Duration.ofSeconds(1)).execute(Fixtures.RUN);
     verify(model, never()).plan(any());
     verify(backend).finalizeRun(any(), any());
+  }
+
+  @Test
+  void constraintFeedbackRepairsPlanWithinTwoCalls() {
+    var context = ConstraintAwarePlanningTest.context();
+    when(backend.context(any())).thenReturn(context);
+    var wrong = Fixtures.answer();
+    wrong.withObject("/result").putArray("next_steps").addObject().put("title", "改进模型");
+    var repaired = Fixtures.answer();
+    repaired.withObject("/result").putArray("next_steps").addObject().put("title", "基线实验");
+    repaired.withObject("/result").withArray("/next_steps").addObject().put("title", "改进模型");
+    when(model.generate(any(), any(), any())).thenReturn(wrong, repaired);
+    workflow(false, Duration.ofSeconds(1)).execute(Fixtures.RUN);
+    verify(model, times(2)).generate(any(), any(), any());
+    verify(model)
+        .generate(
+            argThat(
+                c ->
+                    c.path("generation_feedback")
+                        .asText()
+                        .contains("DEPENDENCY_PRECONDITION_UNMET")),
+            any(),
+            any());
+    verify(backend).finalizeRun(any(), any());
+  }
+
+  @Test
+  void exhaustedPlanningBudgetReturnsNeedsInputRatherThanSpendingThirdCall() {
+    when(backend.context(any())).thenReturn(ConstraintAwarePlanningTest.context());
+    var wrong = Fixtures.answer();
+    wrong.withObject("/result").putArray("next_steps").addObject().put("title", "改进模型");
+    when(model.generate(any(), any(), any())).thenReturn(wrong);
+    workflow(true, Duration.ofSeconds(1)).execute(Fixtures.RUN);
+    verify(model, times(1)).generate(any(), any(), any());
+    verify(backend)
+        .finalizeRun(
+            any(),
+            argThat(
+                result ->
+                    result.at("/result/outcome").asText().equals("needs_input")
+                        && result.at("/result/next_steps").isEmpty()));
   }
 }

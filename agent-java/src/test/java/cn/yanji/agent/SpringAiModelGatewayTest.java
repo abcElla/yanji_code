@@ -15,6 +15,19 @@ import org.springframework.ai.chat.prompt.Prompt;
 
 class SpringAiModelGatewayTest {
   @Test
+  void adviceModeRecoversPlainAnswerButKeepsPlannerStrict() {
+    when(chatModel.call(any(Prompt.class)))
+        .thenReturn(
+            new ChatResponse(List.of(new Generation(new AssistantMessage("先固定数据划分，再比较基线。")))));
+    var context = Fixtures.context("research_qa").put("advice_mode", true);
+    var answer =
+        gateway(45000)
+            .generate(context, Fixtures.JSON.createArrayNode(), Fixtures.JSON.createArrayNode());
+    assertThat(answer.at("/result/summary").asText()).contains("固定数据划分");
+    assertThat(answer.path("proposal_drafts")).isEmpty();
+  }
+
+  @Test
   void plannerUsesOwnProtocolSmallOutputBudgetAndRestoresTransportScope() {
     when(chatModel.call(any(Prompt.class)))
         .thenAnswer(

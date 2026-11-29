@@ -11,6 +11,12 @@ public final class ModelInputPlanner {
 
   public static ObjectNode prepare(ObjectNode context, ArrayNode evidence, ArrayNode risks) {
     ObjectNode selected = context.deepCopy();
+    boolean learning = context.at("/learning_policy/feedback_learning_enabled").asBoolean(false);
+    boolean constrained =
+        context.at("/learning_policy/constrained_reasoning_enabled").asBoolean(false);
+    if (!learning)
+      selected.remove(java.util.List.of("feedback_memories", "feedback_interpretations"));
+    if (!constrained) selected.remove("reasoning_constraints");
     if ("risk_brief".equals(context.path("kind").asText())
         && risks.size() > 0
         && context.at("/input/report_id").asText().isBlank()) {
@@ -48,8 +54,17 @@ public final class ModelInputPlanner {
               "record_coverage",
               "evidence_policy",
               "source_scope_truncated",
-              "generation_feedback"))
+              "generation_feedback",
+              "learning_policy",
+              "mentor_constraints",
+              "stage_rules",
+              "reasoning_constraints",
+              "feedback_memories",
+              "feedback_interpretations"))
         if (context.has(key)) selected.set(key, context.get(key).deepCopy());
+      if (context.path("advice_mode").asBoolean(false))
+        for (String key : List.of("tasks", "stage"))
+          if (context.has(key)) selected.set(key, context.get(key).deepCopy());
       if (selected.path("record_coverage") instanceof ObjectNode coverage)
         coverage.remove(
             "omitted_sources"); // Not supplemented this run; avoid a long ID list in model input.
@@ -82,6 +97,8 @@ public final class ModelInputPlanner {
         }
       }
     }
+    if (!learning) selected.remove("feedback_memories");
+    if (!constrained) selected.remove("reasoning_constraints");
     ObjectNode input = JsonNodeFactory.instance.objectNode();
     input.set("context", selected);
     input.set("evidence", evidence.deepCopy());

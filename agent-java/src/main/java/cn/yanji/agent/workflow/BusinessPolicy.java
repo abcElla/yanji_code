@@ -28,11 +28,16 @@ public final class BusinessPolicy {
   }
 
   public ObjectNode preflight(ObjectNode context) {
+    return preflight(context, false);
+  }
+
+  public ObjectNode preflight(ObjectNode context, boolean adviceMode) {
     if (context.path("schema_version").asInt() != 2
         || !KINDS.contains(context.path("kind").asText()))
       throw new AgentFailure("CONTEXT_VERSION_UNSUPPORTED", "上下文版本或任务类型暂不支持", false);
     String kind = context.path("kind").asText();
-    if (kind.equals("stage_plan")
+    if (!adviceMode
+        && kind.equals("stage_plan")
         && (!context.path("stage").isObject()
             || context.path("stage_rules").isMissingNode()
             || context.path("stage_rules").isNull()
@@ -42,7 +47,16 @@ public final class BusinessPolicy {
       return fallback("needs_input", "缺少当前文献上下文。", "已解析且授权的文献");
     if (kind.equals("research_qa") && context.at("/input/question").asText().isBlank())
       return fallback("needs_input", "请补充科研问题。", "问题内容");
-    if (kind.equals("weekly_report")) return weekly(context);
+    if (kind.equals("weekly_report")) {
+      var result = weekly(context);
+      if (adviceMode
+          && result != null
+          && result.at("/result/outcome").asText().equals("insufficient_evidence")) {
+        context.put("advice_only", true);
+        return null;
+      }
+      return result;
+    }
     if (kind.equals("risk_brief")) {
       if (!context.at("/input/report_id").asText().isBlank()) {
         JsonNode report = context.path("weekly_report");
@@ -50,6 +64,10 @@ public final class BusinessPolicy {
             || !Set.of("submitted", "changes_requested").contains(report.path("status").asText())
             || report.path("source_id").asText().isBlank())
           return fallback("needs_input", "当前周报尚未提交或已发生变化，请重新打开后分析。", "已提交的当前周报");
+        return null;
+      }
+      if (adviceMode) {
+        context.put("advice_only", true);
         return null;
       }
       return noRisk(context);
@@ -246,6 +264,45 @@ public final class BusinessPolicy {
       return false;
     }
     return true;
+  }
+
+  /** Task dependencies are authorized business state, independent of literature retrieval. */
+  public ObjectNode taskRiskSummary(ObjectNode context) {
+    StringBuilder summary = new StringBuilder("请按前置任务的验收顺序继续推进。\n");
+    for (JsonNode task : context.path("tasks")) {
+      if (!"blocked".equals(task.path("status").asText())) continue;
+      var pending = new java.util.ArrayList<String>();
+      boolean unknown = false;
+      for (JsonNode dependency : task.path("dependency_ids")) {
+        JsonNode found = null;
+        for (JsonNode candidate : context.path("tasks"))
+          if (candidate.path("id").asText().equals(dependency.asText())) {
+            found = candidate;
+            break;
+          }
+        if (found == null) unknown = true;
+        else if (!"completed".equals(found.path("status").asText()))
+          pending.add(found.path("title").asText("未命名任务"));
+      }
+      String line =
+          task.path("title").asText("未命名任务")
+              + "："
+              + (pending.isEmpty()
+                  ? "请先确认阻塞原因。"
+                  : "请先完成并验收前置任务“" + String.join("”“", pending) + "”。")
+              + (unknown ? "部分前置任务不在当前可查看范围内，请向导师确认。" : "")
+              + "\n";
+      if (summary.length() + line.length() > 2500) break;
+      summary.append(line);
+    }
+    summary.append(
+        "培养任务提交后仍需导师验收；完成相近的个人任务不会替代前置任务验收。\n" + "目前缺少支持原因分析的记录，无法判断科研问题的原因，也不自动调整截止日期。");
+    ObjectNode draft = fallback("ok", summary.toString(), "与风险任务相关的进展记录或阻塞原因说明");
+    ((ObjectNode) draft.path("result"))
+        .withArray("limitations")
+        .removeAll()
+        .add("只解释当前授权任务状态和依赖；尚无可引用材料支持科研原因分析或改期建议。");
+    return draft;
   }
 
   public ObjectNode fallback(String outcome, String summary, String missing) {

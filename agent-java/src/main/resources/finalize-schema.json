@@ -59,6 +59,10 @@
           },
           "type": "array",
           "title": "Source Refs"
+        },
+        "anchor_id": {
+          "type": "string",
+          "maxLength": 40
         }
       },
       "additionalProperties": false,
@@ -118,6 +122,54 @@
           "maxItems": 3,
           "items": {
             "$ref": "#/$defs/ResearchSkill"
+          }
+        },
+        "feedback_interpretations": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "memory_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "source_quote": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "direct_request": {
+                "type": "boolean"
+              },
+              "intent": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "requested_change": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "applicable_scenario": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "reuse_scope": {
+                "type": "string"
+              },
+              "interpretation_is_confirmed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "memory_index",
+              "source_quote",
+              "direct_request",
+              "intent"
+            ]
           }
         }
       },
@@ -360,6 +412,34 @@
             "minLength": 1,
             "maxLength": 1000
           }
+        },
+        "step_id": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "task_mode": {
+          "type": "string",
+          "enum": [
+            "existing",
+            "new"
+          ]
+        },
+        "existing_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depends_on": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string"
+          }
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
