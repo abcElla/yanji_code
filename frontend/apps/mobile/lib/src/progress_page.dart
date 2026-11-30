@@ -212,7 +212,7 @@ class _StageEditorState extends ConsumerState<StageEditor> {
                       busy ? null : (v) => setState(() => guidanceId = v)),
               const SizedBox(height: 12),
               const Text('选择科研指导后，AI 会结合其中的要求提出任务建议。',
-                  style: TextStyle(height: 1.6, color: Color(0xFF717180))),
+                  style: TextStyle(height: 1.6, color: ResearchDesign.muted)),
               if (error != null)
                 Text(error!, style: const TextStyle(color: Colors.red)),
               const SizedBox(height: 24),
@@ -436,23 +436,12 @@ class _StageDetailPageState extends ConsumerState<StageDetailPage> {
                           onPressed: saving ? null : setGuidance,
                           icon: const Icon(Icons.menu_book_outlined),
                           label: const Text('设置科研指导')),
-                    FilledButton.icon(
-                        onPressed: () => context
-                            .push('/assistant?stage_id=${widget.stageId}'),
-                        icon: const Icon(Icons.auto_awesome),
-                        label: const Text('向 AI 科研导师请教')),
                     AiActionPanel(
                         title: mentor ? 'AI 阶段任务建议' : 'AI 阶段下一步',
                         kind: mentor ? 'stage_plan' : 'research_qa',
                         stageId: widget.stageId,
                         question: '对照阶段目标和实际任务，建议下一步做什么？哪些材料还不足？',
                         action: '分析当前阶段'),
-                    if (mentor)
-                      AiActionPanel(
-                          title: 'AI 风险与调整安排',
-                          kind: 'risk_brief',
-                          stageId: widget.stageId,
-                          action: '分析未来 7 天风险'),
                     Card(
                         child: Padding(
                             padding: const EdgeInsets.all(20),

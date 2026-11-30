@@ -306,6 +306,7 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
         container: container, child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
+    await tapText(tester, '新建档案');
     await tester.enterText(find.byType(TextField), '论文题目');
     await tapText(tester, '创建档案');
     expect(writes.single.data, {'title': '论文题目', 'lab_id': 'student-lab'});
@@ -339,6 +340,7 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
         container: container, child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
+    await tapText(tester, '新建档案');
     await tester.enterText(find.byType(TextField), '论文题目');
     await tapText(tester, '创建档案');
     expect(writes.single.data, {'title': '论文题目', 'lab_id': 'student-lab'});
@@ -351,6 +353,8 @@ void main() {
     api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
       if (r.method == 'POST') {
         resolveData(r, h, {'run_id': 'run-real', 'status': 'queued'});
+      } else if (r.path.endsWith('/events')) {
+        resolveData(r, h, {'events': [], 'next_seq': 0});
       } else if (r.path.startsWith('/sources/')) {
         if (denied) {
           rejectData(r, h, 403, '无权查看原文');
@@ -399,12 +403,10 @@ void main() {
         container: container, child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
     await tapText(tester, '开始分析');
-    await tapText(tester, '返回');
-    await tapText(tester, '展开分析结果与依据');
+
     expect(find.text('旧AI结论秘密'), findsOneWidget);
     denied = true;
-    await tapText(tester, '查看分析与待确认建议');
-    await tapText(tester, '返回');
+    await tapText(tester, '重新分析');
     expect(find.textContaining('旧AI'), findsNothing);
   });
   testWidgets('switching historical revision resets accepted feedback decision',

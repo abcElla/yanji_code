@@ -147,7 +147,7 @@ class _MentorConnectionCardState extends ConsumerState<MentorConnectionCard> {
                                   flex: 3,
                                   child: Text(entry.key,
                                       textAlign: TextAlign.right,
-                                      style: const TextStyle(fontSize: 12))),
+                                      style: const TextStyle(fontSize: 13))),
                               if (chosen) ...[
                                 const SizedBox(width: 6),
                                 const Icon(Icons.check_circle, size: 18)

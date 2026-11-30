@@ -81,14 +81,15 @@ void main() {
     await tapText(tester, '更新材料');
     await tapText(tester, '修改或添加材料');
     await tester.enterText(find.byType(TextField).at(0), '核对计算');
-    await tester.enterText(find.byType(TextField).at(3), '已核对参数');
+    await tester.enterText(
+        find.widgetWithText(TextField, '实验结果（确认前必填）'), '已核对参数');
     await tapText(tester, '保存并确认材料');
     expect(writes, 1);
     expect(confirmed, isTrue);
     expect(find.text('继续更新'), findsOneWidget);
     expect(find.text('一起理清科研下一步'), findsNothing);
     await tapText(tester, '继续更新');
-    expect(find.text('任务详情'), findsOneWidget);
+    expect(find.text('任务记录'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tapText(tester, '重新分析');

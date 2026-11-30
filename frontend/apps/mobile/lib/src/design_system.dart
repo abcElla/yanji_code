@@ -1,6 +1,49 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
 
+/// Clarify known legacy wording without changing saved research material.
+String researchCopy(String text) {
+  const replacements = {
+    '结合1的研究范围说明（程序输入非真实）和2的观测表结构，撰写方法部分与局限部分（数据来源限制、结论不可外推至真实食堂）。':
+        '参考已整理的研究范围和数据表，写清研究方法与局限。数据由程序生成，并非真实采集，因此结果不能直接代表真实食堂的情况。',
+    '提交一段文字，明确写出数据来源、平均值与中位数的用途说明，以及研究限制':
+        '写一段说明，交代数据来自哪里、为什么使用平均值和中位数，以及结果有哪些局限',
+    '程序输入非真实': '数据由程序生成，并非真实采集',
+    '观测表结构': '数据表中记录了哪些内容',
+    '数据来源限制、结论不可外推至真实食堂': '说明数据来自哪里，并注明这些结果不能直接代表真实食堂的情况',
+    '平均值与中位数的用途说明': '为什么同时使用平均值和中位数',
+    '研究限制': '这项研究的局限',
+    '口径说明': '计算方式说明',
+    '结合1的研究范围说明': '参考前面整理的研究范围',
+    '和2的': '以及前面整理的',
+    '方法部分与局限部分': '研究方法和研究局限两部分',
+    'Agent审批创建任务': 'AI 建议已确认，任务已创建',
+  };
+  var result = text;
+  for (final entry in replacements.entries) {
+    result = result.replaceAll(entry.key, entry.value);
+  }
+  return result;
+}
+
+/// Content-driven columns; narrow windows retain a single reading order.
+class ResearchColumns extends StatelessWidget {
+  const ResearchColumns(
+      {required this.children, this.minWidth = 400, super.key});
+  final List<Widget> children;
+  final double minWidth;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final columns = ((box.maxWidth + 16) / (minWidth + 16))
+            .floor()
+            .clamp(1, children.length);
+        final width = (box.maxWidth - (columns - 1) * 16) / columns;
+        return Wrap(spacing: 16, runSpacing: 16, children: [
+          for (final child in children) SizedBox(width: width, child: child),
+        ]);
+      });
+}
+
 abstract final class ResearchDesign {
   static const ink = Color(0xFF171A2B);
   static const purple = Color(0xFF5740F7);
@@ -22,7 +65,7 @@ abstract final class ResearchDesign {
       color: ink,
       fontFeatures: [FontFeature.tabularFigures()]);
 
-  static ThemeData theme() {
+  static ThemeData theme({bool desktop = false}) {
     final shape = RoundedRectangleBorder(borderRadius: radius);
     final buttons = ButtonStyle(
       minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
@@ -77,7 +120,7 @@ abstract final class ResearchDesign {
               bodyMedium:
                   const TextStyle(fontSize: 14, height: 1.6, color: ink),
               bodySmall:
-                  const TextStyle(fontSize: 12, height: 1.5, color: muted),
+                  const TextStyle(fontSize: 13, height: 1.5, color: muted),
               labelLarge: const TextStyle(
                   fontSize: 14, fontWeight: FontWeight.w600, color: ink)),
       appBarTheme: const AppBarTheme(
@@ -146,7 +189,7 @@ abstract final class ResearchDesign {
           elevation: 0,
           indicatorColor: accentSoft,
           labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: states.contains(WidgetState.selected)
                   ? FontWeight.w600
                   : FontWeight.w400,
@@ -181,6 +224,9 @@ abstract final class ResearchDesign {
           backgroundColor: ink,
           shape: shape),
       dialogTheme: DialogThemeData(
+          constraints: desktop
+              ? const BoxConstraints(minWidth: 560, maxWidth: 720)
+              : null,
           backgroundColor: surface,
           surfaceTintColor: Colors.transparent,
           shape: shape),
@@ -210,10 +256,9 @@ class ResearchHero extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-          gradient: const LinearGradient(
-              colors: [Color(0xFFF0EDFF), Color(0xFFFCFBFF)]),
+          color: ResearchDesign.accentSoft,
           borderRadius: ResearchDesign.radius,
-          border: Border.all(color: const Color(0xFFE1DAFF))),
+          border: Border.all(color: ResearchDesign.border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: Theme.of(context).textTheme.titleLarge),
         if (description.isNotEmpty) ...[
@@ -290,3 +335,5 @@ class ResearchEmpty extends StatelessWidget {
             style: const TextStyle(color: ResearchDesign.muted))
       ]));
 }
+
+bool isSystemRecord(String text) => text.contains('本机演示') || text.contains('由用户明确要求创建') || text.contains('预设事件不代表真实采集');

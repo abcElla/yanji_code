@@ -1,13 +1,12 @@
+import 'notice.dart';
 import 'dart:async';
-import 'dart:io';
-import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'file_transfer.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'data.dart';
 import 'models.dart';
@@ -15,6 +14,7 @@ import 'design_system.dart';
 import 'agent_insights.dart';
 import 'agent_result_cards.dart';
 import 'governance_widgets.dart';
+import 'ai_action.dart';
 
 String? thesisScope(WidgetRef ref) {
   final session = ref.read(sessionProvider).valueOrNull;
@@ -41,9 +41,23 @@ class ThesesScreen extends ConsumerStatefulWidget {
 class _ThesesScreenState extends ConsumerState<ThesesScreen> {
   List<Map<String, dynamic>> items = [];
   final title = TextEditingController();
+  PlatformFile? firstFile;
   String? scope, error;
   bool busy = false;
   int epoch = 0;
+  String? shownError;
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (error != null && error != shownError) {
+      shownError = error;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showNotice(context, error ?? shownError!);
+      });
+    }
+    if (error == null) shownError = null;
+  }
+
   @override
   void dispose() {
     epoch++;
@@ -112,6 +126,30 @@ class _ThesesScreenState extends ConsumerState<ThesesScreen> {
       final saved = await ref.read(apiClientProvider).write('/theses',
           {'title': title.text.trim(), 'lab_id': memberships.first['lab_id']});
       if (!mounted || ticket != epoch || scope != thesisScope(ref)) return;
+      if (firstFile != null) {
+        try {
+          final api = ref.read(apiClientProvider);
+          final uploadKey = const Uuid().v4();
+          final uploaded = await api.request('POST', '/files',
+              key: uploadKey,
+              body: FormData.fromMap({
+                'file': await pickedMultipart(firstFile!),
+                'purpose': 'paper',
+                'lab_id': memberships.first['lab_id'],
+                'client_upload_id': uploadKey
+              }));
+          if (!mounted || ticket != epoch || scope != thesisScope(ref)) return;
+          await api.write('/theses/${saved['id']}/revisions', {
+            'file_id': uploaded['file_id'],
+            'change_summary': '上传第一版稿件',
+            'expected_version': saved['version']
+          });
+          firstFile = null;
+        } catch (e) {
+          if (mounted) showNotice(context, '档案已创建，附件上传未完成，请在档案中重试：$e');
+        }
+      }
+      if (!mounted || ticket != epoch || scope != thesisScope(ref)) return;
       title.clear();
       setState(() => busy = false);
       await context
@@ -152,13 +190,6 @@ class _ThesesScreenState extends ConsumerState<ThesesScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(20),
                 children: [
-                  ResearchPanel(
-                      title: mentor ? '跟进每一版稿件' : '从初稿到定稿',
-                      icon: Icons.folder_open_outlined,
-                      color: ResearchDesign.blue,
-                      child: Text(mentor
-                          ? '选定学生和稿件，再给出具体修改意见。历史稿件与反馈都会保留。'
-                          : '写清每次修改，保留历史稿件，让导师和 AI 对照同一版材料。')),
                   if (mentor)
                     DropdownButtonFormField<String>(
                         key: ValueKey(selected),
@@ -178,24 +209,98 @@ class _ThesesScreenState extends ConsumerState<ThesesScreen> {
                             .state = v),
                   if (scope == null) const ResearchEmpty('请登录并选择已绑定的学生。'),
                   if (scope != null && !mentor)
-                    ResearchPanel(
-                        title: '新建论文档案',
-                        icon: Icons.note_add_outlined,
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TextField(
-                                  controller: title,
-                                  enabled: !busy,
-                                  maxLength: 200,
-                                  decoration: const InputDecoration(
-                                      labelText: '论文题目',
-                                      hintText: '请输入正在撰写的论文题目')),
-                              FilledButton.icon(
-                                  onPressed: busy ? null : create,
-                                  icon: const Icon(Icons.add),
-                                  label: const Text('创建档案'))
-                            ])),
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                        builder: (c) => StatefulBuilder(
+                                            builder: (c, updateForm) =>
+                                                Scaffold(
+                                                    appBar: AppBar(
+                                                        title: const Text(
+                                                            '新建论文档案')),
+                                                    body: Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .all(24),
+                                                        child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .stretch,
+                                                            children: [
+                                                              TextField(
+                                                                  controller:
+                                                                      title,
+                                                                  maxLength:
+                                                                      200,
+                                                                  decoration: const InputDecoration(
+                                                                      labelText:
+                                                                          '论文题目')),
+                                                              const SizedBox(
+                                                                  height: 16),
+                                                              OutlinedButton
+                                                                  .icon(
+                                                                      onPressed:
+                                                                          () async {
+                                                                        final picked = await FilePicker.pickFiles(
+                                                                            type: FileType
+                                                                                .custom,
+                                                                            allowedExtensions: [
+                                                                              'pdf',
+                                                                              'docx'
+                                                                            ],
+                                                                            withData:
+                                                                                kIsWeb);
+                                                                        if (picked ==
+                                                                                null ||
+                                                                            !c.mounted) { return; }
+                                                                        final file = picked
+                                                                            .files
+                                                                            .single;
+                                                                        if (file.size >
+                                                                            20 *
+                                                                                1024 *
+                                                                                1024) {
+                                                                          showNotice(
+                                                                              c,
+                                                                              '附件不能超过 20 MiB');
+                                                                          return;
+                                                                        }
+                                                                        updateForm(() =>
+                                                                            firstFile =
+                                                                                file);
+                                                                      },
+                                                                      icon: const Icon(
+                                                                          Icons
+                                                                              .attach_file),
+                                                                      label: Text(
+                                                                          firstFile?.name ??
+                                                                              '上传附件（PDF / Word，可选）')),
+                                                              const SizedBox(
+                                                                  height: 16),
+                                                              Align(
+                                                                  alignment:
+                                                                      Alignment
+                                                                          .centerLeft,
+                                                                  child:
+                                                                      FilledButton(
+                                                                          onPressed:
+                                                                              () {
+                                                                            if (title.text.trim().isEmpty) {
+                                                                              showNotice(c, '请填写论文题目');
+                                                                              return;
+                                                                            }
+                                                                            Navigator.pop(c);
+                                                                            create();
+                                                                          },
+                                                                          child:
+                                                                              const Text('创建档案'))),
+                                                            ])))))),
+                            icon: const Icon(Icons.add),
+                            label: const Text('新建档案'))),
                   if (!busy && scope != null && items.isEmpty)
                     const ResearchEmpty('还没有论文档案。学生创建后，可发布第一版稿件。'),
                   for (final row in items)
@@ -214,8 +319,6 @@ class _ThesesScreenState extends ConsumerState<ThesesScreen> {
                             })),
                   if (busy) const LinearProgressIndicator(),
                   if (error != null) ...[
-                    Text(error!,
-                        style: const TextStyle(color: ResearchDesign.red)),
                     TextButton(
                         onPressed: busy ? null : load,
                         child: const Text('重新加载'))
@@ -243,6 +346,17 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
   bool busy = false, accessLost = false, conflict = false;
   int epoch = 0;
   Timer? timer;
+  String? shownError;
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (error != null && error != shownError) {
+      final message = error!;
+      shownError = message;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) showNotice(context, message); });
+    }
+    if (error == null) shownError = null;
+  }
   @override
   void initState() {
     super.initState();
@@ -345,10 +459,12 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
     if (busy || accessLost) return;
     final ticket = epoch;
     final picked = await FilePicker.pickFiles(
-        type: FileType.custom, allowedExtensions: ['pdf', 'docx']);
+        type: FileType.custom,
+        withData: kIsWeb,
+        allowedExtensions: ['pdf', 'docx']);
     if (!valid(ticket) || picked == null) return;
     final next = picked.files.single;
-    if (next.path == null ||
+    if ((kIsWeb ? next.bytes == null : next.path == null) ||
         !['pdf', 'docx'].contains(next.extension?.toLowerCase())) {
       setState(() => error = '请选择可读取的 PDF 或 DOCX 文件');
       return;
@@ -387,7 +503,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
       final api = ref.read(apiClientProvider);
       final selected = file!;
       if (uploadedFileId == null) {
-        final digest = await sha256.bind(File(selected.path!).openRead()).first;
+        final digest = await pickedFileDigest(selected);
         if (!valid(ticket)) return;
         final slot =
             'thesis_upload_${Uri.encodeComponent('${api.dio.options.baseUrl}:$initialScope:${archive!['lab_id']}:$digest')}';
@@ -398,13 +514,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
         final uploaded = await api.request('POST', '/files',
             key: key,
             body: FormData.fromMap({
-              'file': await MultipartFile.fromFile(selected.path!,
-                  filename: selected.name,
-                  contentType: DioMediaType.parse(selected.extension
-                              ?.toLowerCase() ==
-                          'pdf'
-                      ? 'application/pdf'
-                      : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')),
+              'file': await pickedMultipart(selected),
               'purpose': 'paper',
               'lab_id': archive!['lab_id'],
               'client_upload_id': key
@@ -512,30 +622,15 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                   bytes.take(4).join(',') == '37,80,68,70'
               ? 'pdf'
               : 'docx';
-      final folder = await getTemporaryDirectory();
       if (!valid(ticket)) return;
       final safeId =
           target['id'].toString().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final saved = File(
-          '${folder.path}/yanji_${safeId}_v${target['revision_number']}.$extension');
-      await saved.writeAsBytes(bytes, flush: true);
-      if (!valid(ticket)) {
-        await saved.delete();
-        return;
-      }
-      final result = await OpenFilex.open(saved.path);
-      if (!valid(ticket)) return;
-      if (result.type != ResultType.done) {
-        final output = await FilePicker.saveFile(
-            dialogTitle: '保存稿件',
-            fileName: '论文第${target['revision_number']}稿.$extension',
-            bytes: await saved.readAsBytes());
-        if (!mounted || !valid(ticket)) return;
-        if (output != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('稿件已保存，可使用 PDF 或 Word 阅读器打开')));
-        }
-      }
+      await saveDownloadedFile(
+          bytes,
+          'yanji_${safeId}_v${target['revision_number']}.$extension',
+          extension == 'pdf'
+              ? 'application/pdf'
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     } on DioException catch (e) {
       if (e.response?.statusCode == 401) {
         ref.read(apiClientProvider).onSessionExpired?.call();
@@ -603,56 +698,78 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('current-$selectedRevision'),
-                            initialValue: selectedRevision,
-                            decoration:
-                                const InputDecoration(labelText: '当前稿件'),
-                            items: revisions
-                                .map((r) => DropdownMenuItem<String>(
+                          LayoutBuilder(builder: (context, box) {
+                            final selector = DropdownButtonFormField<String>(
+                              key: ValueKey('current-$selectedRevision'),
+                              initialValue: selectedRevision,
+                              isExpanded: true,
+                              decoration:
+                                  const InputDecoration(labelText: '当前稿件'),
+                              items: revisions
+                                  .map((r) => DropdownMenuItem<String>(
                                       value: r['id'].toString(),
                                       child:
-                                          Text('第 ${r['revision_number']} 稿'),
-                                    ))
-                                .toList(),
-                            onChanged: busy
-                                ? null
-                                : (id) {
-                                    if (id != null) selectRevision(id);
-                                  },
-                          ),
+                                          Text('第 ${r['revision_number']} 稿')))
+                                  .toList(),
+                              onChanged: busy
+                                  ? null
+                                  : (id) {
+                                      if (id != null) selectRevision(id);
+                                    },
+                            );
+                            final actions = Wrap(
+                                spacing: 12,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  OutlinedButton.icon(
+                                      onPressed: busy ? null : download,
+                                      icon: const Icon(Icons.download_outlined),
+                                      label: const Text('下载 / 打开稿件')),
+                                  AiActionPanel(
+                                      key: ValueKey(
+                                          'thesis-ai-$selectedRevision'),
+                                      title: 'AI 修改建议',
+                                      kind: 'research_qa',
+                                      paperId: selected['paper_id']?.toString(),
+                                      enabled: !busy &&
+                                          selected['ingest_status'] ==
+                                              'ready' &&
+                                          selected['paper_id'] != null,
+                                      compact: true,
+                                      action: '分析这版稿件',
+                                      question:
+                                          '请对照这版论文与导师反馈，列出需要修改的内容、需要补充的材料和建议修改顺序。不要补造实验结果。'),
+                                ]);
+                            if (box.maxWidth < 860) {
+                              return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    selector,
+                                    const SizedBox(height: 16),
+                                    actions
+                                  ]);
+                            }
+                            return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: selector),
+                                  const SizedBox(width: 16),
+                                  actions
+                                ]);
+                          }),
+                          const SizedBox(height: 16),
                           Text(ingestLabel(selected['ingest_status']),
                               style: TextStyle(
                                   color: selected['ingest_status'] == 'ready'
-                                      ? ResearchDesign.teal
-                                      : ResearchDesign.orange)),
+                                      ? ResearchDesign.accent
+                                      : ResearchDesign.muted)),
+                          if (selected['ingest_status'] != 'ready')
+                            TextButton(
+                                onPressed: busy ? null : load,
+                                child: const Text('刷新材料状态')),
                           Text(selected['change_summary']?.toString() ?? ''),
-                          OutlinedButton.icon(
-                              onPressed: busy ? null : download,
-                              icon: const Icon(Icons.download_outlined),
-                              label: const Text('下载 / 打开稿件')),
-                          const SizedBox(height: 8),
-                          ResearchHero(
-                              title: 'AI 修改建议',
-                              description: selected['ingest_status'] == 'ready'
-                                  ? '对照这版稿件与导师历史意见，帮你挑出最优先要改的地方。'
-                                  : '材料正在准备，解析完成后可请 AI 分析。',
-                              action: selected['ingest_status'] == 'ready'
-                                  ? '分析这版稿件'
-                                  : '刷新材料状态',
-                              onTap: () {
-                                if (busy) return;
-                                if (selected['ingest_status'] != 'ready') {
-                                  load();
-                                  return;
-                                }
-                                context.push(
-                                    Uri(path: '/assistant', queryParameters: {
-                                  'paper_id': selected['paper_id'].toString(),
-                                  'question':
-                                      '请对照这版论文与导师反馈，列出需要修改的内容、缺少的证据和建议修改顺序。不要补造实验结果。'
-                                }).toString());
-                              }),
                         ])),
                 ResearchPanel(
                     title: '这版稿件的导师反馈',
@@ -685,7 +802,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                                       Text(beijingTime(row['created_at']),
                                           style: const TextStyle(
                                               color: ResearchDesign.muted,
-                                              fontSize: 12))
+                                              fontSize: 13))
                                     ])),
                           if (mentor) ...[
                             const Text('反馈只针对当前选中的稿件。'),
@@ -755,55 +872,60 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                             onPressed: busy || conflict ? null : publish,
                             child: Text(busy ? '正在发布' : '上传并发布'))
                       ])),
-            ResearchPanel(
-                title: '历史稿件',
-                icon: Icons.history,
-                color: ResearchDesign.blue,
-                child: Column(children: [
-                  for (final row in revisions)
-                    ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: ResearchIcon(Icons.description_outlined,
-                            color: row['id'] == selectedRevision
-                                ? ResearchDesign.purple
-                                : ResearchDesign.blue),
-                        title: Text(
-                            '第 ${row['revision_number']} 稿${row == revisions.first ? ' · 最新' : ''}'),
-                        subtitle: Text(
-                            '${beijingTime(row['created_at'])}\n${row['change_summary'] ?? ''}'),
-                        trailing: row['id'] == selectedRevision
-                            ? const Icon(Icons.check_circle,
-                                color: ResearchDesign.teal)
-                            : const Icon(Icons.chevron_right),
-                        onTap: busy
-                            ? null
-                            : () => selectRevision(row['id'].toString()))
-                ])),
-            if (revisions.isNotEmpty)
-              ThesisFeedbackTrackerCard(revisions: revisions),
-            ResearchCharterCard(
-              thesisId: widget.thesisId,
-              isMentor: mentor,
-            ),
-            ThesisGovernanceActionsCard(
-              key: ValueKey('audit-$selectedRevision'),
-              thesisId: widget.thesisId,
-              revisionId: selectedRevision,
-              revisionNumber: selected?['revision_number'],
-              summaryIsExisting: mentor,
-              draftSummaryProvider: () => mentor
-                  ? (selected?['change_summary']?.toString() ?? '')
-                  : summary.text.trim(),
-              onMissingSummary: () {
-                summaryFocus.requestFocus();
-                final target = summaryKey.currentContext;
-                if (target != null) Scrollable.ensureVisible(target);
-              },
-            ),
+            ExpansionTile(
+                initiallyExpanded: MediaQuery.sizeOf(context).width < 840,
+                title: const Text('历史稿件与更多工具'),
+                children: [
+                  ResearchPanel(
+                      title: '历史稿件',
+                      icon: Icons.history,
+                      color: ResearchDesign.blue,
+                      child: Column(children: [
+                        for (final row in revisions)
+                          ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: ResearchIcon(Icons.description_outlined,
+                                  color: row['id'] == selectedRevision
+                                      ? ResearchDesign.purple
+                                      : ResearchDesign.blue),
+                              title: Text(
+                                  '第 ${row['revision_number']} 稿${row == revisions.first ? ' · 最新' : ''}'),
+                              subtitle: Text(
+                                  '${beijingTime(row['created_at'])}\n${row['change_summary'] ?? ''}'),
+                              trailing: row['id'] == selectedRevision
+                                  ? const Icon(Icons.check_circle,
+                                      color: ResearchDesign.teal)
+                                  : const Icon(Icons.chevron_right),
+                              onTap: busy
+                                  ? null
+                                  : () => selectRevision(row['id'].toString()))
+                      ])),
+                  if (revisions.isNotEmpty)
+                    ThesisFeedbackTrackerCard(revisions: revisions),
+                  ResearchCharterCard(
+                    thesisId: widget.thesisId,
+                    isMentor: mentor,
+                  ),
+                  ThesisGovernanceActionsCard(
+                    key: ValueKey('audit-$selectedRevision'),
+                    thesisId: widget.thesisId,
+                    revisionId: selectedRevision,
+                    revisionNumber: selected?['revision_number'],
+                    summaryIsExisting: mentor,
+                    draftSummaryProvider: () => mentor
+                        ? (selected?['change_summary']?.toString() ?? '')
+                        : summary.text.trim(),
+                    onMissingSummary: () {
+                      summaryFocus.requestFocus();
+                      final target = summaryKey.currentContext;
+                      if (target != null) Scrollable.ensureVisible(target);
+                    },
+                  ),
+                ]),
           ],
           if (busy) const LinearProgressIndicator(),
           if (error != null) ...[
-            Text(error!, style: const TextStyle(color: ResearchDesign.red)),
+
             if (!accessLost)
               TextButton(
                   onPressed: busy ? null : load,

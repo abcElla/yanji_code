@@ -1,3 +1,4 @@
+import 'notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'design_system.dart';
@@ -107,8 +108,9 @@ class ExperimentEditorScreen extends ConsumerStatefulWidget {
       this.studentId,
       this.stageId,
       this.returnOnSave = false,
+      this.embedded = false,
       super.key});
-  final bool returnOnSave;
+  final bool returnOnSave, embedded;
   final String taskId;
   final String? studentId, stageId;
   @override
@@ -133,6 +135,17 @@ class _ExperimentEditorScreenState
   bool get mentor => ref.read(roleProvider) == UserRole.mentor;
   bool get allowed =>
       ref.read(sessionProvider).valueOrNull?.collaborationEnabled == true;
+  String? shownError;
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (error != null && error != shownError) {
+      final message = error!;
+      shownError = message;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) showNotice(context, message); });
+    }
+    if (error == null) shownError = null;
+  }
   @override
   void initState() {
     super.initState();
@@ -349,6 +362,18 @@ class _ExperimentEditorScreenState
     }
   }
 
+  Widget recordSection(
+          {required String title,
+          required IconData icon,
+          Color? color,
+          required Widget child}) =>
+      widget.embedded
+          ? Padding(padding: const EdgeInsets.only(bottom: 8), child: child)
+          : ResearchPanel(
+              title: title,
+              icon: icon,
+              color: color ?? ResearchDesign.accent,
+              child: child);
   @override
   Widget build(BuildContext context) {
     ref.listen(sessionProvider, (previous, next) {
@@ -400,178 +425,203 @@ class _ExperimentEditorScreenState
             Navigator.of(context).pop();
           }
         },
-        child: Scaffold(
-          appBar: AppBar(title: Text(readOnly ? '查看实验记录' : '记录实验')),
-          body: ListView(padding: const EdgeInsets.all(20), children: [
-            if (!enabled) const Text('请登录并完成实验室绑定。'),
-            const Text('最近实验记录',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            if (!busy && records.isEmpty) const Text('暂无可查看的实验记录'),
-            for (final row in records)
-              ListTile(
-                  title: Text(displayValue(row['purpose'])),
-                  subtitle: Text(
-                      '${row['status'] == 'confirmed' ? '已确认' : '草稿'} · ${beijingTime(row['created_at'])}'),
-                  selected: row['id'] == selectedId,
-                  onTap: busy ? null : () => open(row['id'])),
-            if (cursor != null)
-              TextButton(
-                  onPressed: busy ? null : () => loadList(more: true),
-                  child: const Text('加载更多')),
-            if (!readOnly)
-              OutlinedButton(
-                  onPressed: busy || !enabled
-                      ? null
-                      : () async {
-                          if (await discardPermission() && mounted) {
-                            setState(() {
-                              fill(null);
-                              error = null;
-                            });
-                          }
-                        },
-                  child: const Text('新建实验记录')),
-            if (!readOnly || record != null) ...[
-              if (record != null)
-                Text('状态：${record!['status'] == 'confirmed' ? '已确认' : '草稿'}'),
-              const SizedBox(height: 12),
-              ResearchPanel(
-                  title: '记录目标',
-                  icon: Icons.flag_outlined,
-                  color: ResearchDesign.purple,
-                  child: TextField(
-                      controller: purpose,
-                      readOnly: readOnly,
-                      enabled: !busy && enabled,
-                      maxLines: 2,
-                      maxLength: 5000,
-                      decoration: const InputDecoration(labelText: '实验目的'))),
-              const SizedBox(height: 16),
-              ResearchPanel(
-                  title: '环境与参数',
-                  icon: Icons.tune,
-                  color: ResearchDesign.blue,
-                  child: TextField(
-                      controller: environment,
-                      readOnly: readOnly,
-                      enabled: !busy && enabled,
-                      minLines: 2,
-                      maxLines: 5,
-                      maxLength: 5000,
-                      decoration: const InputDecoration(
-                          labelText: '运行环境与设置',
-                          hintText: '写清使用的软件、数据划分和主要参数，方便以后复查。'))),
-              const SizedBox(height: 16),
-              ResearchPanel(
-                  title: '详细步骤',
-                  icon: Icons.format_list_numbered,
-                  color: ResearchDesign.blue,
-                  child: TextField(
-                      controller: steps,
-                      readOnly: readOnly,
-                      enabled: !busy && enabled,
-                      minLines: 3,
-                      maxLines: 8,
-                      maxLength: 20000,
-                      decoration:
-                          const InputDecoration(labelText: '操作步骤（每行一步）'))),
-              const SizedBox(height: 16),
-              ResearchPanel(
-                  title: '结果摘要',
-                  icon: Icons.analytics_outlined,
-                  color: ResearchDesign.teal,
-                  child: TextField(
-                      controller: results,
-                      readOnly: readOnly,
-                      enabled: !busy && enabled,
-                      maxLines: 5,
-                      maxLength: 20000,
-                      decoration:
-                          const InputDecoration(labelText: '实验结果（确认前必填）'))),
-              const SizedBox(height: 16),
-              ResearchPanel(
-                  title: '反思与后续',
-                  icon: Icons.lightbulb_outline,
-                  color: ResearchDesign.orange,
-                  child: TextField(
-                      controller: reflection,
-                      readOnly: readOnly,
-                      enabled: !busy && enabled,
-                      maxLines: 3,
-                      maxLength: 10000,
-                      decoration: const InputDecoration(labelText: '反思与下一步'))),
-              if (record == null && !readOnly)
-                DropdownButtonFormField<String>(
-                    initialValue: visibility,
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'private', child: Text('仅自己（默认）')),
-                      DropdownMenuItem(value: 'mentors', child: Text('向导师共享'))
-                    ],
-                    onChanged: busy
-                        ? null
-                        : (value) => setState(() {
-                              visibility = value!;
-                              dirty = true;
-                            }),
-                    decoration: const InputDecoration(labelText: '可见范围'))
-              else
-                Text(
-                    '可见范围：${visibility == 'private' ? '仅自己' : visibility == 'mentors' ? '导师' : '实验室'}（保留原设置）'),
-              const Text('仅自己保存的记录不会自动共享；选择向导师共享后，导师可查看已确认的记录。'),
-              if (record != null) ExperimentSavedSummary(record: record!),
-              if (!readOnly) ...[
-                FilledButton(
-                    onPressed: busy ||
-                            !enabled ||
-                            conflict ||
-                            (record != null && !detailVerified) ||
-                            (record != null && !dirty)
-                        ? null
-                        : save,
-                    child: Text(widget.returnOnSave ? '保存并确认材料' : '保存草稿')),
-                if (results.text.trim().isEmpty) const Text('请补充实验结果后再确认。'),
-                if (dirty && record != null) const Text('有未保存的修改，请先保存并核对内容。'),
-                OutlinedButton(
-                    onPressed: busy ||
-                            !enabled ||
-                            conflict ||
-                            !detailVerified ||
-                            !canConfirmExperiment(record, dirty: dirty)
-                        ? null
-                        : confirm,
-                    child: const Text('确认这份记录')),
-                AiActionPanel(
-                    title: 'AI 检查实验记录',
-                    kind: 'research_qa',
-                    stageId: widget.stageId,
-                    enabled: record?['status'] == 'confirmed' &&
-                        !dirty &&
-                        !busy &&
-                        detailVerified,
-                    description: record?['status'] == 'confirmed' && !dirty
-                        ? '核对已保存的目的、环境、步骤与结果，指出缺少的证据。分析不会修改或重新确认记录。'
-                        : '请先保存并确认这份记录，再让 AI 检查。',
-                    question:
-                        ('请对照当前任务与阶段目标，检查这份已确认的实验记录：目的：${record?['purpose'] ?? ''}；环境与参数：${record?['parameters'] ?? ''}；步骤：${record?['steps'] ?? ''}；结果：${record?['results'] ?? ''}；反思：${record?['reflection'] ?? ''}。指出可以核对的依据与缺失材料，不要补造数据。')
-                            .characters
-                            .take(4500)
-                            .toString(),
-                    action: '检查已确认记录'),
-              ],
-            ],
-            if (busy) const LinearProgressIndicator(),
-            if (error != null) ...[
-              SelectableText(error!, style: const TextStyle(color: Colors.red)),
-              TextButton(
-                  onPressed: busy
-                      ? null
-                      : selectedId != null
-                          ? () => open(selectedId!)
-                          : loadList,
-                  child: const Text('刷新最新记录'))
-            ],
-          ]),
-        ));
+        child: Builder(builder: (context) {
+          final content = ListView(
+              shrinkWrap: widget.embedded,
+              physics:
+                  widget.embedded ? const NeverScrollableScrollPhysics() : null,
+              padding:
+                  widget.embedded ? EdgeInsets.zero : const EdgeInsets.all(20),
+              children: [
+                if (!enabled) const Text('请登录并完成实验室绑定。'),
+                if (!widget.embedded || records.isNotEmpty)
+                  Text(widget.embedded ? '已保存的任务记录' : '最近实验记录',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                if (!widget.embedded && !busy && records.isEmpty)
+                  const Text('还没有记录，请填写本次进展'),
+                for (final row in records)
+                  ListTile(
+                      title: Text(displayValue(row['purpose'])),
+                      subtitle: Text(
+                          '${row['status'] == 'confirmed' ? '已确认' : '草稿'} · ${beijingTime(row['created_at'])}'),
+                      selected: row['id'] == selectedId,
+                      onTap: busy ? null : () => open(row['id'])),
+                if (cursor != null)
+                  TextButton(
+                      onPressed: busy ? null : () => loadList(more: true),
+                      child: const Text('加载更多')),
+                if (!readOnly)
+                  OutlinedButton(
+                      onPressed: busy || !enabled
+                          ? null
+                          : () async {
+                              if (await discardPermission() && mounted) {
+                                setState(() {
+                                  fill(null);
+                                  error = null;
+                                });
+                              }
+                            },
+                      child: Text(widget.embedded ? '新增记录' : '新建实验记录')),
+                if (!readOnly || record != null) ...[
+                  if (record != null)
+                    Text(
+                        '状态：${record!['status'] == 'confirmed' ? '已确认' : '草稿'}'),
+                  const SizedBox(height: 12),
+                  recordSection(
+                      title: widget.embedded ? '本次工作' : '记录目标',
+                      icon: Icons.flag_outlined,
+                      color: ResearchDesign.purple,
+                      child: TextField(
+                          controller: purpose,
+                          readOnly: readOnly,
+                          enabled: !busy && enabled,
+                          maxLines: 2,
+                          maxLength: 5000,
+                          decoration: InputDecoration(
+                              labelText:
+                                  widget.embedded ? '本次完成了什么' : '实验目的'))),
+                  const SizedBox(height: 16),
+                  ExpansionTile(title: const Text('过程与补充信息'), children: [
+                    recordSection(
+                        title: '环境与参数',
+                        icon: Icons.tune,
+                        color: ResearchDesign.blue,
+                        child: TextField(
+                            controller: environment,
+                            readOnly: readOnly,
+                            enabled: !busy && enabled,
+                            minLines: 2,
+                            maxLines: 5,
+                            maxLength: 5000,
+                            decoration: const InputDecoration(
+                                labelText: '运行环境与设置',
+                                hintText: '写清使用的软件、数据划分和主要参数，方便以后复查。'))),
+                    const SizedBox(height: 16),
+                    recordSection(
+                        title: '详细步骤',
+                        icon: Icons.format_list_numbered,
+                        color: ResearchDesign.blue,
+                        child: TextField(
+                            controller: steps,
+                            readOnly: readOnly,
+                            enabled: !busy && enabled,
+                            minLines: 3,
+                            maxLines: 8,
+                            maxLength: 20000,
+                            decoration: const InputDecoration(
+                                labelText: '操作步骤（每行一步）'))),
+                    const SizedBox(height: 16),
+                  ]),
+                  recordSection(
+                      title: '结果摘要',
+                      icon: Icons.analytics_outlined,
+                      color: ResearchDesign.teal,
+                      child: TextField(
+                          controller: results,
+                          readOnly: readOnly,
+                          enabled: !busy && enabled,
+                          maxLines: 5,
+                          maxLength: 20000,
+                          decoration: InputDecoration(
+                              labelText: widget.embedded
+                                  ? '进展与结果（确认前必填）'
+                                  : '实验结果（确认前必填）'))),
+                  const SizedBox(height: 16),
+                  recordSection(
+                      title: '反思与后续',
+                      icon: Icons.lightbulb_outline,
+                      color: ResearchDesign.orange,
+                      child: TextField(
+                          controller: reflection,
+                          readOnly: readOnly,
+                          enabled: !busy && enabled,
+                          maxLines: 3,
+                          maxLength: 10000,
+                          decoration:
+                              const InputDecoration(labelText: '反思与下一步'))),
+                  if (record == null && !readOnly)
+                    DropdownButtonFormField<String>(
+                        initialValue: visibility,
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'private', child: Text('仅自己（默认）')),
+                          DropdownMenuItem(
+                              value: 'mentors', child: Text('向导师共享'))
+                        ],
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                  visibility = value!;
+                                  dirty = true;
+                                }),
+                        decoration: const InputDecoration(labelText: '可见范围'))
+                  else
+                    Text(
+                        '可见范围：${visibility == 'private' ? '仅自己' : visibility == 'mentors' ? '导师' : '实验室'}（保留原设置）'),
+                  const Text('仅自己保存的记录不会自动共享；选择向导师共享后，导师可查看已确认的记录。'),
+                  if (record != null) ExperimentSavedSummary(record: record!),
+                  if (!readOnly) ...[
+                    FilledButton(
+                        onPressed: busy ||
+                                !enabled ||
+                                conflict ||
+                                (record != null && !detailVerified) ||
+                                (record != null && !dirty)
+                            ? null
+                            : save,
+                        child: Text(widget.returnOnSave ? '保存并确认材料' : '保存草稿')),
+                    if (results.text.trim().isEmpty) const Text('请补充实验结果后再确认。'),
+                    if (dirty && record != null)
+                      const Text('有未保存的修改，请先保存并核对内容。'),
+                    OutlinedButton(
+                        onPressed: busy ||
+                                !enabled ||
+                                conflict ||
+                                !detailVerified ||
+                                !canConfirmExperiment(record, dirty: dirty)
+                            ? null
+                            : confirm,
+                        child: const Text('确认这份记录')),
+                    if (!widget.embedded)
+                      AiActionPanel(
+                          title: 'AI 检查实验记录',
+                          kind: 'research_qa',
+                          stageId: widget.stageId,
+                          enabled: record?['status'] == 'confirmed' &&
+                              !dirty &&
+                              !busy &&
+                              detailVerified,
+                          description:
+                              record?['status'] == 'confirmed' && !dirty
+                                  ? '核对已保存的目的、环境、步骤与结果，指出缺少的证据。分析不会修改或重新确认记录。'
+                                  : '请先保存并确认这份记录，再让 AI 检查。',
+                          question:
+                              ('请对照当前任务与阶段目标，检查这份已确认的实验记录：目的：${record?['purpose'] ?? ''}；环境与参数：${record?['parameters'] ?? ''}；步骤：${record?['steps'] ?? ''}；结果：${record?['results'] ?? ''}；反思：${record?['reflection'] ?? ''}。指出可以核对的依据与缺失材料，不要补造数据。')
+                                  .characters
+                                  .take(4500)
+                                  .toString(),
+                          action: '检查已确认记录'),
+                  ],
+                ],
+                if (busy) const LinearProgressIndicator(),
+                if (error != null) ...[
+
+                  TextButton(
+                      onPressed: busy
+                          ? null
+                          : selectedId != null
+                              ? () => open(selectedId!)
+                              : loadList,
+                      child: const Text('刷新最新记录'))
+                ],
+              ]);
+          return widget.embedded
+              ? content
+              : Scaffold(
+                  appBar: AppBar(title: Text(readOnly ? '查看实验记录' : '记录实验')),
+                  body: content);
+        }));
   }
 }

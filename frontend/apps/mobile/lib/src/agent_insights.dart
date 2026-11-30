@@ -106,7 +106,7 @@ class CiteGuardStatusBadge extends StatelessWidget {
               label,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),
@@ -245,7 +245,7 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: ResearchDesign.accent,
                       ),
@@ -347,7 +347,7 @@ class _TraceStepRow extends StatelessWidget {
                       Text(
                         node.title,
                         style: const TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: ResearchDesign.ink,
                         ),
@@ -364,7 +364,7 @@ class _TraceStepRow extends StatelessWidget {
                         child: Text(
                           node.badge,
                           style: TextStyle(
-                            fontSize: 10.5,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: node.color,
                           ),
@@ -376,7 +376,7 @@ class _TraceStepRow extends StatelessWidget {
                   Text(
                     node.detail,
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       height: 1.45,
                       color: ResearchDesign.muted,
                     ),
@@ -443,10 +443,7 @@ class ProactiveClarificationCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFFFF8EE), Color(0xFFF9F6FF)]),
+        color: ResearchDesign.accentSoft,
         border: Border.all(color: const Color(0xFFF2D3A4)),
       ),
       child: Column(
@@ -476,7 +473,7 @@ class ProactiveClarificationCard extends StatelessWidget {
           Text(
             prompt,
             style: const TextStyle(
-              fontSize: 12.5,
+              fontSize: 13,
               height: 1.5,
               color: ResearchDesign.ink,
             ),
@@ -486,7 +483,7 @@ class ProactiveClarificationCard extends StatelessWidget {
             Text(
               '待补充：${missingInputs.take(3).map(stripTechnicalIds).join(' · ')}',
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 color: ResearchDesign.muted,
               ),
             ),
@@ -504,11 +501,11 @@ class ProactiveClarificationCard extends StatelessWidget {
                     color: ResearchDesign.accent,
                   ),
                   backgroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFFE1DAFF)),
+                  side: const BorderSide(color: ResearchDesign.border),
                   label: Text(
                     option,
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: ResearchDesign.ink,
                     ),
@@ -564,7 +561,7 @@ class MiniTaskDagCard extends StatelessWidget {
                     Text(
                       '按箭头查看任务先后关系',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 13,
                         color: ResearchDesign.muted,
                       ),
                     ),
@@ -631,7 +628,7 @@ class _DagStepTile extends StatelessWidget {
               stepId,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 11,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -697,7 +694,7 @@ class _MiniTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10.5,
+          fontSize: 13,
           fontWeight: FontWeight.w600,
           color: color,
         ),
@@ -903,7 +900,7 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
                   ),
                   Text(
                     '查看当前要求、历史调整与长期指导建议',
-                    style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                    style: TextStyle(fontSize: 13, color: ResearchDesign.muted),
                   ),
                 ],
               ),
@@ -969,7 +966,7 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
                     child: Text(
                       '当前为机制演示样例，非该学生真实科研记录',
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: Color(0xFF9A3412),
                       ),
@@ -1095,7 +1092,7 @@ class _MemoryStatBox extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             label,
-            style: const TextStyle(fontSize: 11.5, color: ResearchDesign.muted),
+            style: const TextStyle(fontSize: 13, color: ResearchDesign.muted),
           ),
         ],
       ),
@@ -1162,7 +1159,7 @@ class _MemoryEvolutionCard extends StatelessWidget {
                       Text(
                         badgeText,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: badgeColor,
                         ),
@@ -1205,7 +1202,7 @@ class _MemoryEvolutionCard extends StatelessWidget {
                 child: Text(
                   item.evolutionNote!,
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 13,
                     height: 1.45,
                     color: ResearchDesign.accent,
                   ),
@@ -1296,9 +1293,8 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-            colors: [Color(0xFFF5F3FF), Color(0xFFFCFBFF)]),
-        border: Border.all(color: const Color(0xFFE1DAFF)),
+        color: ResearchDesign.accentSoft,
+        border: Border.all(color: ResearchDesign.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1319,7 +1315,7 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
                     ? '共 ${revisions.length} 稿'
                     : '已处理 $addressedOrAccepted/$totalFeedback 项',
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: ResearchDesign.accent,
                 ),
@@ -1332,7 +1328,7 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 7,
-              backgroundColor: const Color(0xFFE1DAFF),
+              backgroundColor: ResearchDesign.border,
               valueColor:
                   const AlwaysStoppedAnimation<Color>(ResearchDesign.accent),
             ),
@@ -1362,7 +1358,7 @@ class ThesisFeedbackTrackerCard extends StatelessWidget {
                             label,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 13,
                               fontWeight: FontWeight.w600,
                               color: color,
                             ),
@@ -1442,7 +1438,7 @@ class _PulseCell extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: ResearchDesign.muted),
+            style: const TextStyle(fontSize: 13, color: ResearchDesign.muted),
           ),
         ],
       ),

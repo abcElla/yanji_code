@@ -144,7 +144,7 @@ class StatusPill extends StatelessWidget {
           borderRadius: BorderRadius.circular(6)),
       child: Text(statusLabel(status),
           style: TextStyle(
-              color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+              color: color, fontSize: 13, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -195,7 +195,7 @@ class TaskCard extends StatelessWidget {
                 const SizedBox(height: 10)
               ],
               Text('${task.type} · ${task.dueLabel}',
-                  style: const TextStyle(color: Color(0xFF717180))),
+                  style: const TextStyle(color: ResearchDesign.muted)),
               if (task.blockingReason != null) ...[
                 const SizedBox(height: 10),
                 Row(children: [
@@ -224,7 +224,7 @@ class EvidenceCard extends StatelessWidget {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const Icon(Icons.link_rounded, color: Color(0xFF5740F7)),
+              const Icon(Icons.link_rounded, color: ResearchDesign.accent),
               const SizedBox(width: 8),
               Expanded(
                   child: Text(evidence.title,
@@ -233,7 +233,8 @@ class EvidenceCard extends StatelessWidget {
             ]),
             const SizedBox(height: 7),
             Text(evidence.location,
-                style: const TextStyle(color: Color(0xFF717180), fontSize: 13)),
+                style:
+                    const TextStyle(color: ResearchDesign.muted, fontSize: 13)),
             const SizedBox(height: 10),
             Text('“${evidence.quote}”', style: const TextStyle(height: 1.55)),
           ]),
@@ -270,7 +271,7 @@ class MetricCard extends StatelessWidget {
                 style:
                     const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(color: Color(0xFF717180))),
+            Text(label, style: const TextStyle(color: ResearchDesign.muted)),
           ]),
         ),
       );

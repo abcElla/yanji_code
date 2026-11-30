@@ -157,8 +157,11 @@ void main() {
       await tester.ensureVisible(find.text(action));
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '计算复核步骤还需要说明');
-      await tester.tap(find.text('确认'));
+      await tester.enterText(
+          find.descendant(
+              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+          '计算复核步骤还需要说明');
+      await tester.tap(find.text(mentor ? '确认' : '保存困难说明'));
       await tester.pumpAndSettle();
       expect(written?['to_status'], mentor ? 'in_progress' : 'blocked');
       expect(written?['expected_version'], 7);

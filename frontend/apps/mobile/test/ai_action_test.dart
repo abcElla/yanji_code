@@ -21,6 +21,8 @@ void main() {
         } else if (r.method == 'POST') {
           write = r;
           resolveData(r, h, {'run_id': 'weekly-run', 'status': 'queued'});
+        } else if (r.path.endsWith('/events')) {
+          resolveData(r, h, {'events': [], 'next_seq': 0});
         } else {
           resolveData(r, h, {'id': 'weekly-run', 'status': 'succeeded'});
         }
@@ -47,12 +49,14 @@ void main() {
           container: container,
           child: MaterialApp.router(routerConfig: router)));
       await tester.pumpAndSettle();
+      final initialSize = tester.getSize(find.byType(AiActionPanel));
       await tapText(tester, '生成周报');
+      expect(tester.getSize(find.byType(AiActionPanel)), initialSize);
       expect(write!.data['input'], {
         'week_start': reportId == null ? currentWeek() : '2026-09-28',
         if (reportId != null) 'report_id': reportId,
       });
-      await tapText(tester, '返回');
+      expect(router.routeInformationProvider.value.uri.path, '/');
     });
   }
   for (final mentor in [false, true]) {
@@ -65,6 +69,8 @@ void main() {
         if (r.method == 'POST') {
           writes.add(r);
           resolveData(r, h, {'run_id': 'run-real', 'status': 'queued'});
+        } else if (r.path.endsWith('/events')) {
+          resolveData(r, h, {'events': [], 'next_seq': 0});
         } else {
           resolveData(r, h, {
             'id': 'run-real',
@@ -113,7 +119,7 @@ void main() {
           mentor
               ? {'horizon_days': 7, 'report_id': 'report-real'}
               : {'question': '核对材料'});
-      await tapText(tester, '返回分析');
+      expect(router.routeInformationProvider.value.uri.path, '/');
       expect(find.text('材料不足，请补充后重新分析'), findsOneWidget);
       container.read(selectedStudentProvider.notifier).state = 'different';
       await tester.pumpAndSettle();

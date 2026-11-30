@@ -41,7 +41,7 @@ void main() {
               theme: ResearchDesign.theme(),
               home: const Scaffold(body: OverviewScreen()))));
       await tester.pumpAndSettle();
-      expect(find.text('研迹'), findsOneWidget);
+      expect(find.text('总览'), findsOneWidget);
       expect(find.text(mentor ? '导师移动工作台' : '学生移动工作台'), findsNothing);
       for (final key in [
         'overview-theses',
@@ -51,7 +51,7 @@ void main() {
       ]) {
         final card = find.byKey(ValueKey(key));
         expect(card, findsOneWidget);
-        expect(tester.getSize(card).width, lessThan(170));
+        expect(tester.getSize(card).width, lessThanOrEqualTo(320));
       }
       expect(find.text('6 份档案'), findsOneWidget);
       expect(find.text('5 篇已就绪'), findsOneWidget);

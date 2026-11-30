@@ -70,7 +70,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                     Text(
                       '组会前 1 分钟看清卡点与待拍板事项',
                       style:
-                          TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                          TextStyle(fontSize: 13, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
@@ -179,7 +179,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                                     Text(
                                       item['action']?.toString() ?? '',
                                       style: const TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 13,
                                         color: ResearchDesign.muted,
                                       ),
                                     ),
@@ -225,7 +225,7 @@ class MentorLabRadarCard extends ConsumerWidget {
             ),
             error: (_, __) => const Text(
               '学生进展暂未加载，请下拉重试。',
-              style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+              style: TextStyle(fontSize: 13, color: ResearchDesign.muted),
             ),
           ),
         ],
@@ -263,7 +263,7 @@ class _RadarPill extends StatelessWidget {
           ),
           Text(
             label,
-            style: const TextStyle(fontSize: 11.5, color: ResearchDesign.muted),
+            style: const TextStyle(fontSize: 13, color: ResearchDesign.muted),
           ),
         ],
       ),
@@ -362,7 +362,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
                 minLines: 3,
                 maxLines: 5,
                 decoration: const InputDecoration(
-                  labelText: '不可越过的方向边界',
+                  labelText: '研究中需要遵守的要求',
                   hintText: '例如：不擅自扩题、不把模拟输入外推为真实数据',
                 ),
               ),
@@ -376,7 +376,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('锁定为最新要求'),
+            child: const Text('保存导师要求'),
           ),
         ],
       ),
@@ -430,11 +430,8 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFF3F0FF), Color(0xFFFAF9FF)]),
-        border: Border.all(color: const Color(0xFFD9CFFF)),
+        color: ResearchDesign.accentSoft,
+        border: Border.all(color: ResearchDesign.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,7 +456,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
                 child: Text(
                   locked ? 'v$version · 已锁定' : 'v$version · 基线',
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: ResearchDesign.accent,
                   ),
@@ -479,15 +476,15 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE7E2FF)),
+              border: Border.all(color: ResearchDesign.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  '不可越过边界',
+                  '需要遵守的要求',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
                     color: ResearchDesign.orange,
                   ),
@@ -496,7 +493,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
                 Text(
                   data['red_lines']?.toString() ?? '',
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     height: 1.5,
                     color: ResearchDesign.muted,
                   ),
@@ -629,7 +626,7 @@ class _ThesisGovernanceActionsCardState
                     Text(
                       '核对修改说明与已有记录，练习回答答辩问题',
                       style:
-                          TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                          TextStyle(fontSize: 13, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
@@ -642,7 +639,7 @@ class _ThesisGovernanceActionsCardState
                   ? '检查对象：本次修改说明与已有记录'
                   : '检查对象：第 ${widget.revisionNumber} 稿${widget.summaryIsExisting ? '已有' : '本次'}修改说明与已有记录',
               style:
-                  const TextStyle(fontSize: 12, color: ResearchDesign.muted)),
+                  const TextStyle(fontSize: 13, color: ResearchDesign.muted)),
           Row(
             children: [
               Expanded(
@@ -681,7 +678,7 @@ class _ThesisGovernanceActionsCardState
               const Text(
                 '同组优秀参考',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: ResearchDesign.accent,
                 ),
@@ -701,13 +698,13 @@ class _ThesisGovernanceActionsCardState
                       Text(
                         ex['title']?.toString() ?? '',
                         style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                            fontSize: 13, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 3),
                       Text(
                         ex['takeaway']?.toString() ?? '',
                         style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             color: ResearchDesign.muted,
                             height: 1.45),
                       ),
@@ -754,14 +751,14 @@ class _AuditCheckRow extends StatelessWidget {
                 Text(
                   '${check['detail'] ?? ''}',
                   style: const TextStyle(
-                      fontSize: 12, color: ResearchDesign.muted, height: 1.45),
+                      fontSize: 13, color: ResearchDesign.muted, height: 1.45),
                 ),
                 if ('${check['suggestion'] ?? ''}'.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       '建议：${check['suggestion']}',
-                      style: TextStyle(fontSize: 12, color: color, height: 1.4),
+                      style: TextStyle(fontSize: 13, color: color, height: 1.4),
                     ),
                   ),
               ],
@@ -929,7 +926,7 @@ class _AdversarialReviewBodyState
                   ),
                   Text(
                     '结合你的论文、实验库与导师要求，提前演练三类评委追问',
-                    style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                    style: TextStyle(fontSize: 13, color: ResearchDesign.muted),
                   ),
                 ],
               ),
@@ -1010,7 +1007,7 @@ class _ChallengeCard extends StatelessWidget {
                 child: Text(
                   challenge['role_name']?.toString() ?? '评委',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
                     color: badgeColor,
                   ),
@@ -1028,7 +1025,7 @@ class _ChallengeCard extends StatelessWidget {
           Text(
             '追问原因：${challenge['why_asked'] ?? ''}',
             style: const TextStyle(
-                fontSize: 12, color: ResearchDesign.muted, height: 1.45),
+                fontSize: 13, color: ResearchDesign.muted, height: 1.45),
           ),
           const SizedBox(height: 8),
           Container(
@@ -1041,7 +1038,7 @@ class _ChallengeCard extends StatelessWidget {
             child: Text(
               '应答思路：${challenge['defense_tip'] ?? ''}',
               style: const TextStyle(
-                  fontSize: 12, color: ResearchDesign.accent, height: 1.45),
+                  fontSize: 13, color: ResearchDesign.accent, height: 1.45),
             ),
           ),
           const SizedBox(height: 10),
@@ -1101,14 +1098,14 @@ class _ChallengeCard extends StatelessWidget {
                   for (final s in (evaluation!['strengths'] as List? ?? []))
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
-                      child: Text('✓ $s', style: const TextStyle(fontSize: 12)),
+                      child: Text('✓ $s', style: const TextStyle(fontSize: 13)),
                     ),
                   for (final im in (evaluation!['improvements'] as List? ?? []))
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
                       child: Text('• 可加强：$im',
                           style: const TextStyle(
-                              fontSize: 12, color: ResearchDesign.orange)),
+                              fontSize: 13, color: ResearchDesign.orange)),
                     ),
                 ],
               ),
@@ -1291,7 +1288,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                   ),
                   Text(
                     '搜索组内文献、周报、论文与求职经验',
-                    style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                    style: TextStyle(fontSize: 13, color: ResearchDesign.muted),
                   ),
                 ],
               ),
@@ -1338,7 +1335,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text(label, style: const TextStyle(fontSize: 12)),
+                    label: Text(label, style: const TextStyle(fontSize: 13)),
                     selected: _selectedCat == key,
                     onSelected: (_) => setState(() => _selectedCat = key),
                   ),
@@ -1409,7 +1406,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                         Text(
                           '${ex['anonymous_source'] ?? ''} · ${ex['curated_by_name'] ?? '同组'}',
                           style: const TextStyle(
-                              fontSize: 11.5, color: ResearchDesign.accent),
+                              fontSize: 13, color: ResearchDesign.accent),
                         ),
                         const SizedBox(height: 6),
                         Text(
@@ -1461,7 +1458,7 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 13,
                               color: ResearchDesign.muted,
                               height: 1.45),
                         ),
@@ -1528,7 +1525,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                   ),
                   Text(
                     '本周进展与上周待办完成情况',
-                    style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
+                    style: TextStyle(fontSize: 13, color: ResearchDesign.muted),
                   ),
                 ],
               ),
@@ -1625,7 +1622,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                               child: Text(
                                 s['carryover_summary']?.toString() ?? '',
                                 style: const TextStyle(
-                                    fontSize: 11.5,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                     color: ResearchDesign.accent),
                               ),
@@ -1641,7 +1638,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                         Text(
                           '论文/周报：${s['thesis_summary'] ?? ''} · ${s['report_status'] ?? ''}',
                           style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 13,
                               color: ResearchDesign.muted,
                               height: 1.4),
                         ),
@@ -1649,7 +1646,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                         Text(
                           '卡点提醒：${s['blocker_summary'] ?? ''}',
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 13,
                             color: s['has_blocker'] == true
                                 ? ResearchDesign.red
                                 : ResearchDesign.teal,

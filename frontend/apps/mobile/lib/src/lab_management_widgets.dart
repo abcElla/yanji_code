@@ -183,7 +183,7 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
                           ? '仅导师可标记，默认记录当前时间并同步到学生页面'
                           : '由导师巡查记录，便于回溯与自我提醒',
                       style: const TextStyle(
-                          fontSize: 12, color: ResearchDesign.muted),
+                          fontSize: 13, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
@@ -318,7 +318,7 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
                                     child: Text(
                                       r['note'].toString(),
                                       style: const TextStyle(
-                                          fontSize: 12,
+                                          fontSize: 13,
                                           color: ResearchDesign.muted),
                                     ),
                                   ),
@@ -333,7 +333,7 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
             },
             loading: () => const LinearProgressIndicator(),
             error: (_, __) => const Text('考勤记录加载失败，请下拉刷新重试。',
-                style: TextStyle(fontSize: 12, color: ResearchDesign.muted)),
+                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
           ),
         ],
       ),
@@ -343,7 +343,8 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
 
 /// Word (.docx) 周报一键上传自动提取 + 导师全组周报汇总筛选与一键打开/直接回复
 class WordReportHubCard extends ConsumerStatefulWidget {
-  const WordReportHubCard({super.key});
+  const WordReportHubCard({this.actions = const [], super.key});
+  final List<Widget> actions;
 
   @override
   ConsumerState<WordReportHubCard> createState() => _WordReportHubCardState();
@@ -502,7 +503,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFD9CFFF)),
+        border: Border.all(color: ResearchDesign.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -517,7 +518,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Word 周报',
+                      '周报',
                       style: const TextStyle(
                           fontSize: 15.5, fontWeight: FontWeight.w700),
                     ),
@@ -526,27 +527,35 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                           ? '查看全组周报，可按学生和状态筛选。'
                           : '上传 .docx 文件，查看进展、计划和导师回复。',
                       style: const TextStyle(
-                          fontSize: 12, color: ResearchDesign.muted),
+                          fontSize: 13, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
               ),
-              if (!isMentor)
-                FilledButton.icon(
-                  key: const ValueKey('upload-word-report-btn'),
-                  onPressed: uploading ? null : _uploadWordReport,
-                  icon: uploading
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.upload_file, size: 17),
-                  label: Text(uploading ? '提取中…' : '上传 Word'),
-                ),
             ],
           ),
+          const SizedBox(height: 12),
+          Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.start,
+              children: [
+                if (!isMentor)
+                  FilledButton.icon(
+                    key: const ValueKey('upload-word-report-btn'),
+                    onPressed: uploading ? null : _uploadWordReport,
+                    icon: uploading
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.upload_file, size: 17),
+                    label: Text(uploading ? '提取中…' : '上传 Word'),
+                  ),
+                ...widget.actions,
+              ]),
           const SizedBox(height: 12),
           asyncData.when(
             data: (data) {
@@ -584,7 +593,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                         ])
                           ChoiceChip(
                             label: Text(label,
-                                style: const TextStyle(fontSize: 12)),
+                                style: const TextStyle(fontSize: 13)),
                             selected: statusFilter == st,
                             onSelected: (_) =>
                                 setState(() => statusFilter = st),
@@ -661,8 +670,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                           const SizedBox(height: 6),
                           Text(
                             '本周进展：${it['extracted_done'] ?? ''}',
-                            style:
-                                const TextStyle(fontSize: 12.5, height: 1.45),
+                            style: const TextStyle(fontSize: 13, height: 1.45),
                           ),
                           if ((it['extracted_issues']?.toString() ?? '')
                               .isNotEmpty)
@@ -671,7 +679,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                               child: Text(
                                 '问题/卡点：${it['extracted_issues']}',
                                 style: const TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 13,
                                     color: ResearchDesign.muted,
                                     height: 1.4),
                               ),
@@ -683,7 +691,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                               child: Text(
                                 '下周计划：${it['extracted_next']}',
                                 style: const TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 13,
                                     color: ResearchDesign.muted,
                                     height: 1.4),
                               ),
@@ -702,7 +710,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                               child: Text(
                                 '导师回复（${it['replied_by_name'] ?? '导师'}）：${it['mentor_reply']}',
                                 style: const TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 13,
                                     color: ResearchDesign.teal,
                                     fontWeight: FontWeight.w600),
                               ),
@@ -739,7 +747,7 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
             },
             loading: () => const LinearProgressIndicator(),
             error: (_, __) => const Text('Word 周报汇总暂未加载，请下拉刷新重试。',
-                style: TextStyle(fontSize: 12, color: ResearchDesign.muted)),
+                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
           ),
         ],
       ),
@@ -767,7 +775,7 @@ class _WordStatusBadge extends StatelessWidget {
       child: Text(
         label,
         style:
-            TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+            TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
       ),
     );
   }

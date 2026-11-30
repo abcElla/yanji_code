@@ -47,7 +47,12 @@ void main() {
       } else if (r.path == '/papers') {
         resolveData(r, h, {
           'papers': [
-            {'id': 'paper', 'owner_id': 'student-a', 'title': '真实文献', 'ingest_status': 'ready'}
+            {
+              'id': 'paper',
+              'owner_id': 'student-a',
+              'title': '真实文献',
+              'ingest_status': 'ready'
+            }
           ]
         });
       } else {
@@ -84,8 +89,7 @@ void main() {
     expect(tester.widget<OutlinedButton>(viewButton).onPressed, isNull);
     expect(
         tester
-            .widget<OutlinedButton>(
-                find.widgetWithText(OutlinedButton, 'AI 导读'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'AI 导读'))
             .onPressed,
         isNull);
     expect(writes, isEmpty);
@@ -98,14 +102,14 @@ void main() {
     expect(writes.single, {
       'kind': 'paper_guide',
       'subject': {'student_id': 'student-a', 'paper_id': 'paper'},
-      'input': {}
+      'input': {},
+      'client_context': {}
     });
-    router.pop();
-    await tester.pumpAndSettle();
+
     await tapText(tester, '查看笔记');
     expect(queries.single, {'paper_id': 'paper', 'student_id': 'student-a'});
     expect(find.text('AI 文献导读'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('学生已确认的结论'), 300);
+    await tester.scrollUntilVisible(find.text('学生已确认的结论'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('学生已确认的结论'), findsOneWidget);
   });
 }

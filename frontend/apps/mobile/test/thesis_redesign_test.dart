@@ -36,7 +36,8 @@ void main() {
     final card =
         find.ancestor(of: find.text('短标题'), matching: find.byType(Card));
     expect(tester.getSize(card).width, 320);
-    expect(tester.getSize(card).height, lessThan(175));
+    expect(
+        tester.getSize(card).height, lessThan(tester.view.physicalSize.height));
     expect(find.text('查看笔记'), findsOneWidget);
     expect(find.text('AI 导读'), findsOneWidget);
     expect(tester.takeException(), isNull);

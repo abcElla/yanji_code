@@ -58,7 +58,7 @@ class _GuidancePageState extends ConsumerState<GuidancePage> {
                           ? '写下学生需要准备的材料和注意事项，AI 会结合这些要求帮学生把关进度。'
                           : '按阶段筛选导师沉淀的写作、实验与周报规范，随时对照自查。',
                       style: const TextStyle(
-                          height: 1.7, color: Color(0xFF717180))),
+                          height: 1.7, color: ResearchDesign.muted)),
                   const SizedBox(height: 16),
                   if (mentor) ...[
                     FilledButton.icon(
@@ -74,8 +74,9 @@ class _GuidancePageState extends ConsumerState<GuidancePage> {
                           final p = r['phase']?.toString().trim() ?? '';
                           if (p.isNotEmpty) phases.add(p);
                         }
-                        final activePhase =
-                            phases.contains(selectedPhase) ? selectedPhase : '全部';
+                        final activePhase = phases.contains(selectedPhase)
+                            ? selectedPhase
+                            : '全部';
                         final filtered = activePhase == '全部'
                             ? rows
                             : rows
@@ -110,70 +111,66 @@ class _GuidancePageState extends ConsumerState<GuidancePage> {
                                 child: Text('当前筛选下还没有科研指导内容',
                                     textAlign: TextAlign.center)),
                           for (final row in filtered)
-                              Card(
-                                  child: Padding(
-                                      padding: const EdgeInsets.all(18),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            Text(
-                                                row['title']?.toString() ??
-                                                    '科研指导',
-                                                style: const TextStyle(
-                                                    fontSize: 17,
+                            Card(
+                                child: Padding(
+                                    padding: const EdgeInsets.all(18),
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Text(
+                                              row['title']?.toString() ??
+                                                  '科研指导',
+                                              style: const TextStyle(
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.w700)),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                              row['phase']?.toString() ??
+                                                  '通用指导',
+                                              style: const TextStyle(
+                                                  color:
+                                                      ResearchDesign.accent)),
+                                          const SizedBox(height: 12),
+                                          Text(row['content']?.toString() ?? '',
+                                              style:
+                                                  const TextStyle(height: 1.7)),
+                                          if ((row['requirements'] as List? ??
+                                                  [])
+                                              .isNotEmpty) ...[
+                                            const SizedBox(height: 16),
+                                            const Text('需要准备',
+                                                style: TextStyle(
                                                     fontWeight:
-                                                        FontWeight.w700)),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                                row['phase']?.toString() ??
-                                                    '通用指导',
-                                                style: const TextStyle(
-                                                    color: Color(0xFF5740F7))),
-                                            const SizedBox(height: 12),
-                                            Text(
-                                                row['content']?.toString() ??
-                                                    '',
-                                                style: const TextStyle(
-                                                    height: 1.7)),
-                                            if ((row['requirements'] as List? ??
-                                                    [])
-                                                .isNotEmpty) ...[
-                                              const SizedBox(height: 16),
-                                              const Text('需要准备',
-                                                  style: TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w600)),
-                                              for (final item
-                                                  in row['requirements']
-                                                      as List)
-                                                Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            top: 8),
-                                                    child: Row(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .start,
-                                                        children: [
-                                                          const Icon(
-                                                              Icons
-                                                                  .check_circle_outline,
-                                                              size: 18,
-                                                              color: Color(
-                                                                  0xFF5740F7)),
-                                                          const SizedBox(
-                                                              width: 8),
-                                                          Expanded(
-                                                              child: Text(
-                                                                  item
-                                                                      .toString(),
-                                                                  style: const TextStyle(
-                                                                      height:
-                                                                          1.5))),
-                                                        ])),
-                                            ],
-                                          ]))),
+                                                        FontWeight.w600)),
+                                            for (final item
+                                                in row['requirements'] as List)
+                                              Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          top: 8),
+                                                  child: Row(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        const Icon(
+                                                            Icons
+                                                                .check_circle_outline,
+                                                            size: 18,
+                                                            color: Color(
+                                                                0xFF5740F7)),
+                                                        const SizedBox(
+                                                            width: 8),
+                                                        Expanded(
+                                                            child: Text(
+                                                                item.toString(),
+                                                                style: const TextStyle(
+                                                                    height:
+                                                                        1.5))),
+                                                      ])),
+                                          ],
+                                        ]))),
                         ];
                       },
                       loading: () =>

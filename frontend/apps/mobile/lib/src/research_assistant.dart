@@ -199,7 +199,7 @@ class _ResearchAssistantScreenState
           if (mentor && studentId != null && paperId == null) ...[
             const SizedBox(height: 10),
             const Text('导师快捷查进度（点击填入）',
-                style: TextStyle(fontSize: 12, color: Color(0xFF717180))),
+                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -215,7 +215,7 @@ class _ResearchAssistantScreenState
                       prompt.length > 16
                           ? '${prompt.substring(0, 16)}…'
                           : prompt,
-                      style: const TextStyle(fontSize: 12),
+                      style: const TextStyle(fontSize: 13),
                     ),
                     onPressed: busy
                         ? null

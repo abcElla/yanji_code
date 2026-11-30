@@ -70,7 +70,10 @@ void main() {
     int reads = 0;
     api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) async {
       if (r.path != '/notifications/n/read') {
-        h.resolve(Response(requestOptions: r, statusCode: 200, data: {'code': 0, 'data': {'items': []}}));
+        h.resolve(Response(requestOptions: r, statusCode: 200, data: {
+          'code': 0,
+          'data': {'items': []}
+        }));
         return;
       }
       reads++;
@@ -200,7 +203,8 @@ void main() {
     await tester.scrollUntilVisible(find.text('有任务需要处理'), 250);
     expect(find.text('有任务需要处理'), findsOneWidget);
     expect(find.text('已超过截止时间，请检查进展'), findsOneWidget);
-    await tester.scrollUntilVisible(find.byTooltip('消息'), -250);
+    await tester.scrollUntilVisible(find.byTooltip('消息'), -250,
+        scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byTooltip('消息'));
     await tester.pumpAndSettle();
     expect(find.text('阶段审阅'), findsOneWidget);

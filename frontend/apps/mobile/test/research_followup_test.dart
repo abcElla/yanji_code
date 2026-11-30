@@ -1,3 +1,4 @@
+import 'package:yanji_mobile/src/screens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yanji_mobile/src/research_followups.dart';
 import 'package:flutter/material.dart';
@@ -292,7 +293,9 @@ void main() {
     await tester.tap(find.text('检查任务安排'));
     await tester.pumpAndSettle();
     expect(calls, 1);
-    expect(find.text('真实运行 skill-run'), findsOneWidget);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(tester.widget<AgentRunScreen>(find.byType(AgentRunScreen)).runId,
+        'skill-run');
   });
   testWidgets(
     'the mentor chat keeps the phase plan collapsed until requested',

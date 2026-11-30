@@ -1,7 +1,8 @@
+import 'screens.dart' show AgentRunScreen;
 import 'package:flutter/material.dart';
-import 'package:lucide_flutter/lucide_flutter.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+
 import 'data.dart';
 import 'models.dart';
 import 'design_system.dart';
@@ -18,12 +19,13 @@ class AiActionPanel extends ConsumerStatefulWidget {
       this.question,
       this.description = '结合已保存的任务、记录和材料分析。建议需要你核对后确认。',
       this.enabled = true,
+      this.compact = false,
       this.action = '开始分析',
       super.key});
   final String title, kind, action;
   final String? stageId, taskId, paperId, reportId, question;
   final String description;
-  final bool enabled;
+  final bool enabled, compact;
   @override
   ConsumerState<AiActionPanel> createState() => _AiActionPanelState();
 }
@@ -32,6 +34,25 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
   String? runId, error;
   Map<String, dynamic>? run;
   bool busy = false;
+  String progress = '';
+  void showResult() {
+    showDialog(
+        context: context,
+        builder: (c) => Dialog(
+            child: SizedBox(
+                width: 900,
+                height: 720,
+                child: Column(children: [
+                  Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton(
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.pop(c),
+                          icon: const Icon(Icons.close))),
+                  Expanded(child: AgentRunScreen(runId: runId)),
+                ]))));
+  }
+
   int epoch = 0;
   @override
   void dispose() {
@@ -50,6 +71,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     setState(() {
       runId = null;
       run = null;
+      progress = '';
       error = null;
       busy = false;
     });
@@ -67,6 +89,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
       epoch++;
       runId = null;
       run = null;
+      progress = '';
       error = null;
       busy = false;
     }
@@ -80,6 +103,8 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     setState(() {
       busy = true;
       error = null;
+      progress = '';
+      run = null;
     });
     try {
       final api = ref.read(apiClientProvider);
@@ -128,17 +153,39 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
         run = {'status': created['status']};
       }
       if (!mounted || !valid()) return;
-      await context.push('/agent?run_id=${Uri.encodeComponent(runId!)}');
-      if (!valid()) return;
-      final latest = await api.get('/agent-runs/$runId');
-      if (!valid()) return;
-      await verifyReadableRunSources(api, latest['result']);
-      if (valid()) setState(() => run = latest);
+      do {
+        final latest = await api.get('/agent-runs/$runId');
+        if (!valid()) return;
+        await verifyReadableRunSources(api, latest['result']);
+        final events = await api.runEvents(runId!);
+        if (!valid()) return;
+        setState(() {
+          run = latest;
+          progress = events.isEmpty
+              ? runStatusLabel(latest['status'])
+              : events
+                  .map((e) =>
+                      '${eventStepLabel(e['step'] ?? e['type'])} · ${eventStatusLabel(e['status'])}')
+                  .join('\n');
+          if (!['queued', 'running'].contains(latest['status'])) {
+            final result = latest['result'];
+            if (result is Map) {
+              progress = result['outcome'] == 'insufficient_evidence' ||
+                      result['outcome'] == 'needs_input'
+                  ? '材料不足，请补充后重新分析'
+                  : (result['summary']?.toString() ?? '分析完成，点击查看结果');
+            }
+          }
+        });
+        if (!['queued', 'running'].contains(latest['status'])) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } while (valid());
     } catch (e) {
       if (valid()) {
         setState(() {
           if (isAccessFailure(e)) {
             run = null;
+            progress = '';
             runId = null;
           }
           error = e.toString();
@@ -171,77 +218,49 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     final result = run?['result'] is Map
         ? Map<String, dynamic>.from(run!['result'])
         : null;
-    final status = error != null
-        ? '分析失败，请重试'
-        : busy
-            ? '正在分析'
-            : result?['outcome'] == 'insufficient_evidence' ||
-                    result?['outcome'] == 'needs_input'
-                ? '材料不足，请补充后重新分析'
-                : run == null
-                    ? '尚未生成'
-                    : runStatusLabel(run!['status']);
     final enabled = widget.enabled && scope() != null && !busy;
     return Container(
-        width: double.infinity,
+        height: widget.compact ? 200 : 220,
+        width: widget.compact ? 320 : double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-            gradient: const LinearGradient(
-                colors: [Color(0xFFF0EDFF), Color(0xFFFCFBFF)]),
+            color: ResearchDesign.accentSoft,
             borderRadius: ResearchDesign.radius,
-            border: Border.all(color: const Color(0xFFE1DAFF))),
-        child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(children: [
-                    const Icon(LucideIcons.notebookPen,
-                        size: 20, color: ResearchDesign.accent),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Text(widget.title,
-                            style: const TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700)))
-                  ]),
-                  if (run != null || busy || error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(status,
-                        style: const TextStyle(color: ResearchDesign.muted)),
-                  ],
-                  if (widget.description.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(widget.description,
-                        style: const TextStyle(color: ResearchDesign.muted)),
-                  ],
-                  const SizedBox(height: 12),
-                  if (scope() == null) const Text('请先选择已绑定的学生。'),
-                  if (error != null)
-                    Text(error!,
-                        style: const TextStyle(color: ResearchDesign.red)),
-                  if (busy) const LinearProgressIndicator(),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    FilledButton.icon(
-                        onPressed: enabled ? () => launch() : null,
-                        icon: busy
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(LucideIcons.arrowRight, size: 16),
-                        label: Text(runId == null ? widget.action : '重新分析')),
-                    if (runId != null)
-                      TextButton(
-                          onPressed:
-                              enabled ? () => launch(existing: true) : null,
-                          child: const Text('查看分析与待确认建议'))
-                  ]),
-                  if (result != null)
-                    ExpansionTile(
-                        tilePadding: EdgeInsets.zero,
-                        title: const Text('展开分析结果与依据'),
-                        children: [AgentResultCards(result)]),
-                ])));
+            border: Border.all(color: ResearchDesign.border)),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(widget.title,
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            FilledButton(
+                onPressed: enabled ? () => launch() : null,
+                child: Text(busy
+                    ? '正在分析…'
+                    : runId == null
+                        ? widget.action
+                        : '重新分析')),
+            if (result != null)
+              TextButton(onPressed: showResult, child: const Text('查看结果')),
+          ]),
+          const SizedBox(height: 8),
+          Expanded(
+              child: SingleChildScrollView(
+                  child: Text(
+                      error ??
+                          (progress.isNotEmpty ? progress : widget.description),
+                      style: TextStyle(
+                          color: error != null
+                              ? ResearchDesign.red
+                              : ResearchDesign.muted)))),
+          SizedBox(
+              height: 4,
+              child: busy
+                  ? const LinearProgressIndicator()
+                  : const SizedBox.shrink()),
+          const SizedBox(height: 8),
+        ]));
   }
 }

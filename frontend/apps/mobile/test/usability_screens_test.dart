@@ -42,11 +42,9 @@ void main() {
     expect(find.text('确认学校电价'), findsOneWidget);
     expect(find.text('测量台灯功率'), findsOneWidget);
     expect(find.text('打开前置任务'), findsNothing);
-    expect(tester.getTopLeft(find.text('验收标准')).dy,
+    expect(tester.getTopLeft(find.text('完成要求')).dy,
         lessThan(tester.getTopLeft(find.text('提交验收')).dy));
-    expect(find.text('分析这项任务'), findsNothing, reason: 'AI默认折叠，先完成任务');
-    await tapText(tester, 'AI 辅助');
-    expect(find.text('分析这项任务'), findsOneWidget);
+    expect(find.text('分析下一步'), findsOneWidget);
   });
 
   testWidgets(
@@ -63,8 +61,8 @@ void main() {
     await mountPage(tester, container, const Scaffold(body: WorkScreen()));
     await tapText(tester, '周报');
     expect(find.text('上传 Word'), findsOneWidget);
-    expect(find.text('在线填写周报'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('在线填写周报')).dy,
+    expect(find.text('在线填写'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('在线填写')).dy,
         lessThan(tester.getTopLeft(find.text('生成周报草稿')).dy));
   });
   testWidgets(

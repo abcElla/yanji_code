@@ -1,3 +1,4 @@
+import 'screens.dart' show AgentRunScreen;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -13,7 +14,7 @@ import 'agent_result_cards.dart';
 import 'governance_widgets.dart';
 
 String readableResearchText(dynamic value) => stripTechnicalIds(
-      (value?.toString() ?? '')
+      researchCopy(value?.toString() ?? '')
           .replaceAll(RegExp(r'AI\s*导师'), 'AI助教')
           .replaceAllMapped(
             RegExp(r'\b(todo|in_progress|blocked|completed|cancelled)\b'),
@@ -160,177 +161,183 @@ class ResearchPlanPanel extends ConsumerWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: ResearchDesign.radius,
-        border: Border.all(color: const Color(0xFFE1DAFF)),
-        gradient: const LinearGradient(
-            colors: [Color(0xFFF0EBFF), Color(0xFFFCFBFF)]),
+        border: Border.all(color: ResearchDesign.border),
+        color: ResearchDesign.accentSoft,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.route_outlined, color: ResearchDesign.accent),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  '当前计划',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-              ),
-              if (updating)
-                const Text(
-                  '更新中',
-                  style: TextStyle(color: ResearchDesign.accent, fontSize: 12),
-                ),
-            ],
-          ),
-          if (active.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '当前阶段 · ${active.first['title']}',
-                style: const TextStyle(
-                  color: ResearchDesign.muted,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          const SizedBox(height: 10),
-          if (plans.hasError) ...[
-            const Text('推进计划暂时无法加载，请重试。'),
-            TextButton(
-              onPressed: () => refreshResearchPlans(ref),
-              child: const Text('重新加载'),
-            ),
-          ] else if (result != null) ...[
-            if (!compact)
-              Text(
-                readableResearchText(result['summary']),
-                maxLines: compact ? 4 : 7,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(height: 1.6),
-              ),
-            for (final step in steps)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.arrow_circle_right_outlined,
-                      size: 18,
-                      color: ResearchDesign.accent,
+              Row(
+                children: [
+                  const Icon(Icons.route_outlined,
+                      color: ResearchDesign.accent),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      '当前计划',
+                      style:
+                          TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        readableResearchText((step as Map)['title']),
-                        maxLines: compact ? 2 : 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (updating)
+                    const Text(
+                      '更新中',
+                      style:
+                          TextStyle(color: ResearchDesign.accent, fontSize: 13),
+                    ),
+                ],
+              ),
+              if (active.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '当前阶段 · ${active.first['title']}',
+                    style: const TextStyle(
+                      color: ResearchDesign.muted,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              if (plans.hasError) ...[
+                const Text('推进计划暂时无法加载，请重试。'),
+                TextButton(
+                  onPressed: () => refreshResearchPlans(ref),
+                  child: const Text('重新加载'),
+                ),
+              ] else if (result != null) ...[
+                if (!compact)
+                  Text(
+                    readableResearchText(result['summary']),
+                    maxLines: compact ? 4 : 7,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(height: 1.6),
+                  ),
+                for (final step in steps)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.arrow_circle_right_outlined,
+                          size: 18,
+                          color: ResearchDesign.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            readableResearchText((step as Map)['title']),
+                            maxLines: compact ? 2 : 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (compact && steps.isNotEmpty)
+                  for (final criterion in stringRows(
+                      (steps.first as Map)['acceptance_criteria']))
+                    Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text('完成标准：${readableResearchText(criterion)}')),
+                if (compact)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('完整计划与其他步骤'),
+                    children: [
+                      Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(readableResearchText(result['summary']))),
+                      for (final step
+                          in objectRows(result['next_steps']).skip(1))
+                        ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(readableResearchText(step['title'])),
+                            subtitle: Text(
+                                stringRows(step['acceptance_criteria'])
+                                    .map(readableResearchText)
+                                    .join('；'))),
+                      if ((result['missing_inputs'] as List? ?? []).isNotEmpty)
+                        Text(
+                            '还需要：${readableResearchText((result['missing_inputs'] as List).join('、'))}'),
+                      for (final change in objectRows(plan?['changes']))
+                        Text(readableResearchText(change['reason'])),
+                    ],
+                  ),
+                if (!compact &&
+                    (result['missing_inputs'] as List? ?? []).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      '还需要：${readableResearchText((result['missing_inputs'] as List).take(2).join('、'))}',
+                      maxLines: compact ? 2 : 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: ResearchDesign.muted,
                       ),
                     ),
-                  ],
+                  ),
+                if (!compact && (plan?['changes'] as List? ?? []).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      readableResearchText(
+                          ((plan!['changes'] as List).last as Map)['reason']),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: ResearchDesign.muted,
+                      ),
+                    ),
+                  ),
+              ] else
+                Text(
+                  student == null
+                      ? '先选择一位学生，查看他的科研进展。'
+                      : updating
+                          ? '正在更新计划…'
+                          : '暂无计划，可以向 AI助教提问。',
                 ),
-              ),
-            if (compact && steps.isNotEmpty)
-              for (final criterion
-                  in stringRows((steps.first as Map)['acceptance_criteria']))
-                Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('完成标准：${readableResearchText(criterion)}')),
-            if (compact)
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('完整计划与其他步骤'),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
                 children: [
-                  Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(readableResearchText(result['summary']))),
-                  for (final step in objectRows(result['next_steps']).skip(1))
-                    ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(readableResearchText(step['title'])),
-                        subtitle: Text(stringRows(step['acceptance_criteria'])
-                            .map(readableResearchText)
-                            .join('；'))),
-                  if ((result['missing_inputs'] as List? ?? []).isNotEmpty)
-                    Text(
-                        '还需要：${readableResearchText((result['missing_inputs'] as List).join('、'))}'),
-                  for (final change in objectRows(plan?['changes']))
-                    Text(readableResearchText(change['reason'])),
-                ],
-              ),
-            if (!compact &&
-                (result['missing_inputs'] as List? ?? []).isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  '还需要：${readableResearchText((result['missing_inputs'] as List).take(2).join('、'))}',
-                  maxLines: compact ? 2 : 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: ResearchDesign.muted,
+                  if (plan != null)
+                    OutlinedButton(
+                      onPressed: () =>
+                          context.push('/research-followups/${plan['id']}'),
+                      child: const Text('查看与落实计划'),
+                    ),
+                  if (compact)
+                    TextButton.icon(
+                      onPressed: () => context.go('/ai-mentor'),
+                      icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                      label: const Text('问 AI助教'),
+                    ),
+                  PopupMenuButton<String>(
+                    tooltip: '更多计划操作',
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: (action) {
+                      if (action == 'examples') {
+                        showLabExemplarsSheet(context);
+                      } else {
+                        showMemoryEvolutionSheet(context, followupRows: rows);
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'examples', child: Text('同组典范')),
+                      PopupMenuItem(value: 'memory', child: Text('指导记录')),
+                    ],
                   ),
-                ),
-              ),
-            if (!compact && (plan?['changes'] as List? ?? []).isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  readableResearchText(
-                      ((plan!['changes'] as List).last as Map)['reason']),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: ResearchDesign.muted,
-                  ),
-                ),
-              ),
-          ] else
-            Text(
-              student == null
-                  ? '先选择一位学生，查看他的科研进展。'
-                  : updating
-                      ? '正在更新计划…'
-                      : '暂无计划，可以向 AI助教提问。',
-            ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (plan != null)
-                OutlinedButton(
-                  onPressed: () =>
-                      context.push('/research-followups/${plan['id']}'),
-                  child: const Text('查看与落实计划'),
-                ),
-              if (compact)
-                TextButton.icon(
-                  onPressed: () => context.go('/ai-mentor'),
-                  icon: const Icon(Icons.chat_bubble_outline, size: 17),
-                  label: const Text('问 AI助教'),
-                ),
-              PopupMenuButton<String>(
-                tooltip: '更多计划操作',
-                icon: const Icon(Icons.more_horiz),
-                onSelected: (action) {
-                  if (action == 'examples') {
-                    showLabExemplarsSheet(context);
-                  } else {
-                    showMemoryEvolutionSheet(context, followupRows: rows);
-                  }
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'examples', child: Text('同组典范')),
-                  PopupMenuItem(value: 'memory', child: Text('指导记录')),
                 ],
               ),
             ],
-          ),
-        ],
-      ),
+          )),
     );
   }
 }
@@ -544,7 +551,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                             ])
                       .map(
                         (q) => ActionChip(
-                          label: Text(q, style: const TextStyle(fontSize: 12)),
+                          label: Text(q, style: const TextStyle(fontSize: 13)),
                           onPressed: sending
                               ? null
                               : () {
@@ -886,7 +893,23 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
         return;
       }
       keys.remove(id);
-      await context.push('/agent?run_id=${response['run_id']}');
+      await showDialog(
+          context: context,
+          builder: (c) => Dialog(
+              child: SizedBox(
+                  width: 900,
+                  height: 720,
+                  child: Column(children: [
+                    Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                            tooltip: '关闭',
+                            onPressed: () => Navigator.pop(c),
+                            icon: const Icon(Icons.close))),
+                    Expanded(
+                        child: AgentRunScreen(
+                            runId: response['run_id'].toString()))
+                  ]))));
       if (mounted) refreshResearchPlans(ref);
     } catch (e) {
       if (mounted &&
