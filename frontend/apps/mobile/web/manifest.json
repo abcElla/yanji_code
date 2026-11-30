@@ -1,11 +1,11 @@
 {
-    "name": "yanji_mobile",
-    "short_name": "yanji_mobile",
+    "name": "研迹",
+    "short_name": "研迹",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "研迹科研协作",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

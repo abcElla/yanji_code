@@ -234,6 +234,9 @@ class ThesisDetailScreen extends ConsumerStatefulWidget {
 class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
   Map<String, dynamic>? archive;
   final summary = TextEditingController(), feedback = TextEditingController();
+  final summaryFocus = FocusNode();
+  final summaryKey = GlobalKey();
+  final feedbackDrafts = <String, String>{};
   PlatformFile? file;
   String? uploadedFileId, selectedRevision, error, initialScope;
   String decision = 'changes_requested';
@@ -252,6 +255,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
     epoch++;
     timer?.cancel();
     summary.dispose();
+    summaryFocus.dispose();
     feedback.dispose();
     super.dispose();
   }
@@ -272,6 +276,7 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
       selectedRevision = null;
       summary.clear();
       feedback.clear();
+      feedbackDrafts.clear();
       busy = false;
       accessLost = true;
       error = '访问范围已改变，请返回论文档案重新选择。';
@@ -279,6 +284,15 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
   }
 
   List<Map<String, dynamic>> get revisions => objectRows(archive?['revisions']);
+  void selectRevision(String id) => setState(() {
+        if (selectedRevision != null) {
+          feedbackDrafts[selectedRevision!] = feedback.text;
+        }
+        selectedRevision = id;
+        decision = 'changes_requested';
+        feedback.text = feedbackDrafts[id] ?? '';
+        error = null;
+      });
   Map<String, dynamic>? get revision {
     final rows = revisions.where((r) => r['id'] == selectedRevision);
     return rows.isEmpty ? null : rows.first;
@@ -579,77 +593,9 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                 title: archive!['title']?.toString() ?? '论文',
                 icon: Icons.article_outlined,
                 child: Text('${revisions.length} 版稿件 · 每次发布都保留历史')),
-            if (revisions.isNotEmpty)
-              ThesisFeedbackTrackerCard(revisions: revisions),
-            ResearchCharterCard(
-              thesisId: widget.thesisId,
-              isMentor: mentor,
-            ),
-            ThesisGovernanceActionsCard(
-              thesisId: widget.thesisId,
-              draftSummaryProvider: () => summary.text.trim(),
-            ),
-            if (!mentor)
-              ResearchPanel(
-                  title: '发布新稿',
-                  icon: Icons.upload_file_outlined,
-                  color: ResearchDesign.blue,
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text('支持 PDF / DOCX，最大 20 MiB。请说明本次修改，便于导师逐版审阅。'),
-                        OutlinedButton.icon(
-                            onPressed: busy ? null : chooseFile,
-                            icon: const Icon(Icons.attach_file),
-                            label: const Text('选择稿件')),
-                        if (file != null) Text(file!.name, softWrap: true),
-                        const SizedBox(height: 12),
-                        TextField(
-                            key: const ValueKey('thesis-summary'),
-                            controller: summary,
-                            enabled: !busy,
-                            minLines: 3,
-                            maxLines: 6,
-                            maxLength: 5000,
-                            decoration: const InputDecoration(
-                                labelText: '本次修改说明',
-                                hintText: '例如：补充抽样方法，修正图表，回应导师上一版意见')),
-                        FilledButton(
-                            onPressed: busy || conflict ? null : publish,
-                            child: Text(busy ? '正在发布' : '上传并发布'))
-                      ])),
             if (revisions.isEmpty)
               const ResearchEmpty('还没有稿件。发布第一版后，可查看历史记录和导师反馈。'),
             if (revisions.isNotEmpty) ...[
-              ResearchPanel(
-                  title: '历史稿件',
-                  icon: Icons.history,
-                  color: ResearchDesign.blue,
-                  child: Column(children: [
-                    for (final row in revisions)
-                      ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: ResearchIcon(Icons.description_outlined,
-                              color: row['id'] == selectedRevision
-                                  ? ResearchDesign.purple
-                                  : ResearchDesign.blue),
-                          title: Text(
-                              '第 ${row['revision_number']} 稿${row == revisions.first ? ' · 最新' : ''}'),
-                          subtitle: Text(
-                              '${beijingTime(row['created_at'])}\n${row['change_summary'] ?? ''}'),
-                          trailing: row['id'] == selectedRevision
-                              ? const Icon(Icons.check_circle,
-                                  color: ResearchDesign.teal)
-                              : const Icon(Icons.chevron_right),
-                          onTap: busy
-                              ? null
-                              : () => setState(() {
-                                    selectedRevision = row['id'];
-                                    decision = 'changes_requested';
-                                    feedback.clear();
-                                    error = null;
-                                  }))
-                  ])),
               if (selected != null) ...[
                 ResearchPanel(
                     title: '正在查看第 ${selected['revision_number']} 稿',
@@ -657,6 +603,24 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          DropdownButtonFormField<String>(
+                            key: ValueKey('current-$selectedRevision'),
+                            initialValue: selectedRevision,
+                            decoration:
+                                const InputDecoration(labelText: '当前稿件'),
+                            items: revisions
+                                .map((r) => DropdownMenuItem<String>(
+                                      value: r['id'].toString(),
+                                      child:
+                                          Text('第 ${r['revision_number']} 稿'),
+                                    ))
+                                .toList(),
+                            onChanged: busy
+                                ? null
+                                : (id) {
+                                    if (id != null) selectRevision(id);
+                                  },
+                          ),
                           Text(ingestLabel(selected['ingest_status']),
                               style: TextStyle(
                                   color: selected['ingest_status'] == 'ready'
@@ -759,7 +723,83 @@ class _ThesisDetailScreenState extends ConsumerState<ThesisDetailScreen> {
                           ]
                         ]))
               ]
-            ]
+            ],
+            if (!mentor)
+              ResearchPanel(
+                  key: summaryKey,
+                  title: '发布新稿',
+                  icon: Icons.upload_file_outlined,
+                  color: ResearchDesign.blue,
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text('支持 PDF / DOCX，最大 20 MiB。请说明本次修改，便于导师逐版审阅。'),
+                        OutlinedButton.icon(
+                            onPressed: busy ? null : chooseFile,
+                            icon: const Icon(Icons.attach_file),
+                            label: const Text('选择稿件')),
+                        if (file != null) Text(file!.name, softWrap: true),
+                        const SizedBox(height: 12),
+                        TextField(
+                            key: const ValueKey('thesis-summary'),
+                            focusNode: summaryFocus,
+                            controller: summary,
+                            enabled: !busy,
+                            minLines: 3,
+                            maxLines: 6,
+                            maxLength: 5000,
+                            decoration: const InputDecoration(
+                                labelText: '本次修改说明',
+                                hintText: '例如：补充抽样方法，修正图表，回应导师上一版意见')),
+                        FilledButton(
+                            onPressed: busy || conflict ? null : publish,
+                            child: Text(busy ? '正在发布' : '上传并发布'))
+                      ])),
+            ResearchPanel(
+                title: '历史稿件',
+                icon: Icons.history,
+                color: ResearchDesign.blue,
+                child: Column(children: [
+                  for (final row in revisions)
+                    ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: ResearchIcon(Icons.description_outlined,
+                            color: row['id'] == selectedRevision
+                                ? ResearchDesign.purple
+                                : ResearchDesign.blue),
+                        title: Text(
+                            '第 ${row['revision_number']} 稿${row == revisions.first ? ' · 最新' : ''}'),
+                        subtitle: Text(
+                            '${beijingTime(row['created_at'])}\n${row['change_summary'] ?? ''}'),
+                        trailing: row['id'] == selectedRevision
+                            ? const Icon(Icons.check_circle,
+                                color: ResearchDesign.teal)
+                            : const Icon(Icons.chevron_right),
+                        onTap: busy
+                            ? null
+                            : () => selectRevision(row['id'].toString()))
+                ])),
+            if (revisions.isNotEmpty)
+              ThesisFeedbackTrackerCard(revisions: revisions),
+            ResearchCharterCard(
+              thesisId: widget.thesisId,
+              isMentor: mentor,
+            ),
+            ThesisGovernanceActionsCard(
+              key: ValueKey('audit-$selectedRevision'),
+              thesisId: widget.thesisId,
+              revisionId: selectedRevision,
+              revisionNumber: selected?['revision_number'],
+              summaryIsExisting: mentor,
+              draftSummaryProvider: () => mentor
+                  ? (selected?['change_summary']?.toString() ?? '')
+                  : summary.text.trim(),
+              onMissingSummary: () {
+                summaryFocus.requestFocus();
+                final target = summaryKey.currentContext;
+                if (target != null) Scrollable.ensureVisible(target);
+              },
+            ),
           ],
           if (busy) const LinearProgressIndicator(),
           if (error != null) ...[

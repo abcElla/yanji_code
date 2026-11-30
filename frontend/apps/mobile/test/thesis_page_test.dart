@@ -29,6 +29,93 @@ Map<String, dynamic> detail() => {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('switching current revision keeps each feedback draft',
+      (tester) async {
+    final data = detail();
+    data['revisions'] = <dynamic>[
+      ...(data['revisions'] as List),
+      {
+        ...((data['revisions'] as List).first as Map),
+        'id': 'older',
+        'revision_number': 0,
+        'change_summary': '历史修改'
+      }
+    ];
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors
+        .add(InterceptorsWrapper(onRequest: (r, h) => resolveData(r, h, data)));
+    final container = testContainer(api, mentor: true);
+    addTearDown(container.dispose);
+    await mountPage(
+        tester, container, const ThesisDetailScreen(thesisId: 'thesis'));
+    await tester.enterText(
+        find.byKey(const ValueKey('thesis-feedback')), '第1稿意见');
+    await tapText(tester, '第 0 稿');
+    expect(find.text('正在查看第 0 稿'), findsOneWidget);
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('thesis-feedback')))
+            .controller!
+            .text,
+        isEmpty);
+    await tester.enterText(
+        find.byKey(const ValueKey('thesis-feedback')), '第0稿意见');
+    await tester.ensureVisible(find.byKey(const ValueKey('current-older')));
+    await tester.tap(find.byKey(const ValueKey('current-older')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 稿').last);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('thesis-feedback')))
+            .controller!
+            .text,
+        '第1稿意见');
+  });
+  testWidgets(
+      'mentor check retains selected revision and shows checks without total score',
+      (tester) async {
+    final writes = <RequestOptions>[];
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if (r.method == 'POST') {
+        writes.add(r);
+        resolveData(r, h, {
+          'score': 95,
+          'checks': [
+            {'title': '尚缺实验记录', 'detail': '请补充记录', 'status': 'warn'}
+          ]
+        });
+      } else {
+        resolveData(r, h, detail());
+      }
+    }));
+    final container = testContainer(api, mentor: true);
+    addTearDown(container.dispose);
+    await mountPage(
+        tester, container, const ThesisDetailScreen(thesisId: 'thesis'));
+    await tapText(tester, '交稿前自查');
+    expect(writes.single.data['revision_id'], 'revision');
+    expect(writes.single.data['draft_summary'], '补充方法');
+    expect(find.text('95 分'), findsNothing);
+    expect(find.text('尚缺实验记录'), findsOneWidget);
+  });
+  testWidgets('self check asks for missing summary before sending',
+      (tester) async {
+    final writes = <RequestOptions>[];
+    final api = ApiClient('http://localhost');
+    api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if (r.method == 'POST') writes.add(r);
+      resolveData(r, h, detail());
+    }));
+    final container = testContainer(api);
+    addTearDown(container.dispose);
+    await mountPage(
+        tester, container, const ThesisDetailScreen(thesisId: 'thesis'));
+    await tapText(tester, '交稿前自查');
+    expect(writes, isEmpty);
+    expect(find.text('请先填写本次修改说明'), findsOneWidget);
+  });
   testWidgets(
       'student sees revision publishing and mentor sees feedback on the specified revision',
       (tester) async {
@@ -43,7 +130,9 @@ void main() {
       expect(find.text('提交导师反馈'), mentor ? findsOneWidget : findsNothing);
       expect(find.text('下载 / 打开稿件'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
       container.dispose();
+      await tester.pumpAndSettle();
     }
   });
   testWidgets(

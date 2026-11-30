@@ -142,7 +142,7 @@ void main() {
         container,
         const ResearchAssistantScreen(
             stageId: 'stage-real', question: '制定下一步'));
-    expect(find.text('正在帮助：学生甲'), findsOneWidget);
+    expect(find.textContaining('学生甲'), findsOneWidget);
     expect(find.text('阶段目标：核验实验结果'), findsOneWidget);
     await tapText(tester, '生成阶段任务建议');
     expect(posted, {

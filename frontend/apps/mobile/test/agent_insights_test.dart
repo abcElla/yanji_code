@@ -45,17 +45,17 @@ void main() {
       ),
     ));
 
-    expect(find.textContaining('Agent 推理轨迹'), findsOneWidget);
-    expect(find.text('BTA-Mem 双时序记忆演化'), findsNothing);
+    expect(find.textContaining('分析过程'), findsOneWidget);
+    expect(find.text('查看指导要求'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('agent-trace-toggle')));
     await tester.pumpAndSettle();
 
-    expect(find.text('BTA-Mem 双时序记忆演化'), findsOneWidget);
-    expect(find.text('SAGE-Router 不确定性路由'), findsOneWidget);
-    expect(find.text('DAG 任务拓扑约束求解'), findsOneWidget);
-    expect(find.text('CiteGuard 双通道归因对齐'), findsOneWidget);
-    expect(find.text('1/1 原文强支撑'), findsOneWidget);
+    expect(find.text('查看指导要求'), findsOneWidget);
+    expect(find.text('核对所需信息'), findsOneWidget);
+    expect(find.text('安排任务顺序'), findsOneWidget);
+    expect(find.text('核对依据来源'), findsOneWidget);
+    expect(find.text('1/1 项可查看原文'), findsOneWidget);
   });
 
   testWidgets('ProactiveClarificationCard triggers callback on option tap',
@@ -72,11 +72,11 @@ void main() {
     ));
 
     expect(find.text('补充信息'), findsOneWidget);
-    expect(find.textContaining('Jetson Orin'), findsOneWidget);
+    expect(find.textContaining('补充说明：目标部署硬件'), findsOneWidget);
 
-    await tester.tap(find.textContaining('Jetson Orin'));
+    await tester.tap(find.textContaining('补充说明：目标部署硬件'));
     await tester.pumpAndSettle();
-    expect(chosen, contains('Jetson Orin'));
+    expect(chosen, contains('目标部署硬件与端侧 batch 大小'));
   });
 
   testWidgets('AgentResultCards renders MiniTaskDagCard and CiteGuard badge',
@@ -120,9 +120,9 @@ void main() {
     ));
 
     expect(find.byKey(const ValueKey('mini-task-dag-card')), findsOneWidget);
-    expect(find.text('任务前置依赖拓扑图（DAG）'), findsOneWidget);
+    expect(find.text('任务顺序图'), findsOneWidget);
     expect(find.text('依赖前置：S1'), findsOneWidget);
-    expect(find.text('CiteGuard · 原文强支撑'), findsOneWidget);
+    expect(find.text('原文支持'), findsOneWidget);
   });
 
   testWidgets(
@@ -139,16 +139,16 @@ void main() {
       ),
     ));
 
-    expect(find.text('科研记忆演化图谱'), findsOneWidget);
+    expect(find.text('指导记录与要求变更'), findsOneWidget);
     expect(find.byKey(const ValueKey('memory-empty-guide')), findsOneWidget);
-    expect(find.text('Active · 当前生效'), findsNothing);
+    expect(find.text('当前生效'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('memory-demo-toggle')));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('memory-demo-banner')), findsOneWidget);
-    expect(find.text('Active · 当前生效'), findsOneWidget);
-    expect(find.text('Superseded · 已演进覆盖'), findsOneWidget);
+    expect(find.text('当前生效'), findsWidgets);
+    expect(find.text('已被后续要求替代'), findsOneWidget);
 
     await tester.tap(find.text('归纳规范').last);
     await tester.pumpAndSettle();

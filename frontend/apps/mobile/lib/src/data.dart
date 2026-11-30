@@ -1,15 +1,19 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 import 'models.dart';
 
-const apiBaseUrl = String.fromEnvironment('API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000');
+const _envApiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
+String get apiBaseUrl => _envApiBaseUrl.isNotEmpty
+    ? _envApiBaseUrl
+    : (kIsWeb ? 'http://127.0.0.1:8000' : 'http://10.0.2.2:8000');
+final serverAddressProvider = StateProvider<String>((ref) => apiBaseUrl);
 final apiClientProvider = Provider<ApiClient>((ref) {
-  final api = ApiClient(apiBaseUrl);
+  final api = ApiClient(ref.watch(serverAddressProvider));
   api.onSessionExpired = () {
     ref.read(sessionProvider.notifier).expire();
   };
@@ -342,6 +346,25 @@ class SessionController extends StateNotifier<AsyncValue<Session?>> {
   SessionController(this.ref) : super(const AsyncData(null));
   final Ref ref;
   static const storage = FlutterSecureStorage();
+  Future<void> changeServer(String address) async {
+    final uri = Uri.tryParse(address.trim());
+    if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      throw const ApiFailure(
+          '请输入完整的 HTTP 或 HTTPS 地址，例如 http://192.168.1.69:8000，不要添加 /api/v1');
+    }
+    final normalized = uri.replace(path: '').toString();
+    if (normalized == ref.read(serverAddressProvider)) return;
+    await expire();
+    await storage.write(key: 'api_base_url', value: normalized);
+    ref.read(serverAddressProvider.notifier).state = normalized;
+  }
+
   Future<void> initialize() async {
     var installation = await storage.read(key: 'installation_id');
     installation ??= const Uuid().v4();
@@ -353,6 +376,10 @@ class SessionController extends StateNotifier<AsyncValue<Session?>> {
   Future<void> restore() async {
     state = const AsyncLoading();
     try {
+      final savedAddress = await storage.read(key: 'api_base_url');
+      if (savedAddress != null) {
+        ref.read(serverAddressProvider.notifier).state = savedAddress;
+      }
       await initialize();
       final token = await storage.read(key: 'access_token');
       if (token == null) {
@@ -489,6 +516,15 @@ final papersProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
     return [];
   }
   return ref.watch(apiClientProvider).list('/papers');
+});
+final libraryPapersProvider =
+    FutureProvider<List<Map<String, dynamic>>>((ref) async {
+  final role = ref.watch(roleProvider);
+  final selected = ref.watch(selectedStudentProvider);
+  final rows = await ref.watch(papersProvider.future);
+  return role == UserRole.mentor && selected != null
+      ? rows.where((paper) => paper['owner_id'] == selected).toList()
+      : rows;
 });
 final reportsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   if (ref.watch(sessionProvider).valueOrNull?.collaborationEnabled != true) {

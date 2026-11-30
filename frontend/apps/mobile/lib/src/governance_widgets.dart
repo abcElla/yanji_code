@@ -63,7 +63,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '本组本周状态雷达',
+                      '本周学生进展',
                       style:
                           TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
@@ -224,7 +224,7 @@ class MentorLabRadarCard extends ConsumerWidget {
               child: LinearProgressIndicator(),
             ),
             error: (_, __) => const Text(
-              '状态雷达暂未加载，下拉刷新即可重试。',
+              '学生进展暂未加载，请下拉重试。',
               style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
             ),
           ),
@@ -342,7 +342,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('更新导师最新方向要求'),
+        title: const Text('更新导师要求'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -446,7 +446,7 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
-                  '导师最新方向要求',
+                  '导师要求',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                 ),
               ),
@@ -539,11 +539,19 @@ class ThesisGovernanceActionsCard extends ConsumerStatefulWidget {
   const ThesisGovernanceActionsCard({
     required this.thesisId,
     required this.draftSummaryProvider,
+    this.revisionId,
+    this.revisionNumber,
+    this.onMissingSummary,
+    this.summaryIsExisting = false,
     super.key,
   });
 
   final String thesisId;
   final String Function() draftSummaryProvider;
+  final String? revisionId;
+  final dynamic revisionNumber;
+  final VoidCallback? onMissingSummary;
+  final bool summaryIsExisting;
 
   @override
   ConsumerState<ThesisGovernanceActionsCard> createState() =>
@@ -557,11 +565,22 @@ class _ThesisGovernanceActionsCardState
 
   Future<void> _runPreflightAudit() async {
     if (auditing) return;
+    final summary = widget.draftSummaryProvider().trim();
+    if (summary.isEmpty) {
+      widget.onMissingSummary?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先填写本次修改说明')),
+      );
+      return;
+    }
     setState(() => auditing = true);
     try {
       final res = await ref.read(apiClientProvider).post(
         '/governance/theses/${widget.thesisId}/preflight-audit',
-        {'draft_summary': widget.draftSummaryProvider()},
+        {
+          'draft_summary': summary,
+          if (widget.revisionId != null) 'revision_id': widget.revisionId
+        },
       );
       if (mounted) setState(() => auditResult = res);
     } catch (e) {
@@ -577,8 +596,6 @@ class _ThesisGovernanceActionsCardState
   @override
   Widget build(BuildContext context) {
     final result = auditResult;
-    final score = (result?['score'] as num?)?.toInt();
-    final ready = result?['verdict'] == 'ready';
     final checks = (result?['checks'] as List? ?? []).whereType<Map>().toList();
     final exemplars = (result?['recommended_exemplars'] as List? ?? [])
         .whereType<Map>()
@@ -605,12 +622,12 @@ class _ThesisGovernanceActionsCardState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '交稿前自查与模拟答辩',
+                      '交稿前自查与答辩练习',
                       style:
                           TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      '按导师最新要求查偏题、核对实验记录、提前演练评委拷问',
+                      '核对修改说明与已有记录，练习回答答辩问题',
                       style:
                           TextStyle(fontSize: 12, color: ResearchDesign.muted),
                     ),
@@ -620,6 +637,12 @@ class _ThesisGovernanceActionsCardState
             ],
           ),
           const SizedBox(height: 12),
+          Text(
+              widget.revisionNumber == null
+                  ? '检查对象：本次修改说明与已有记录'
+                  : '检查对象：第 ${widget.revisionNumber} 稿${widget.summaryIsExisting ? '已有' : '本次'}修改说明与已有记录',
+              style:
+                  const TextStyle(fontSize: 12, color: ResearchDesign.muted)),
           Row(
             children: [
               Expanded(
@@ -643,49 +666,14 @@ class _ThesisGovernanceActionsCardState
                   onPressed: () =>
                       showAdversarialReviewSheet(context, widget.thesisId),
                   icon: const Icon(Icons.forum_outlined, size: 17),
-                  label: const Text('模拟答辩拷问'),
+                  label: const Text('答辩练习'),
                 ),
               ),
             ],
           ),
-          if (result != null && score != null) ...[
+          if (result != null) ...[
             const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: (ready ? ResearchDesign.teal : ResearchDesign.orange)
-                    .withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: (ready ? ResearchDesign.teal : ResearchDesign.orange)
-                      .withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    '$score 分',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color:
-                          ready ? ResearchDesign.teal : ResearchDesign.orange,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      result['verdict_text']?.toString() ?? '',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            const Text('检查结果', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
             for (final c in checks) _AuditCheckRow(c),
             if (exemplars.isNotEmpty) ...[
@@ -856,7 +844,7 @@ class _AdversarialReviewBodyState
       if (mounted) {
         setState(() => _addedTaskIds.add(cid));
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已加入待办任务：$title')),
+          SnackBar(content: Text('已加入修改清单任务：$title')),
         );
       }
     } catch (e) {
@@ -936,7 +924,7 @@ class _AdversarialReviewBodyState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '模拟盲审与答辩拷问',
+                    '答辩练习',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                   Text(
@@ -1081,7 +1069,7 @@ class _ChallengeCard extends StatelessWidget {
                     color: taskAdded ? ResearchDesign.teal : null,
                   ),
                   label: Text(
-                    taskAdded ? '已加入待办' : (addingTask ? '添加中…' : '漏洞转待办'),
+                    taskAdded ? '已加入修改清单' : (addingTask ? '添加中…' : '加入修改清单'),
                   ),
                 ),
               FilledButton.tonal(

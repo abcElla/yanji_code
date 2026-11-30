@@ -74,12 +74,12 @@ class CiteGuardStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final (label, color, icon) = switch (level) {
       AttributionLevel.strong => (
-          'CiteGuard · 原文强支撑',
+          '原文支持',
           ResearchDesign.teal,
           Icons.verified_outlined,
         ),
       AttributionLevel.partial => (
-          'CiteGuard · 综合推导',
+          '综合分析',
           ResearchDesign.blue,
           Icons.fact_check_outlined,
         ),
@@ -157,50 +157,47 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
       (sum, s) => sum + ((s['depends_on'] as List?)?.length ?? 0),
     );
 
-    final routeTag = (outcome == 'needs_input' || missing.isNotEmpty)
-        ? 'CLARIFY / VERIFY'
-        : 'ACT 直接规划';
+    final routeTag =
+        (outcome == 'needs_input' || missing.isNotEmpty) ? '需要补充信息' : '整理行动建议';
     final routeColor = (outcome == 'needs_input' || missing.isNotEmpty)
         ? ResearchDesign.orange
         : ResearchDesign.teal;
 
     return [
       _TraceNodeData(
-        title: 'BTA-Mem 双时序记忆演化',
-        badge: feedback.isNotEmpty ? '激活 ${feedback.length} 条指导' : '时序冲突已校验',
-        detail: feedback.isNotEmpty
-            ? '优先锁定当前稿次导师要求，过滤过时或跨范围历史偏置。'
-            : '已按有效稿次与适用范围筛选历史记忆，无冲突覆盖。',
+        title: '查看指导要求',
+        badge: feedback.isNotEmpty ? '参考 ${feedback.length} 条指导' : '查看历史要求',
+        detail:
+            feedback.isNotEmpty ? '结合这版稿件和导师最新意见整理要求。' : '可结合指导记录核对适用稿次和要求。',
         color: ResearchDesign.accent,
         icon: Icons.hub_outlined,
       ),
       _TraceNodeData(
-        title: 'SAGE-Router 不确定性路由',
+        title: '核对所需信息',
         badge: routeTag,
         detail: missing.isNotEmpty
-            ? '检测到 ${missing.length} 项关键信息缺口，触发高信息增益澄清引导。'
-            : '目标约束与输入槽位完备，直接进入任务图规划分支。',
+            ? '有 ${missing.length} 项信息需要补充。'
+            : '当前结果未列出待补充信息。',
         color: routeColor,
         icon: Icons.alt_route_rounded,
       ),
       _TraceNodeData(
-        title: 'DAG 任务拓扑约束求解',
-        badge:
-            steps.isNotEmpty ? '${steps.length} 节点 · $depEdges 依赖' : '前置约束校验通过',
-        detail: steps.isNotEmpty
-            ? '已完成有向无环图（DAG）前置校验，避免重复安排已完成任务。'
-            : '当前以文字指导为主，未检测到循环或冲突任务依赖。',
+        title: '安排任务顺序',
+        badge: steps.isNotEmpty
+            ? '${steps.length} 个步骤 · $depEdges 项先后关系'
+            : '未列出前置任务',
+        detail: steps.isNotEmpty ? '展示建议步骤及其前置任务，请核对后安排。' : '当前结果未列出任务顺序。',
         color: ResearchDesign.blue,
         icon: Icons.account_tree_outlined,
       ),
       _TraceNodeData(
-        title: 'CiteGuard 双通道归因对齐',
+        title: '核对依据来源',
         badge: claims.isEmpty
-            ? '无未经核验断言'
+            ? '未列出结论依据'
             : strongClaims > 0
-                ? '$strongClaims/${claims.length} 原文强支撑'
-                : '${claims.length} 条综合推导 · 零编造引用',
-        detail: '将经验策略与原文证据解耦核验，确保事实结论可回查来源。',
+                ? '$strongClaims/${claims.length} 项可查看原文'
+                : '${claims.length} 条综合分析',
+        detail: '查看结论对应的原文和综合分析依据。',
         color: ResearchDesign.teal,
         icon: Icons.verified_user_outlined,
       ),
@@ -244,7 +241,7 @@ class _AgentTraceTimelineState extends State<AgentTraceTimeline> {
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
-                      'Agent 推理轨迹 · 记忆演化 / 路由 / 归因核验',
+                      '分析过程',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -414,40 +411,22 @@ class ProactiveClarificationCard extends StatelessWidget {
     List<String> missingInputs,
     List<String> explicitOptions,
   ) {
-    if (explicitOptions.isNotEmpty) return explicitOptions.take(4).toList();
-    final joined = missingInputs.join(' ');
-    final options = <String>[];
-    if (RegExp(r'设备|硬件|端侧|时延|batch|芯片|部署', caseSensitive: false)
-        .hasMatch(joined)) {
-      options.addAll([
-        '目标设备：Jetson Orin (Batch=1)',
-        '目标设备：Android 端侧 NPU (INT8)',
-        '先做桌面 GPU 基线对照',
-      ]);
-    } else if (RegExp(r'划分|数据集|验证集|测试集|样本|记录', caseSensitive: false)
-        .hasMatch(joined)) {
-      options.addAll([
-        '已固定 7:1.5:1.5 划分，继续安排基线',
-        '先补充数据划分与采样核对任务',
-        '按当前已确认实验记录先生成初版计划',
-      ]);
-    } else if (RegExp(r'导师|反馈|冲突|顺序|依赖|规则', caseSensitive: false)
-        .hasMatch(joined)) {
-      options.addAll([
-        '以最新一稿导师反馈为最高优先级',
-        '先与导师核对前置任务顺序',
-        '保留旧计划作为备选方案',
-      ]);
-    } else {
-      for (final item in missingInputs.take(2)) {
-        final clean = item.trim();
-        if (clean.isNotEmpty) {
-          options.add('补充说明：$clean');
-        }
-      }
-      options.add('先按当前已有材料生成最小可执行步骤');
-    }
-    return options.toSet().take(4).toList();
+    final context = missingInputs.join(' ').toLowerCase();
+    final safeOptions = explicitOptions.where((option) {
+      if (RegExp(r'已固定|已完成|已确认|7:1|7：1').hasMatch(option)) return false;
+      final hardware =
+          RegExp(r'Jetson|\bNPU\b|\bGPU\b|INT8|Batch=1', caseSensitive: false);
+      return hardware
+          .allMatches(option)
+          .every((m) => context.contains(m[0]!.toLowerCase()));
+    });
+    return <String>{
+      ...safeOptions,
+      for (final item
+          in missingInputs.where((s) => s.trim().isNotEmpty).take(2))
+        '补充说明：${item.trim()}',
+      '根据现有材料列出下一步，并标明待确认信息',
+    }.take(4).toList();
   }
 
   @override
@@ -576,14 +555,14 @@ class MiniTaskDagCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '任务前置依赖拓扑图（DAG）',
+                      '任务顺序图',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      '已通过无环拓扑排序校验，按箭头顺序推进',
+                      '按箭头查看任务先后关系',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: ResearchDesign.muted,
@@ -727,7 +706,7 @@ class _MiniTag extends StatelessWidget {
   }
 }
 
-/// 从推进计划列表汇总 BTA-Mem 双时序记忆演化条目；优先消费后端真实计算的 memory_evolution
+/// 从推进计划列表汇总 查看指导要求条目；优先消费后端真实计算的 memory_evolution
 List<MemoryEvolutionItem> collectMemoryEvolutionItems(
   List<Map<String, dynamic>> followupRows,
 ) {
@@ -755,7 +734,7 @@ List<MemoryEvolutionItem> collectMemoryEvolutionItems(
             content: content.isNotEmpty ? content : title,
             sourceLabel: displayValue(node['source_label']).trim().isNotEmpty
                 ? displayValue(node['source_label']).trim()
-                : '科研记忆库',
+                : '指导记录',
             stageTag: displayValue(node['stage_tag']).trim().isNotEmpty
                 ? displayValue(node['stage_tag']).trim()
                 : '双时序追踪',
@@ -816,7 +795,7 @@ const List<MemoryEvolutionItem> kMemoryEvolutionDemoSamples = [
     sourceLabel: '导师意见 · 演示样例',
     stageTag: '当前稿次生效',
     status: MemoryNodeStatus.active,
-    evolutionNote: '当前生效记忆（自第 2 稿起），将优先约束后续任务规划顺序。',
+    evolutionNote: '当前要求自第 2 稿起生效，用于安排后续任务顺序。',
   ),
   MemoryEvolutionItem(
     id: 'preview-superseded-1',
@@ -833,14 +812,14 @@ const List<MemoryEvolutionItem> kMemoryEvolutionDemoSamples = [
     title: '实验汇报须附多种子波动与数据来源边界',
     content: '连续 2 次周报修订均补充了随机种子方差与数据采集范围限制说明，已自动归纳为候选长期科研规范。',
     sourceLabel: '跨周纠偏归纳 · 演示样例',
-    stageTag: '连续 2 次观察晋升',
+    stageTag: '根据连续 2 次记录归纳',
     status: MemoryNodeStatus.consolidated,
     observationCount: 2,
     evolutionNote: '由 Consolidate 算子从重复修改轨迹中提炼，经师生确认后升格为课题组长期规范。',
   ),
 ];
 
-/// 打开 BTA-Mem 科研记忆演化图谱底部弹层
+/// 打开 BTA-Mem 指导记录与要求变更底部弹层
 Future<void> showMemoryEvolutionSheet(
   BuildContext context, {
   required List<Map<String, dynamic>> followupRows,
@@ -919,11 +898,11 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '科研记忆演化图谱',
+                    '指导记录与要求变更',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    'BTA-Mem · 双时序冲突消解与跨周规范晋升',
+                    '查看当前要求、历史调整与长期指导建议',
                     style: TextStyle(fontSize: 12, color: ResearchDesign.muted),
                   ),
                 ],
@@ -950,7 +929,7 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  '提交论文多稿修订、导师审阅意见或多次计划调整后，系统将自动在此记录生效、覆盖归档与归纳规范的演化链路。',
+                  '提交论文修订、导师意见或计划调整后，可在这里查看当前要求、历史变更和待确认的长期建议。',
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.55,
@@ -1139,17 +1118,17 @@ class _MemoryEvolutionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (badgeText, badgeColor, icon) = switch (item.status) {
       MemoryNodeStatus.active => (
-          'Active · 当前生效',
+          '当前生效',
           ResearchDesign.teal,
           Icons.check_circle_outline,
         ),
       MemoryNodeStatus.superseded => (
-          'Superseded · 已演进覆盖',
+          '已被后续要求替代',
           ResearchDesign.muted,
           Icons.history_toggle_off,
         ),
       MemoryNodeStatus.consolidated => (
-          promoted ? '已确认长期规范' : 'Consolidated · 归纳候选',
+          promoted ? '已确认长期规范' : '待确认的长期建议',
           promoted ? ResearchDesign.teal : ResearchDesign.accent,
           promoted ? Icons.verified_outlined : Icons.auto_awesome_outlined,
         ),

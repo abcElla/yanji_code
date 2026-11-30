@@ -448,11 +448,14 @@ void main() {
     addTearDown(container.dispose);
     await mountPage(
         tester, container, const ThesisDetailScreen(thesisId: 'thesis'));
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('通过').last);
     await tester.pumpAndSettle();
-    await tapText(tester, '第 1 稿');
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 稿').last);
+    await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('thesis-feedback')), '旧稿还需修改');
     await tapText(tester, '提交导师反馈');

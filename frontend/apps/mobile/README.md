@@ -23,7 +23,7 @@ flutter run -d emulator-5554 --dart-define-from-file=.env
 
 ## 配置后端地址
 
-应用通过 `API_BASE_URL` 配置后端根地址。Android 模拟器连接本机后端使用 `http://10.0.2.2:8000`；代码的未配置回退地址仍为 `http://192.168.8.230:8000`，请按部署环境显式传入地址。客户端会自动追加 `/api/v1`，配置值不要包含该路径。仅调试构建允许 HTTP，发布构建请配置 HTTPS。
+应用通过 `API_BASE_URL` 配置初始后端根地址，未配置时回退到模拟器地址 `http://10.0.2.2:8000`。真机同一 Wi-Fi 使用电脑 WLAN 的 IPv4 地址，例如 `http://192.168.1.69:8000`。登录页“服务器设置”可以修改并保存地址，重启后优先使用已保存地址；更换服务器会清除原登录会话。客户端自动追加 `/api/v1`，填写地址时不要包含该路径。Release 已声明联网权限并允许局域网 HTTP；公网部署应配置 HTTPS。
 
 Flutter 的 `--dart-define-from-file` 要求 JSON 格式。复制 `.env.example` 为 `.env`，按需修改地址，再启动：
 

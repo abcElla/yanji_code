@@ -69,6 +69,10 @@ void main() {
     final release = Completer<void>();
     int reads = 0;
     api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) async {
+      if (r.path != '/notifications/n/read') {
+        h.resolve(Response(requestOptions: r, statusCode: 200, data: {'code': 0, 'data': {'items': []}}));
+        return;
+      }
       reads++;
       await release.future;
       h.resolve(Response(requestOptions: r, statusCode: 200, data: {

@@ -52,9 +52,9 @@ void main() {
       ],
     }))));
     expect(find.text('先固定划分再对比基线。'), findsOneWidget);
-    expect(find.text('1. 记录基线配置'), findsOneWidget);
+    expect(find.text('记录基线配置'), findsOneWidget);
     expect(find.text('记录训练集划分和随机种子。'), findsOneWidget);
-    expect(find.text('• 配置可复现'), findsOneWidget);
+    expect(find.text('完成标准：配置可复现'), findsOneWidget);
     await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
             body: AgentResultCards({

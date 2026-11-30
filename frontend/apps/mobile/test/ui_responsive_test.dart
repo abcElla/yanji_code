@@ -66,7 +66,10 @@ void main() {
                   child: child!))));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(width < 840 ? NavigationBar : NavigationRail),
+      expect(
+          width < 840
+              ? find.byType(NavigationBar)
+              : find.byKey(const ValueKey('web-nav-/overview')),
           findsOneWidget);
       await tester.tap(find.text('资料'));
       await tester.pumpAndSettle();

@@ -47,7 +47,7 @@ void main() {
       } else if (r.path == '/papers') {
         resolveData(r, h, {
           'papers': [
-            {'id': 'paper', 'title': '真实文献', 'ingest_status': 'ready'}
+            {'id': 'paper', 'owner_id': 'student-a', 'title': '真实文献', 'ingest_status': 'ready'}
           ]
         });
       } else {

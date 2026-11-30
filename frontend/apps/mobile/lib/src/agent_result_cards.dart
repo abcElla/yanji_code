@@ -289,29 +289,42 @@ class AgentInlineAnswer extends StatelessWidget {
     final steps = objectRows(result['next_steps']);
     final claims = objectRows(result['claims']);
     final summary = displayValue(result['summary']);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (summary.trim().isNotEmpty)
-        SelectableText(summary, style: const TextStyle(height: 1.7)),
-      for (final claim in claims)
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: SelectableText(readableExcerpt(claim['text']),
-              style: const TextStyle(height: 1.7)),
-        ),
-      if (steps.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        const Text('建议行动', style: TextStyle(fontWeight: FontWeight.w700)),
-        for (final (index, step) in steps.indexed) ...[
-          const SizedBox(height: 8),
-          Text('${index + 1}. ${displayValue(step['title'])}',
+    Widget action(Map<String, dynamic> step) =>
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(displayValue(step['title']),
               style: const TextStyle(fontWeight: FontWeight.w600)),
           if (displayValue(step['description']).isNotEmpty)
             SelectableText(displayValue(step['description']),
                 style: const TextStyle(height: 1.7)),
           for (final criterion in stringRows(step['acceptance_criteria']))
-            Text('• $criterion', style: const TextStyle(height: 1.7)),
-        ],
+            Text('完成标准：$criterion', style: const TextStyle(height: 1.7)),
+        ]);
+    final paragraphs = summary
+        .split(RegExp(r'\n+'))
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (paragraphs.isNotEmpty)
+        SelectableText(paragraphs.first, style: const TextStyle(height: 1.7)),
+      if (steps.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        action(steps.first)
       ],
+      if (paragraphs.length > 1 || claims.isNotEmpty || steps.length > 1)
+        ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('完整回答与其他行动'),
+            children: [
+              if (paragraphs.length > 1)
+                SelectableText(summary, style: const TextStyle(height: 1.7)),
+              for (final claim in claims)
+                SelectableText(readableExcerpt(claim['text']),
+                    style: const TextStyle(height: 1.7)),
+              for (final step in steps.skip(1))
+                Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: action(step)),
+            ]),
       if (summary.isEmpty && claims.isEmpty && steps.isEmpty)
         const Text('未收到回答内容，请重试。'),
     ]);

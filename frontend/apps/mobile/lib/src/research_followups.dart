@@ -28,16 +28,20 @@ String readableResearchText(dynamic value) => stripTechnicalIds(
     );
 
 Map<String, dynamic>? currentResearchPlan(List<Map<String, dynamic>> rows) {
+  Map<String, dynamic>? latestAnswer;
   for (final row in rows) {
     final run = row['run'];
     if (!['dismissed', 'closed'].contains(row['state']) &&
         run is Map &&
         run['status'] == 'succeeded' &&
         run['result'] is Map) {
-      return row;
+      latestAnswer ??= row;
+      if (objectRows((run['result'] as Map)['next_steps']).isNotEmpty) {
+        return row;
+      }
     }
   }
-  return null;
+  return latestAnswer;
 }
 
 bool researchPlanUpdating(List<Map<String, dynamic>> rows) => rows.any(
@@ -142,7 +146,7 @@ class ResearchPlanPanel extends ConsumerWidget {
     final updating = researchPlanUpdating(rows);
     final run = plan?['run'] as Map?;
     final result = run?['result'] as Map?;
-    final steps = (result?['next_steps'] as List? ?? []).take(compact ? 2 : 3);
+    final steps = (result?['next_steps'] as List? ?? []).take(compact ? 1 : 3);
     final student = ref.watch(roleProvider) == UserRole.mentor
         ? ref.watch(selectedStudentProvider)
         : ref.watch(sessionProvider).valueOrNull?.id;
@@ -199,12 +203,13 @@ class ResearchPlanPanel extends ConsumerWidget {
               child: const Text('重新加载'),
             ),
           ] else if (result != null) ...[
-            Text(
-              readableResearchText(result['summary']),
-              maxLines: compact ? 4 : 7,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(height: 1.6),
-            ),
+            if (!compact)
+              Text(
+                readableResearchText(result['summary']),
+                maxLines: compact ? 4 : 7,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(height: 1.6),
+              ),
             for (final step in steps)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -228,7 +233,36 @@ class ResearchPlanPanel extends ConsumerWidget {
                   ],
                 ),
               ),
-            if ((result['missing_inputs'] as List? ?? []).isNotEmpty)
+            if (compact && steps.isNotEmpty)
+              for (final criterion
+                  in stringRows((steps.first as Map)['acceptance_criteria']))
+                Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('完成标准：${readableResearchText(criterion)}')),
+            if (compact)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('完整计划与其他步骤'),
+                children: [
+                  Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(readableResearchText(result['summary']))),
+                  for (final step in objectRows(result['next_steps']).skip(1))
+                    ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(readableResearchText(step['title'])),
+                        subtitle: Text(stringRows(step['acceptance_criteria'])
+                            .map(readableResearchText)
+                            .join('；'))),
+                  if ((result['missing_inputs'] as List? ?? []).isNotEmpty)
+                    Text(
+                        '还需要：${readableResearchText((result['missing_inputs'] as List).join('、'))}'),
+                  for (final change in objectRows(plan?['changes']))
+                    Text(readableResearchText(change['reason'])),
+                ],
+              ),
+            if (!compact &&
+                (result['missing_inputs'] as List? ?? []).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
@@ -241,7 +275,7 @@ class ResearchPlanPanel extends ConsumerWidget {
                   ),
                 ),
               ),
-            if ((plan?['changes'] as List? ?? []).isNotEmpty)
+            if (!compact && (plan?['changes'] as List? ?? []).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
@@ -290,7 +324,7 @@ class ResearchPlanPanel extends ConsumerWidget {
                 },
                 itemBuilder: (context) => const [
                   PopupMenuItem(value: 'examples', child: Text('同组典范')),
-                  PopupMenuItem(value: 'memory', child: Text('记忆图谱')),
+                  PopupMenuItem(value: 'memory', child: Text('指导记录')),
                 ],
               ),
             ],
@@ -455,7 +489,7 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                 onPressed: () =>
                     showMemoryEvolutionSheet(context, followupRows: rows),
                 icon: const Icon(Icons.hub_outlined, size: 18),
-                label: const Text('记忆图谱'),
+                label: const Text('指导记录'),
               ),
               IconButton(
                 onPressed: () => context.push('/assistant'),
@@ -489,8 +523,8 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                 const SizedBox(height: 14),
                 Text(
                   ref.watch(roleProvider) == UserRole.mentor
-                      ? '直接向 AI 导师端追问该学生情况'
-                      : '围绕你的科研进展，问问 AI 导师分身',
+                      ? '询问该学生的进展'
+                      : '询问科研进展与下一步',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
@@ -521,17 +555,22 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                       )
                       .toList(),
                 ),
-                for (final row in rows.reversed)
-                  if (!['closed', 'dismissed'].contains(row['state']))
-                    _ConversationTurn(
-                      row,
+                if (rows.length > 1)
+                  ExpansionTile(
+                    title: Text('查看历史会话（${rows.length - 1}）'),
+                    children: [
+                      for (final row in rows.skip(1).toList().reversed)
+                        _ConversationTurn(row)
+                    ],
+                  ),
+                if (rows.isNotEmpty)
+                  _ConversationTurn(rows.first,
                       onClarify: sending
                           ? null
                           : (supplement) {
                               question.text = supplement;
                               ask();
-                            },
-                    ),
+                            }),
                 if (rows.isEmpty && !plans.isLoading)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
@@ -700,6 +739,7 @@ class _ConversationTurn extends StatelessWidget {
                     ResearchSkillActions(
                       key: ValueKey('skills-${row['id']}'),
                       skills: result!['suggested_skills'] as List,
+                      nextSteps: objectRows(result['next_steps']),
                     ),
                 ],
               ),
@@ -728,9 +768,54 @@ String failedAdviceMessage(dynamic error) {
   };
 }
 
+String? researchSkillRoute(
+    Map<String, dynamic> skill, List<Map<String, dynamic>> nextSteps) {
+  final route = skill['route'];
+  if (route != '/work' && route != '/experiments') {
+    return route is String ? route : null;
+  }
+  final subject = skill['subject'] is Map ? skill['subject'] as Map : const {};
+  String text(dynamic value) => value is String ? value.trim() : '';
+  final explicitId = text(subject['task_id']).isNotEmpty
+      ? text(subject['task_id'])
+      : text(skill['task_id']);
+  if (explicitId.isNotEmpty) {
+    return Uri(path: '/experiments', queryParameters: {'task_id': explicitId})
+        .toString();
+  }
+  final stepId = text(subject['step_id']).isNotEmpty
+      ? text(subject['step_id'])
+      : text(skill['step_id']);
+  final title = text(subject['task_title']);
+  final matching = nextSteps.where((step) => stepId.isNotEmpty
+      ? step['step_id'] == stepId
+      : title.isNotEmpty
+          ? step['title'] == title
+          : true);
+  final ids = matching
+      .map((step) => text(step['existing_task_id']).isNotEmpty
+          ? text(step['existing_task_id'])
+          : text(step['task_id']))
+      .where((id) => id.isNotEmpty)
+      .toSet();
+  if (ids.length == 1 &&
+      (stepId.isNotEmpty || title.isNotEmpty || nextSteps.length == 1)) {
+    return Uri(path: '/experiments', queryParameters: {'task_id': ids.single})
+        .toString();
+  }
+  final search = [title, text(subject['task_title'])]
+          .where((s) => s.isNotEmpty)
+          .firstOrNull ??
+      '';
+  return Uri(path: '/experiments', queryParameters: {'search': search})
+      .toString();
+}
+
 class ResearchSkillActions extends ConsumerStatefulWidget {
-  const ResearchSkillActions({required this.skills, super.key});
+  const ResearchSkillActions(
+      {required this.skills, this.nextSteps = const [], super.key});
   final List<dynamic> skills;
+  final List<Map<String, dynamic>> nextSteps;
   @override
   ConsumerState<ResearchSkillActions> createState() =>
       _ResearchSkillActionsState();
@@ -748,10 +833,18 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
     final scope = collaborationScope(session, role, selected);
     final student = role == UserRole.mentor ? selected : session?.id;
     if (scope == null || student == null) return;
-    final route = skill['route'];
+    final subjectContext = skill['subject'];
+    if (subjectContext is Map &&
+        subjectContext['student_id'] != null &&
+        subjectContext['student_id'] != student) {
+      setState(() => error = '这项建议与当前学生不一致，请重新分析');
+      return;
+    }
+    final route = researchSkillRoute(skill, widget.nextSteps);
     if (route != null) {
-      if (['/work', '/library', '/theses'].contains(route)) {
-        context.push(route as String);
+      if (['/experiments', '/library', '/theses']
+          .contains(Uri.parse(route).path)) {
+        context.push(route);
       }
       return;
     }
@@ -814,7 +907,7 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final raw in widget.skills.take(3))
+          for (final raw in widget.skills)
             if (raw is Map)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -1069,6 +1162,7 @@ class _ResearchFollowupDetailScreenState
             ResearchSkillActions(
               key: ValueKey('detail-skills-${widget.id}'),
               skills: result!['suggested_skills'] as List,
+              nextSteps: objectRows(result['next_steps']),
             ),
           if (run?['status'] == 'failed')
             FilledButton.icon(

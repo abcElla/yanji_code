@@ -186,13 +186,11 @@ class _ResearchAssistantScreenState
           ResearchPanel(
               title: paperId != null
                   ? '对照这版稿件与导师反馈'
-                  : (mentor ? 'AI 导师端 · 快速掌握学生全盘进度' : 'AI 导师分身 · 结合导师经验理清下一步'),
+                  : (mentor ? '学生进展分析' : '科研问答'),
               icon: Icons.auto_awesome,
               child: Text(paperId != null
-                  ? '围绕当前指定的稿件提问，AI 会结合你有权查看的原文、导师研究宪章与历史意见。'
-                  : (mentor
-                      ? '已同步该学生的任务、周报、实验与论文档案，可直接追问上周遗留待办与本周进展。'
-                      : '已融合导师最新研究方向、课题组通用科研指导与历史批注，帮你理清下一步。'))),
+                  ? '结合这版稿件与导师反馈回答问题。'
+                  : (mentor ? '查询这位学生的任务、周报、实验和论文进展。' : '结合任务、实验记录和导师意见分析。'))),
           if (!enabled) const Text('加入实验室并完成绑定后，可使用科研下一步。'),
           if (mentor && studentId == null) const Text('请先从总览或工作页面选择学生。'),
           if (studentId != null)
@@ -214,7 +212,9 @@ class _ResearchAssistantScreenState
                 ])
                   ActionChip(
                     label: Text(
-                      prompt.length > 16 ? '${prompt.substring(0, 16)}…' : prompt,
+                      prompt.length > 16
+                          ? '${prompt.substring(0, 16)}…'
+                          : prompt,
                       style: const TextStyle(fontSize: 12),
                     ),
                     onPressed: busy

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -15,13 +16,32 @@ import 'progress_page.dart';
 import 'theses.dart';
 import 'paper_reader.dart';
 import 'research_followups.dart';
+import 'experiment_route.dart';
 
 const _accent = ResearchDesign.accent;
+
+final appStartupProvider = FutureProvider<void>((ref) async {
+  await Future<void>.value();
+  await ref.read(sessionProvider.notifier).restore();
+});
 
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: '/login',
+    redirect: (context, state) {
+      final signedIn = ref.read(sessionProvider).valueOrNull != null;
+      final publicPage =
+          ['/login', '/register'].contains(state.matchedLocation);
+      if (!signedIn && !publicPage) return '/login';
+      if (signedIn && state.matchedLocation == '/login') return '/overview';
+      return null;
+    },
     routes: [
+      GoRoute(
+          path: '/experiments',
+          builder: (_, state) => ExperimentRecordRoute(
+              taskId: state.uri.queryParameters['task_id'],
+              search: state.uri.queryParameters['search'] ?? '')),
       GoRoute(
           path: '/papers/:id',
           builder: (context, state) =>
@@ -102,7 +122,18 @@ class YanjiApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final startup = ref.watch(appStartupProvider);
+    if (startup.isLoading) {
+      return MaterialApp(
+        key: const ValueKey('session-loading'),
+        debugShowCheckedModeBanner: false,
+        theme: ResearchDesign.theme(),
+        builder: (_, __) =>
+            const Scaffold(body: Center(child: CircularProgressIndicator())),
+      );
+    }
     return MaterialApp.router(
+      key: const ValueKey('session-ready'),
       debugShowCheckedModeBanner: false,
       title: '研迹',
       locale: const Locale('zh', 'CN'),
@@ -131,32 +162,157 @@ class AppShell extends ConsumerWidget {
       LucideIcons.messageCircle,
       LucideIcons.userRound
     ];
-    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final width = MediaQuery.sizeOf(context).width;
+    final useTopTabs = kIsWeb || width >= 840;
+    final session = ref.watch(sessionProvider).valueOrNull;
+    final role = ref.watch(roleProvider);
     final content = SafeArea(
+        top: !useTopTabs,
         child: Center(
             child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1040),
+                constraints: BoxConstraints(maxWidth: useTopTabs ? 1120 : 1040),
                 child: child)));
     return Scaffold(
-      body: wide
-          ? Row(children: [
-              SafeArea(
-                  child: NavigationRail(
-                extended: MediaQuery.sizeOf(context).width >= 1200,
-                minExtendedWidth: 208,
-                selectedIndex: index,
-                onDestinationSelected: (value) => context.go(paths[value]),
-                destinations: [
-                  for (var i = 0; i < labels.length; i++)
-                    NavigationRailDestination(
-                        icon: Icon(icons[i]), label: Text(labels[i]))
-                ],
-              )),
-              const VerticalDivider(width: 1),
-              Expanded(child: content),
-            ])
-          : content,
-      bottomNavigationBar: wide
+      appBar: useTopTabs
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(62),
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: ResearchDesign.border),
+                  ),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: SafeArea(
+                  bottom: false,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: _accent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(LucideIcons.sparkles,
+                            color: Colors.white, size: 18),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        '研迹',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: ResearchDesign.ink,
+                        ),
+                      ),
+                      if (width >= 1020) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _accent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            role == UserRole.mentor ? '导师端' : '学生端',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 24),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < labels.length; i++)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: InkWell(
+                                    key: ValueKey('web-nav-${paths[i]}'),
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () => context.go(paths[i]),
+                                    child: AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 150),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 9),
+                                      decoration: BoxDecoration(
+                                        color: index == i
+                                            ? _accent.withValues(alpha: 0.12)
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            icons[i],
+                                            size: 17,
+                                            color: index == i
+                                                ? _accent
+                                                : ResearchDesign.muted,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          Text(
+                                            labels[i],
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: index == i
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: index == i
+                                                  ? _accent
+                                                  : ResearchDesign.ink,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (session != null && width >= 960)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Chip(
+                            avatar: CircleAvatar(
+                              backgroundColor: _accent.withValues(alpha: 0.14),
+                              child: Text(
+                                session.name.isEmpty
+                                    ? '研'
+                                    : session.name.substring(0, 1),
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: _accent),
+                              ),
+                            ),
+                            label: Text(
+                              session.name,
+                              style: const TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
+      body: content,
+      bottomNavigationBar: useTopTabs
           ? null
           : DecoratedBox(
               decoration: const BoxDecoration(

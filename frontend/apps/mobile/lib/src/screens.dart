@@ -17,10 +17,12 @@ import 'mentor_onboarding.dart';
 import 'agent_insights.dart';
 import 'agent_result_cards.dart';
 import 'governance_widgets.dart';
+import 'lab_management_widgets.dart';
 import 'experiment_editor.dart';
 import 'ai_action.dart';
 import 'theses.dart' show ingestLabel;
 import 'research_followups.dart';
+import 'server_settings.dart';
 
 const _pagePadding = EdgeInsets.fromLTRB(20, 16, 20, 28);
 String _text(dynamic value) => value?.toString() ?? '';
@@ -31,12 +33,15 @@ class RemoteView<T> extends StatelessWidget {
       {required this.value,
       required this.retry,
       required this.builder,
+      this.skipLoadingOnRefresh = true,
       super.key});
   final AsyncValue<T> value;
   final VoidCallback retry;
   final Widget Function(T) builder;
+  final bool skipLoadingOnRefresh;
   @override
   Widget build(BuildContext context) => value.when(
+      skipLoadingOnRefresh: skipLoadingOnRefresh,
       data: builder,
       loading: () => const Padding(
           padding: EdgeInsets.all(30),
@@ -101,17 +106,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final password = TextEditingController();
   bool loading = false;
   String? error;
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() async {
-      await ref.read(sessionProvider.notifier).restore();
-      if (mounted && ref.read(sessionProvider).valueOrNull != null) {
-        context.go('/overview');
-      }
-    });
-  }
-
   @override
   void dispose() {
     username.dispose();
@@ -216,6 +210,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       },
                                 child: const Text('注册账号'),
                               ),
+                              TextButton.icon(
+                                onPressed: loading || session.isLoading
+                                    ? null
+                                    : () => showDialog<void>(
+                                          context: context,
+                                          barrierDismissible: false,
+                                          builder: (_) =>
+                                              const ServerSettingsDialog(),
+                                        ),
+                                icon: const Icon(Icons.dns_outlined),
+                                label: const Text('服务器设置'),
+                              ),
+                              Text(ref.watch(serverAddressProvider),
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.bodySmall),
                             ]))))));
   }
 }
@@ -427,6 +436,7 @@ class OverviewScreen extends ConsumerWidget {
               const SizedBox(height: 14),
               if (enabled) ...[
                 if (mentor) const MentorLabRadarCard(),
+                if (mentor) const LabTardinessCard(),
                 const ResearchStudentSelector(),
                 const ResearchPlanPanel(compact: true),
                 const SizedBox(height: 14),
@@ -499,6 +509,7 @@ class OverviewScreen extends ConsumerWidget {
                   ]);
                 }),
                 const SizedBox(height: 14),
+                if (!mentor) const LabTardinessCard(),
                 Row(children: [
                   Expanded(
                       child: Text(mentor ? '学生培养状态' : '当前科研任务',
@@ -792,13 +803,31 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                       label: const Text('新建个人任务'))
               ],
               if (tab == 1) ...[
-                AiActionPanel(
-                    title: mentor ? 'AI 周报风险分析' : 'AI 本周周报草稿',
-                    kind: mentor ? 'risk_brief' : 'weekly_report',
-                    description: mentor
-                        ? '结合这位学生的任务和周报梳理需要指导的问题。'
-                        : '汇总本周已确认的实验与进展，核对后生成周报草稿。',
-                    action: mentor ? '分析本周风险' : '生成周报草稿'),
+                if (!mentor)
+                  OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => perform(context, () async {
+                                setState(() => busy = true);
+                                try {
+                                  final r = await ref
+                                      .read(apiClientProvider)
+                                      .write('/weekly-reports',
+                                          {'week_start': currentWeek()});
+                                  ref.invalidate(reportsProvider);
+                                  ref
+                                      .read(selectedReportProvider.notifier)
+                                      .state = _text(r['id']);
+                                  if (context.mounted) context.push('/report');
+                                } finally {
+                                  if (mounted) setState(() => busy = false);
+                                }
+                              }),
+                      child: const Text('在线填写周报')),
+                const WordReportHubCard(),
+                const Text('在线周报',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 RemoteView(
                     value: ref.watch(reportsProvider),
                     retry: () => ref.invalidate(reportsProvider),
@@ -822,27 +851,13 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                                     context.push('/report');
                                   })))
                         ])),
-                if (!mentor)
-                  OutlinedButton(
-                      onPressed: busy
-                          ? null
-                          : () => perform(context, () async {
-                                setState(() => busy = true);
-                                try {
-                                  final r = await ref
-                                      .read(apiClientProvider)
-                                      .write('/weekly-reports',
-                                          {'week_start': currentWeek()});
-                                  ref.invalidate(reportsProvider);
-                                  ref
-                                      .read(selectedReportProvider.notifier)
-                                      .state = _text(r['id']);
-                                  if (context.mounted) context.push('/report');
-                                } finally {
-                                  if (mounted) setState(() => busy = false);
-                                }
-                              }),
-                      child: const Text('新建本周周报'))
+                AiActionPanel(
+                    title: mentor ? 'AI 周报风险分析' : 'AI 本周周报草稿',
+                    kind: mentor ? 'risk_brief' : 'weekly_report',
+                    description: mentor
+                        ? '结合这位学生的任务和周报梳理需要指导的问题。'
+                        : '汇总本周已确认的实验与进展，核对后生成周报草稿。',
+                    action: mentor ? '分析本周风险' : '生成周报草稿'),
               ],
             ]));
   }
@@ -915,6 +930,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     }
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
     final selected = ref.watch(selectedStudentProvider);
+    final students = ref.watch(studentsProvider).valueOrNull ?? [];
+    final ownerNames = {
+      for (final student in students)
+        student['id'].toString(): _text(student['display_name']),
+      if (ref.watch(sessionProvider).valueOrNull != null)
+        ref.watch(sessionProvider).valueOrNull!.id:
+            ref.watch(sessionProvider).valueOrNull!.name,
+    };
+    final selectedName = ownerNames[selected];
     final canViewNotes = !mentor ||
         (ref
                 .watch(studentsProvider)
@@ -948,8 +972,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ]),
               const SizedBox(height: 18),
               if (mentor) ...[
-                const Text('先选择学生，再查看该学生的阅读笔记。',
-                    style: TextStyle(color: ResearchDesign.muted)),
+                Row(children: [
+                  Expanded(
+                      child: Text(
+                          selectedName != null
+                              ? '$selectedName的资料与阅读笔记'
+                              : '全组资料，选择学生后查看其阅读笔记。',
+                          style: const TextStyle(color: ResearchDesign.muted))),
+                  TextButton(
+                      onPressed: selected == null
+                          ? null
+                          : () => ref
+                              .read(selectedStudentProvider.notifier)
+                              .state = null,
+                      child: const Text('全组资料')),
+                ]),
                 const SizedBox(height: 8),
                 RemoteView(
                     value: ref.watch(studentsProvider),
@@ -987,7 +1024,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       onTap: () => context.push('/theses'))),
               const SizedBox(height: 18),
               RemoteView(
-                  value: ref.watch(papersProvider),
+                  value: ref.watch(libraryPapersProvider),
                   retry: () => ref.invalidate(papersProvider),
                   builder: (rows) {
                     final filtered = rows
@@ -1025,6 +1062,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                                             fontWeight:
                                                                 FontWeight.w600,
                                                             height: 1.4)),
+                                                    if (mentor)
+                                                      Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(top: 5),
+                                                          child: Text(
+                                                              '上传者：${ownerNames[p[
+                                                                              'owner_id']] ??
+                                                                          p[
+                                                                              'owner_name'] ??
+                                                                          '实验室成员'}',
+                                                              style: const TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: ResearchDesign
+                                                                      .muted))),
                                                     const SizedBox(height: 5),
                                                     Text(
                                                         ingestLabel(
@@ -1194,7 +1246,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         if (comment != null) 'comment': comment,
         if (evidenceRefs != null) 'evidence_refs': evidenceRefs,
       });
-      ref.invalidate(taskProvider(task.id));
+      ref.invalidate(taskProvider);
       ref.invalidate(taskEventsProvider(task.id));
       ref.invalidate(tasksProvider);
       ref.invalidate(dashboardProvider);
@@ -1211,7 +1263,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   }
 
   Future<void> submitForReview(ResearchTask task) async {
-    if (busy) return;
+    if (busy || task.blockingReason?.trim().isNotEmpty == true) return;
     if (task.stageId == null) return transition(task, 'submitted');
     setState(() => busy = true);
     try {
@@ -1294,6 +1346,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                 padding: _pagePadding,
                 child: RemoteView(
                     value: ref.watch(taskProvider(id)),
+                    skipLoadingOnRefresh: false,
                     retry: () => ref.invalidate(taskProvider(id)),
                     builder: (task) => Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1322,24 +1375,6 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   child: Text(task.description.isEmpty
                                       ? '暂未填写目标，可向导师确认要求。'
                                       : task.description)),
-                              AiActionPanel(
-                                  title: mentor ? 'AI 调整安排' : 'AI 下一步行动',
-                                  kind: mentor ? 'risk_brief' : 'research_qa',
-                                  stageId: task.stageId,
-                                  taskId: task.id,
-                                  question:
-                                      '当前任务：${task.title}。目标：${task.description}。请对照已保存材料和阶段要求，说明缺少的证据和建议完成顺序。',
-                                  description: mentor
-                                      ? '分析未来 7 天的任务风险，调整建议需人工确认。'
-                                      : '根据这项任务与当前阶段梳理下一步，保留可核对依据。',
-                                  action: '分析这项任务'),
-                              if (mentor && task.stageId != null)
-                                AiActionPanel(
-                                    title: 'AI 阶段任务建议',
-                                    kind: 'stage_plan',
-                                    stageId: task.stageId,
-                                    question: '请根据阶段目标与现有材料，安排可执行的下一步任务。',
-                                    action: '生成阶段任务建议'),
                               ResearchPanel(
                                   title: '验收标准',
                                   icon: Icons.checklist,
@@ -1357,91 +1392,28 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                                 color: ResearchDesign.teal),
                                             title: Text(t))),
                                       ])),
-                              if (task.blockingReason != null)
+                              if (task.dependencyIds.isNotEmpty ||
+                                  task.blockingReason?.trim().isNotEmpty ==
+                                      true)
                                 ResearchPanel(
-                                  title: '先完成这些前置任务',
+                                  title: '前置任务',
                                   icon: Icons.account_tree_outlined,
                                   color: ResearchDesign.orange,
                                   child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
-                                        Text(task.blockingReason!),
+                                        if (task.blockingReason
+                                                ?.trim()
+                                                .isNotEmpty ==
+                                            true)
+                                          Text(task.blockingReason!),
                                         for (final dependencyId
                                             in task.dependencyIds)
-                                          TextButton.icon(
-                                              onPressed: () => context
-                                                  .push('/tasks/$dependencyId'),
-                                              icon: const Icon(
-                                                  Icons.arrow_forward),
-                                              label: const Text('打开前置任务')),
+                                          _TaskDependencyLink(
+                                              taskId: dependencyId),
                                       ]),
                                 ),
-                              RemoteView(
-                                value: ref.watch(taskEventsProvider(id)),
-                                retry: () =>
-                                    ref.invalidate(taskEventsProvider(id)),
-                                builder: (events) {
-                                  final comments = events
-                                      .where((e) =>
-                                          (e['comment']?.toString().trim() ??
-                                                  '')
-                                              .isNotEmpty)
-                                      .toList();
-                                  if (comments.isEmpty) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return ResearchPanel(
-                                    title: '任务沟通记录',
-                                    icon: Icons.forum_outlined,
-                                    color: ResearchDesign.teal,
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          for (final event in comments)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  bottom: 12),
-                                              child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                        event['from_status'] ==
-                                                                event[
-                                                                    'to_status']
-                                                            ? '调整安排'
-                                                            : switch (event[
-                                                                'to_status']) {
-                                                                'blocked' =>
-                                                                  '遇到困难',
-                                                                'in_progress' =>
-                                                                  event['from_status'] ==
-                                                                          'submitted'
-                                                                      ? '导师退回补充'
-                                                                      : '开始或恢复任务',
-                                                                'completed' =>
-                                                                  '任务完成',
-                                                                'submitted' =>
-                                                                  '提交验收',
-                                                                _ => '任务更新',
-                                                              },
-                                                        style: const TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            color:
-                                                                ResearchDesign
-                                                                    .teal)),
-                                                    const SizedBox(height: 4),
-                                                    Text(event['comment']
-                                                        .toString()),
-                                                  ]),
-                                            ),
-                                        ]),
-                                  );
-                                },
-                              ),
                               if (!mentor &&
                                   [TaskStatus.todo, TaskStatus.blocked]
                                       .contains(task.status))
@@ -1459,7 +1431,11 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                               if (!mentor &&
                                   task.status == TaskStatus.inProgress)
                                 FilledButton(
-                                    onPressed: busy
+                                    onPressed: busy ||
+                                            task.blockingReason
+                                                    ?.trim()
+                                                    .isNotEmpty ==
+                                                true
                                         ? null
                                         : () => perform(context,
                                             () => submitForReview(task)),
@@ -1540,7 +1516,121 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                         : widget.updateMaterials
                                             ? '修改或添加材料'
                                             : '记录实验')),
+                              RemoteView(
+                                value: ref.watch(taskEventsProvider(id)),
+                                retry: () =>
+                                    ref.invalidate(taskEventsProvider(id)),
+                                builder: (events) {
+                                  final comments = events
+                                      .where((e) =>
+                                          (e['comment']?.toString().trim() ??
+                                                  '')
+                                              .isNotEmpty)
+                                      .toList();
+                                  if (comments.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return ResearchPanel(
+                                    title: '任务沟通记录',
+                                    icon: Icons.forum_outlined,
+                                    color: ResearchDesign.teal,
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          for (final event in comments)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  bottom: 12),
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                        event['from_status'] ==
+                                                                event[
+                                                                    'to_status']
+                                                            ? '调整安排'
+                                                            : switch (event[
+                                                                'to_status']) {
+                                                                'blocked' =>
+                                                                  '遇到困难',
+                                                                'in_progress' =>
+                                                                  event['from_status'] ==
+                                                                          'submitted'
+                                                                      ? '导师退回补充'
+                                                                      : '开始或恢复任务',
+                                                                'completed' =>
+                                                                  '任务完成',
+                                                                'submitted' =>
+                                                                  '提交验收',
+                                                                _ => '任务更新',
+                                                              },
+                                                        style: const TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color:
+                                                                ResearchDesign
+                                                                    .teal)),
+                                                    const SizedBox(height: 4),
+                                                    Text(event['comment']
+                                                        .toString()),
+                                                  ]),
+                                            ),
+                                        ]),
+                                  );
+                                },
+                              ),
+                              ExpansionTile(
+                                title: const Text('AI 辅助'),
+                                children: [
+                                  AiActionPanel(
+                                      title: mentor ? 'AI 调整安排' : 'AI 下一步行动',
+                                      kind:
+                                          mentor ? 'risk_brief' : 'research_qa',
+                                      stageId: task.stageId,
+                                      taskId: task.id,
+                                      question:
+                                          '当前任务：${task.title}。目标：${task.description}。请对照已保存材料和阶段要求，说明缺少的证据和建议完成顺序。',
+                                      description: mentor
+                                          ? '分析未来 7 天的任务风险，调整建议需人工确认。'
+                                          : '根据这项任务与当前阶段梳理下一步，保留可核对依据。',
+                                      action: '分析这项任务'),
+                                  if (mentor && task.stageId != null)
+                                    AiActionPanel(
+                                        title: 'AI 阶段任务建议',
+                                        kind: 'stage_plan',
+                                        stageId: task.stageId,
+                                        question: '请根据阶段目标与现有材料，安排可执行的下一步任务。',
+                                        action: '生成阶段任务建议'),
+                                ],
+                              ),
                             ]))));
+  }
+}
+
+class _TaskDependencyLink extends ConsumerWidget {
+  const _TaskDependencyLink({required this.taskId});
+  final String taskId;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref.watch(taskProvider(taskId)).when(
+          data: (task) => TextButton.icon(
+            onPressed: () => context.push('/tasks/$taskId'),
+            icon: const Icon(Icons.arrow_forward),
+            label: Row(children: [
+              Expanded(child: Text(task.title)),
+              const SizedBox(width: 8),
+              StatusPill(task.status),
+            ]),
+          ),
+          loading: () => const ListTile(title: Text('正在加载前置任务…')),
+          error: (_, __) => TextButton.icon(
+            onPressed: () => ref.invalidate(taskProvider(taskId)),
+            icon: const Icon(Icons.refresh),
+            label: const Text('前置任务加载失败，重试'),
+          ),
+        );
   }
 }
 
@@ -1614,17 +1704,6 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                       'reviewed': '已阅',
                                       'changes_requested': '需要修改'
                                     }[r['status']] ?? '待处理'}')),
-                            AiActionPanel(
-                                title: mentor ? 'AI 反馈建议' : 'AI 周报草稿',
-                                kind: mentor ? 'risk_brief' : 'weekly_report',
-                                reportId: id,
-                                enabled: !mentor ||
-                                    ['submitted', 'changes_requested']
-                                        .contains(r['status']),
-                                description: mentor
-                                    ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
-                                    : '根据本周已确认记录生成草稿。',
-                                action: mentor ? '分析指导重点' : '生成本周草稿'),
                             for (final section in sections.entries)
                               ResearchPanel(
                                   title: section.value,
@@ -1816,6 +1895,17 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                                               child: Text(decision.value))
                                       ])),
                             if (busy) const LinearProgressIndicator(),
+                            AiActionPanel(
+                                title: mentor ? 'AI 反馈建议' : 'AI 周报草稿',
+                                kind: mentor ? 'risk_brief' : 'weekly_report',
+                                reportId: id,
+                                enabled: !mentor ||
+                                    ['submitted', 'changes_requested']
+                                        .contains(r['status']),
+                                description: mentor
+                                    ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
+                                    : '根据本周已确认记录生成草稿。',
+                                action: mentor ? '分析指导重点' : '生成本周草稿'),
                           ]);
                     })));
   }

@@ -55,7 +55,9 @@ void main() {
       expect(find.text('待导师审阅'), findsOneWidget);
       await tester.drag(find.byType(ListView).first, const Offset(0, 1100));
       await tester.pumpAndSettle();
-      expect(find.text('已阅'), findsOneWidget);
+      expect(
+          find.descendant(of: find.byType(ListTile), matching: find.text('已阅')),
+          findsOneWidget);
       await tapText(tester, '任务');
       expect(find.text('远端新任务'), findsOneWidget);
       expect(taskReads, greaterThan(1));
