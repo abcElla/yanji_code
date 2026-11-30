@@ -4,9 +4,20 @@ import static cn.yanji.core.Data.*;
 
 import cn.yanji.mapper.Repository;
 import jakarta.annotation.PostConstruct;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -55,6 +66,32 @@ public class GovernanceService {
             + "takeaway TEXT NOT NULL, "
             + "excerpt TEXT NOT NULL, "
             + "curated_by VARCHAR(64) NOT NULL, "
+            + "created_at TIMESTAMP NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE IF NOT EXISTS lab_tardiness ("
+            + "id VARCHAR(36) PRIMARY KEY, "
+            + "lab_id VARCHAR(64) NOT NULL, "
+            + "student_id VARCHAR(64) NOT NULL, "
+            + "mentor_id VARCHAR(64) NOT NULL, "
+            + "occurred_at VARCHAR(40) NOT NULL, "
+            + "note TEXT, "
+            + "created_at TIMESTAMP NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE IF NOT EXISTS lab_word_reports ("
+            + "id VARCHAR(36) PRIMARY KEY, "
+            + "lab_id VARCHAR(64) NOT NULL, "
+            + "student_id VARCHAR(64) NOT NULL, "
+            + "week_label VARCHAR(40) NOT NULL, "
+            + "file_name VARCHAR(255) NOT NULL, "
+            + "stored_path VARCHAR(500) NOT NULL, "
+            + "extracted_summary TEXT NOT NULL, "
+            + "extracted_done TEXT, "
+            + "extracted_issues TEXT, "
+            + "extracted_next TEXT, "
+            + "status VARCHAR(32) NOT NULL DEFAULT 'submitted', "
+            + "mentor_reply TEXT, "
+            + "replied_by VARCHAR(64), "
+            + "replied_at TIMESTAMP NULL, "
             + "created_at TIMESTAMP NOT NULL)");
   }
 
@@ -299,6 +336,11 @@ public class GovernanceService {
     String labId = str(thesis, "lab_id");
     String studentId = str(thesis, "student_id");
     String draftSummary = Objects.toString(body.get("draft_summary"), "").trim();
+    String revisionId = Objects.toString(body.get("revision_id"), "");
+    if (!revisionId.isBlank()) {
+      require(!db.query("thesis_revisions", "WHERE thesis_id=? AND id=?", thesisId, revisionId).isEmpty(),
+          422, "VALIDATION_ERROR", "所选稿件不属于当前论文");
+    }
 
     var charter = getCharter(actor, thesisId);
     var guidanceList = labGuidanceRules(labId);
@@ -322,7 +364,7 @@ public class GovernanceService {
           "title", "尚未填写本次修改说明",
           "detail", "建议先写清本稿回应了导师哪条最新要求，再提交预审。",
           "suggestion", "对照导师最新方向要求，逐条列出本次修改位置与结论范围。",
-          "source_label", "导师研究宪章 v" + charter.get("version")));
+          "source_label", "导师要求 v" + charter.get("version")));
     } else if (hasOverclaim && !hasBoundaryClarifier) {
       score -= 34;
       checks.add(map(
@@ -331,15 +373,15 @@ public class GovernanceService {
           "title", "疑似超出导师最新研究边界",
           "detail", "草稿表述包含“显著改善/完全解决”等强结论或跨场景扩题内容，且未界定数据来源边界，与导师最新锁定要求冲突。",
           "suggestion", "收紧表述边界：明确当前数据属于流程验证还是实地采样，避免超出已有样本做过度推断。",
-          "source_label", "导师研究宪章 v" + charter.get("version")));
+          "source_label", "导师要求 v" + charter.get("version")));
     } else {
       checks.add(map(
           "category", "方向对齐",
           "status", "pass",
-          "title", "与导师最新方向要求保持一致",
-          "detail", "本次修改说明贴合导师当前锁定的研究边界：" + ExperienceRanking.clip(focus, 46),
+          "title", "研究范围核对",
+          "detail", "对照导师要求：" + ExperienceRanking.clip(focus, 46),
           "suggestion", "",
-          "source_label", "导师研究宪章 v" + charter.get("version")));
+          "source_label", "导师要求 v" + charter.get("version")));
     }
 
     // 2. 课题组导师通用科研指导库（/guidance）相关性匹配（杜绝不同子课题张冠李戴）
@@ -406,16 +448,16 @@ public class GovernanceService {
       checks.add(map(
           "category", "实验数据查账",
           "status", "block",
-          "title", "正文宣称与实验库记录不一致",
+          "title", "修改说明与实验库记录不一致",
           "detail", "实验库记录标明当前数据属于预设输入验证，但修改说明直接宣称真实显著改善或已完成实地采集。",
-          "suggestion", "修正正文口径，如实写明数据来源边界与后续实地采集计划。",
+          "suggestion", "修正修改说明，写明数据来源与后续采集计划。",
           "source_label", "实验记录交叉核验"));
     } else {
       checks.add(map(
           "category", "实验数据查账",
           "status", "pass",
           "title", "已核对 " + confirmedCount + " 条已确认实验记录",
-          "detail", expDigest.isEmpty() ? "实验记录口径与论文内容一致。" : "最新确认记录摘要：" + expDigest,
+          "detail", expDigest.isEmpty() ? "已有实验记录可供核对。" : "最新确认记录摘要：" + expDigest,
           "suggestion", "",
           "source_label", "实验记录交叉核验"));
     }
@@ -449,13 +491,13 @@ public class GovernanceService {
     String verdict = (hasBlock || score < 75) ? "revise_first" : "ready";
     String verdictText =
         "ready".equals(verdict)
-            ? "预审通过，可以直接提交给导师审阅"
-            : "发现方向或口径风险，建议先按红黄灯提示修改后再交导师";
+            ? "已完成修改说明与已有记录核对"
+            : "请查看需要补充或核对的项目";
 
     // 匹配同组师兄师姐典范供参考
-    var exemplars = list(listExemplars(actor, labId).get("items")).stream().limit(2).toList();
+    var exemplars = relevantExemplars(actor, labId, thesisTitle + " " + focus + " " + draftSummary);
 
-    return map(
+    var result = map(
         "thesis_id", thesisId,
         "score", score,
         "verdict", verdict,
@@ -465,6 +507,28 @@ public class GovernanceService {
         "matched_guidance", rankedGuidance.stream().limit(3).toList(),
         "recommended_exemplars", exemplars,
         "red_lines_preview", ExperienceRanking.clip(redLines, 120));
+    result.put("checked_material", "修改说明与已有记录");
+    result.put("revision_id", revisionId);
+    if (draftSummary.isEmpty()) result.remove("score");
+    return result;
+  }
+
+  private List<Map<String, Object>> relevantExemplars(String actor, String labId, String query) {
+    var candidates = new ArrayList<Map<String, Object>>();
+    for (var value : list(listExemplars(actor, labId).get("items"))) {
+      var row = new LinkedHashMap<>(obj(value));
+      if ("career_experience".equals(row.get("category"))) continue;
+      row.put("lesson", Objects.toString(row.get("takeaway"), "") + " " + Objects.toString(row.get("excerpt"), ""));
+      row.put("topic", Objects.toString(row.get("title"), ""));
+      String created = Objects.toString(row.get("created_at"), "");
+      try {
+        row.put("observed_at", java.time.LocalDateTime.parse(created.replace(' ', 'T')).toInstant(java.time.ZoneOffset.ofHours(8)).toString());
+      } catch (java.time.format.DateTimeParseException e) {
+        row.put("observed_at", java.time.Instant.now().toString());
+      }
+      candidates.add(row);
+    }
+    return ExperienceRanking.select(candidates, query, 2, java.time.Instant.now());
   }
 
   /** 按论文标题与当前研究方向对课题组指导做相关性排序，优先匹配同主题或通用写作规范，避免跨子课题张冠李戴 */
@@ -525,7 +589,7 @@ public class GovernanceService {
             .findFirst()
             .orElse("补充基线对照与参数消融实验");
 
-    var exemplars = list(listExemplars(actor, labId).get("items"));
+    var exemplars = relevantExemplars(actor, labId, title + " " + Objects.toString(charter.get("focus_direction"), ""));
     String peerTip =
         exemplars.isEmpty()
             ? "先坦诚说明当前数据范围，再给出明确的下一阶段验证步骤与量化验收标准。"
@@ -534,31 +598,31 @@ public class GovernanceService {
     var challenges = List.of(
         map(
             "id", "rev-methodology",
-            "role_name", "严苛方法论审稿人（Reviewer #2）",
+            "role_name", "研究方法",
             "severity", "high",
-            "question", "你在《" + title + "》中的核心指标目前缺乏多组对照与异常波动分析，尤其是「" + pendingTaskTitle + "」尚未收口，凭什么说明当前方法设计是充分的？",
+            "question", "请结合《" + title + "》说明如何设计多组对照与异常波动分析，并说明「" + pendingTaskTitle + "」的验证安排。",
             "why_asked", "关联任务库显示仍有未完成前置任务，答辩评委通常会顺着最薄弱的实验环节追问。",
             "defense_tip", peerTip,
             "suggested_task_title", "补齐" + ExperienceRanking.clip(pendingTaskTitle, 24) + "与对照分析",
             "suggested_task_desc", "针对盲审方法论质疑，补充对照指标、边界条件说明并留存可复现实验记录。"),
         map(
             "id", "rev-data-audit",
-            "role_name", "数据真实性与合规核验官",
+            "role_name", "数据核对",
             "severity", "high",
             "question", "请直接说明正文中的关键统计数据来自模拟预设还是真实实地采样？如果尚未完成实地采集，论文结论的适用边界该如何界定才不构成过度推断？",
-            "why_asked", "对照你的实验记录库与多稿批注，数据来源边界是本课题最高频的审查风险点。",
+            "why_asked", "练习说明统计数据的来源及结论适用范围。",
             "defense_tip", "明确区分“流程验证数据”与“实地观察数据”，在方法与局限章节用独立小节写清样本边界。",
             "suggested_task_title", "核对正文数据口径与局限性边界说明",
             "suggested_task_desc", "逐条核对论文中出现的统计数值与实验记录库，补全数据来源与适用范围说明。"),
         map(
             "id", "rev-mentor-focus",
-            "role_name", "答辩主席（导师方向视角）",
+            "role_name", "导师要求",
             "severity", "medium",
             "question", "对照导师当前锁定的研究方向（v" + charter.get("version") + "），你下一阶段最优先应该收口哪一件可交付成果，避免在次要细节上分散精力？",
-            "why_asked", "聚焦导师最新宪章：" + ExperienceRanking.clip(Objects.toString(charter.get("focus_direction"), ""), 60),
+            "why_asked", "聚焦导师要求：" + ExperienceRanking.clip(Objects.toString(charter.get("focus_direction"), ""), 60),
             "defense_tip", "按「当前已确认成果 → 导师最新要求 → 下一周可验收交付件」三段式作答，展示清晰推进节奏。",
             "suggested_task_title", "按导师最新方向整理阶段验收清单",
-            "suggested_task_desc", "对照导师研究宪章 v" + charter.get("version") + "，逐项列出待验收交付件与时间节点。"));
+            "suggested_task_desc", "对照导师要求 v" + charter.get("version") + "，逐项列出待验收交付件与时间节点。"));
 
     return map(
         "thesis_id", thesisId,
@@ -696,7 +760,7 @@ public class GovernanceService {
     for (var card : studentCards.stream().limit(3).toList()) {
       String action = switch (Objects.toString(card.get("health"), "green")) {
         case "red" -> "组会优先疏通卡点并明确前置依赖";
-        case "amber" -> "组会当场拍板验收或确定下周主线";
+        case "amber" -> "组会确认验收结果或下周重点";
         default -> "简要同步成果，鼓励保持当前节奏";
       };
       agenda.add(map(
@@ -829,5 +893,391 @@ public class GovernanceService {
             "blocker_count", totalBlockersAll),
         "students", studentBriefs,
         "markdown_brief", md.toString().trim());
+  }
+
+  // =========================================================================
+  // 导师专属：实验室考勤/迟到标记与统计分析（仅导师可记，学生可见个人记录）
+  // =========================================================================
+
+  public Map<String, Object> markTardiness(String actor, Map<String, Object> body) {
+    var mentorLabs =
+        identity.memberships(actor).stream()
+            .filter(m -> eq(m.get("role"), "mentor"))
+            .map(m -> str(m, "lab_id"))
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+    require(!mentorLabs.isEmpty(), 403, "FORBIDDEN", "只有导师可以标记实验室迟到");
+    String studentId = str(body, "student_id");
+    require(studentId != null && !studentId.isBlank(), 422, "VALIDATION_ERROR", "请选择需要标记的学生");
+
+    var msRows =
+        db.query("mentorships", "WHERE mentor_id=? AND student_id=? AND active=true", actor, studentId);
+    require(!msRows.isEmpty(), 403, "FORBIDDEN", "只能标记自己指导的学生");
+    String labId = str(msRows.get(0), "lab_id");
+
+    String occurredAt = Objects.toString(body.get("occurred_at"), "").trim();
+    if (occurredAt.isEmpty()) {
+      occurredAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+    }
+    String note = Objects.toString(body.get("note"), "").trim();
+    if (note.isEmpty()) note = "实验室巡查标记迟到";
+
+    String id = uid();
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "INSERT INTO lab_tardiness (id, lab_id, student_id, mentor_id, occurred_at, note, created_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        id, labId, studentId, actor, occurredAt, note, ts);
+
+    return map(
+        "id", id,
+        "lab_id", labId,
+        "student_id", studentId,
+        "student_name", userDisplayName(studentId),
+        "mentor_name", userDisplayName(actor),
+        "occurred_at", occurredAt,
+        "note", note,
+        "created_at", ts.toString());
+  }
+
+  public Map<String, Object> listTardiness(String actor, String requestedStudentId) {
+    var memberships =
+        identity.memberships(actor).stream()
+            .filter(m -> !Boolean.FALSE.equals(m.get("active")))
+            .toList();
+    boolean isMentor = memberships.stream().anyMatch(m -> eq(m.get("role"), "mentor"));
+    List<Map<String, Object>> rows;
+    if (isMentor) {
+      var mentoredIds =
+          db.query("mentorships", "WHERE mentor_id=? AND active=true", actor).stream()
+              .map(m -> str(m, "student_id"))
+              .filter(Objects::nonNull)
+              .distinct()
+              .toList();
+      if (mentoredIds.isEmpty()) {
+        return map("is_mentor", true, "total_count", 0, "by_student", List.of(), "items", List.of());
+      }
+      if (requestedStudentId != null && !requestedStudentId.isBlank()) {
+        require(mentoredIds.contains(requestedStudentId), 403, "FORBIDDEN", "无权查看该学生考勤记录");
+        rows =
+            jdbc.queryForList(
+                "SELECT * FROM lab_tardiness WHERE mentor_id=? AND student_id=? ORDER BY occurred_at DESC, created_at DESC",
+                actor,
+                requestedStudentId);
+      } else {
+        rows =
+            jdbc.queryForList(
+                "SELECT * FROM lab_tardiness WHERE mentor_id=? ORDER BY occurred_at DESC, created_at DESC",
+                actor);
+      }
+    } else {
+      if (requestedStudentId != null
+          && !requestedStudentId.isBlank()
+          && !eq(actor, requestedStudentId)) {
+        require(false, 403, "FORBIDDEN", "学生只能查看本人的考勤记录");
+      }
+      rows =
+          jdbc.queryForList(
+              "SELECT * FROM lab_tardiness WHERE student_id=? ORDER BY occurred_at DESC, created_at DESC",
+              actor);
+    }
+
+    var items = new ArrayList<Map<String, Object>>();
+    var countByStudent = new LinkedHashMap<String, Integer>();
+    var latestByStudent = new HashMap<String, String>();
+    for (var r : rows) {
+      String sid = Objects.toString(r.get("student_id"), "");
+      String occ = Objects.toString(r.get("occurred_at"), "");
+      countByStudent.merge(sid, 1, Integer::sum);
+      latestByStudent.putIfAbsent(sid, occ);
+      items.add(map(
+          "id", r.get("id"),
+          "lab_id", r.get("lab_id"),
+          "student_id", sid,
+          "student_name", userDisplayName(sid),
+          "mentor_name", userDisplayName(Objects.toString(r.get("mentor_id"), "")),
+          "occurred_at", occ,
+          "note", Objects.toString(r.get("note"), ""),
+          "created_at", r.get("created_at").toString()));
+    }
+
+    var byStudent = new ArrayList<Map<String, Object>>();
+    for (var entry : countByStudent.entrySet()) {
+      byStudent.add(map(
+          "student_id", entry.getKey(),
+          "student_name", userDisplayName(entry.getKey()),
+          "count", entry.getValue(),
+          "latest_at", latestByStudent.getOrDefault(entry.getKey(), "")));
+    }
+    byStudent.sort((a, b) -> Integer.compare(((Number) b.get("count")).intValue(), ((Number) a.get("count")).intValue()));
+
+    return map(
+        "is_mentor", isMentor,
+        "total_count", items.size(),
+        "by_student", byStudent,
+        "items", items);
+  }
+
+  // =========================================================================
+  // Word (.docx) 周报一键扔入自动提取 + 导师全组汇总筛选与直接回复
+  // =========================================================================
+
+  private Path wordReportsDir() {
+    Path dir = Path.of("data", "word-reports-store");
+    try {
+      Files.createDirectories(dir);
+    } catch (Exception ignored) {
+    }
+    return dir;
+  }
+
+  /** 使用 JDK 原生 ZipInputStream 解析 .docx 中的 word/document.xml，提取全部干净段落文本 */
+  static List<String> extractDocxParagraphs(byte[] bytes) {
+    var paragraphs = new ArrayList<String>();
+    if (bytes == null || bytes.length == 0) return paragraphs;
+    try (var zis = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+      ZipEntry entry;
+      while ((entry = zis.getNextEntry()) != null) {
+        if ("word/document.xml".equals(entry.getName())) {
+          String xml = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+          Matcher pm = Pattern.compile("<w:p[\\s>].*?</w:p>", Pattern.DOTALL).matcher(xml);
+          while (pm.find()) {
+            String pXml = pm.group();
+            StringBuilder sb = new StringBuilder();
+            Matcher tm = Pattern.compile("<w:t[^>]*>(.*?)</w:t>", Pattern.DOTALL).matcher(pXml);
+            while (tm.find()) {
+              sb.append(tm.group(1));
+            }
+            String text =
+                sb.toString()
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (!text.isEmpty()) paragraphs.add(text);
+          }
+          break;
+        }
+      }
+    } catch (Exception ignored) {
+      // 若为纯文本或非标准格式，降级按 UTF-8 文本行解析
+      String fallback = new String(bytes, StandardCharsets.UTF_8);
+      for (String line : fallback.split("\\r?\\n")) {
+        String s = line.trim();
+        if (!s.isEmpty() && s.length() < 400) paragraphs.add(s);
+      }
+    }
+    return paragraphs;
+  }
+
+  public Map<String, Object> uploadWordReport(
+      String actor, String rawFileName, byte[] bytes, String requestedWeek) {
+    var memberships =
+        identity.memberships(actor).stream()
+            .filter(m -> !Boolean.FALSE.equals(m.get("active")))
+            .toList();
+    require(!memberships.isEmpty(), 403, "FORBIDDEN", "请先加入实验室后再提交周报");
+    String labId = str(memberships.get(0), "lab_id");
+    require(bytes != null && bytes.length > 0, 422, "VALIDATION_ERROR", "请选择有效的 Word (.docx) 周报文件");
+
+    String fileName =
+        (rawFileName == null || rawFileName.isBlank()) ? "周报.docx" : Path.of(rawFileName).getFileName().toString();
+    String weekLabel =
+        (requestedWeek != null && !requestedWeek.isBlank())
+            ? requestedWeek.trim()
+            : LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " 周";
+
+    List<String> paras = extractDocxParagraphs(bytes);
+    var doneList = new ArrayList<String>();
+    var issueList = new ArrayList<String>();
+    var nextList = new ArrayList<String>();
+    String section = "done";
+    for (String p : paras) {
+      if (p.length() <= 12 && p.matches("^[一二三四五1-5、.．\\s]*(遇到问题|存在问题|主要问题|困难与卡点|存在困难|困难|卡点|风险)[:：]?$")) {
+        section = "issues";
+        continue;
+      }
+      if (p.length() <= 12 && p.matches("^[一二三四五1-5、.．\\s]*(下周计划|下一步计划|下周安排|后续计划|下一步)[:：]?$")) {
+        section = "next";
+        continue;
+      }
+      if (p.length() <= 12 && p.matches("^[一二三四五1-5、.．\\s]*(本周完成|本周进展|本周工作|工作内容|工作总结)[:：]?$")) {
+        section = "done";
+        continue;
+      }
+      if ("issues".equals(section) || p.matches(".*(卡住|受阻|遇到问题|困难|尚缺).*")) {
+        if (issueList.size() < 4) issueList.add(p);
+      } else if ("next".equals(section) || p.matches(".*(下周计划|下一步|拟于|准备开展).*")) {
+        if (nextList.size() < 4) nextList.add(p);
+      } else {
+        if (doneList.size() < 5) doneList.add(p);
+      }
+    }
+
+    String doneText = doneList.isEmpty() ? "已上传 Word 周报原件，点击即可打开查看全文。" : String.join("；", doneList);
+    String issueText = issueList.isEmpty() ? "未提及明显阻塞问题" : String.join("；", issueList);
+    String nextText = nextList.isEmpty() ? "按当前阶段任务继续推进" : String.join("；", nextList);
+    String summary =
+        paras.isEmpty()
+            ? "已归档 Word 文件《" + fileName + "》（共 " + bytes.length + " 字节）"
+            : ExperienceRanking.clip(String.join(" ", paras), 220);
+
+    String id = uid();
+    Path stored = wordReportsDir().resolve(id + ".docx");
+    try {
+      Files.write(stored, bytes);
+    } catch (Exception e) {
+      throw new RuntimeException("保存 Word 周报文件失败：" + e.getMessage(), e);
+    }
+
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "INSERT INTO lab_word_reports (id, lab_id, student_id, week_label, file_name, stored_path, "
+            + "extracted_summary, extracted_done, extracted_issues, extracted_next, status, created_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?)",
+        id,
+        labId,
+        actor,
+        weekLabel,
+        fileName,
+        stored.toAbsolutePath().toString(),
+        summary,
+        ExperienceRanking.clip(doneText, 300),
+        ExperienceRanking.clip(issueText, 240),
+        ExperienceRanking.clip(nextText, 240),
+        ts);
+
+    return map(
+        "id", id,
+        "lab_id", labId,
+        "student_id", actor,
+        "student_name", userDisplayName(actor),
+        "week_label", weekLabel,
+        "file_name", fileName,
+        "extracted_summary", summary,
+        "extracted_done", ExperienceRanking.clip(doneText, 300),
+        "extracted_issues", ExperienceRanking.clip(issueText, 240),
+        "extracted_next", ExperienceRanking.clip(nextText, 240),
+        "status", "submitted",
+        "mentor_reply", "",
+        "replied_by_name", "",
+        "created_at", ts.toString());
+  }
+
+  public Map<String, Object> listWordReports(
+      String actor, String studentId, String status, String weekLabel) {
+    var memberships =
+        identity.memberships(actor).stream()
+            .filter(m -> !Boolean.FALSE.equals(m.get("active")))
+            .toList();
+    boolean isMentor = memberships.stream().anyMatch(m -> eq(m.get("role"), "mentor"));
+    List<Map<String, Object>> rows;
+    if (isMentor) {
+      var mentoredIds =
+          db.query("mentorships", "WHERE mentor_id=? AND active=true", actor).stream()
+              .map(m -> str(m, "student_id"))
+              .filter(Objects::nonNull)
+              .distinct()
+              .toList();
+      if (mentoredIds.isEmpty()) {
+        return map("is_mentor", true, "students", List.of(), "items", List.of());
+      }
+      var allRows = jdbc.queryForList("SELECT * FROM lab_word_reports ORDER BY created_at DESC");
+      rows =
+          allRows.stream()
+              .filter(r -> mentoredIds.contains(Objects.toString(r.get("student_id"), "")))
+              .toList();
+    } else {
+      rows =
+          jdbc.queryForList(
+              "SELECT * FROM lab_word_reports WHERE student_id=? ORDER BY created_at DESC", actor);
+    }
+
+    var items = new ArrayList<Map<String, Object>>();
+    var studentOptions = new LinkedHashMap<String, String>();
+    for (var r : rows) {
+      String sid = Objects.toString(r.get("student_id"), "");
+      String sname = userDisplayName(sid);
+      studentOptions.putIfAbsent(sid, sname);
+      String rStatus = Objects.toString(r.get("status"), "submitted");
+      String rWeek = Objects.toString(r.get("week_label"), "");
+      if (studentId != null && !studentId.isBlank() && !studentId.equals(sid)) continue;
+      if (status != null && !status.isBlank() && !"all".equalsIgnoreCase(status) && !status.equalsIgnoreCase(rStatus)) continue;
+      if (weekLabel != null && !weekLabel.isBlank() && !rWeek.contains(weekLabel)) continue;
+      items.add(map(
+          "id", r.get("id"),
+          "lab_id", r.get("lab_id"),
+          "student_id", sid,
+          "student_name", sname,
+          "week_label", rWeek,
+          "file_name", r.get("file_name"),
+          "extracted_summary", Objects.toString(r.get("extracted_summary"), ""),
+          "extracted_done", Objects.toString(r.get("extracted_done"), ""),
+          "extracted_issues", Objects.toString(r.get("extracted_issues"), ""),
+          "extracted_next", Objects.toString(r.get("extracted_next"), ""),
+          "status", rStatus,
+          "mentor_reply", Objects.toString(r.get("mentor_reply"), ""),
+          "replied_by_name", r.get("replied_by") == null ? "" : userDisplayName(r.get("replied_by").toString()),
+          "replied_at", r.get("replied_at") == null ? "" : r.get("replied_at").toString(),
+          "created_at", r.get("created_at").toString()));
+    }
+    var students =
+        studentOptions.entrySet().stream()
+            .map(e -> map("id", e.getKey(), "name", e.getValue()))
+            .toList();
+    return map("is_mentor", isMentor, "students", students, "items", items);
+  }
+
+  public Map<String, Object> loadWordReportFile(String actor, String reportId) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_word_reports WHERE id=?", reportId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该周报记录");
+    var r = rows.get(0);
+    String sid = Objects.toString(r.get("student_id"), "");
+    String labId = Objects.toString(r.get("lab_id"), "");
+    if (!eq(actor, sid)) {
+      access.student(actor, sid, labId, true);
+    }
+    Path path = Path.of(Objects.toString(r.get("stored_path"), ""));
+    require(Files.exists(path), 404, "NOT_FOUND", "原始 Word 文件不存在");
+    try {
+      return map("file_name", Objects.toString(r.get("file_name"), "周报.docx"), "bytes", Files.readAllBytes(path));
+    } catch (Exception e) {
+      throw new RuntimeException("读取 Word 文件失败：" + e.getMessage(), e);
+    }
+  }
+
+  public Map<String, Object> replyWordReport(String actor, String reportId, Map<String, Object> body) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_word_reports WHERE id=?", reportId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该周报记录");
+    var r = rows.get(0);
+    String sid = Objects.toString(r.get("student_id"), "");
+    String labId = Objects.toString(r.get("lab_id"), "");
+    require(access.member(actor, labId, "mentor"), 403, "FORBIDDEN", "只有导师可以回复周报");
+    access.student(actor, sid, labId, true);
+
+    String reply = Objects.toString(body.get("reply"), "").trim();
+    require(!reply.isEmpty(), 422, "VALIDATION_ERROR", "请填写回复意见");
+    String status = Objects.toString(body.get("status"), "reviewed").trim();
+    if (!Set.of("reviewed", "changes_requested").contains(status)) {
+      status = "reviewed";
+    }
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "UPDATE lab_word_reports SET status=?, mentor_reply=?, replied_by=?, replied_at=? WHERE id=?",
+        status,
+        reply,
+        actor,
+        ts,
+        reportId);
+    return map(
+        "id", reportId,
+        "status", status,
+        "mentor_reply", reply,
+        "replied_by_name", userDisplayName(actor),
+        "replied_at", ts.toString());
   }
 }

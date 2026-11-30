@@ -5,6 +5,7 @@
 /logs/
 /runtime/
 /config/application-local.yml
+/config/java-path.local.txt
 /.env
 
 /.idea/

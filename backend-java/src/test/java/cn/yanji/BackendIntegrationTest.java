@@ -1298,11 +1298,13 @@ class BackendIntegrationTest {
 
   @Test
   void weeklyAiUpdatesOnlyExplicitDraftAndPreservesHumanItems() throws Exception {
-    String week = "2026-10-05";
     var experiment = call("POST", "/api/v1/experiments", studentToken,
         map("purpose", "整理参数", "results", "参数已整理"), 201);
     var confirmed = call("POST", "/api/v1/experiments/" + str(experiment, "id") + "/confirm", studentToken,
         map("expected_version", 1), 200, "confirm-report-evidence");
+    String week = instant(confirmed.get("confirmed_at"))
+        .atZone(ZoneId.of("Asia/Shanghai")).toLocalDate()
+        .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString();
     var evidence = map("source_id", confirmed.get("source_id"), "source_revision", confirmed.get("source_revision"),
         "locator", map("kind", "record_field", "field", "results"), "quote", "参数已整理");
     var report = call("POST", "/api/v1/weekly-reports", studentToken,
@@ -1318,6 +1320,8 @@ class BackendIntegrationTest {
     int attempt = num(claim, "attempt");
     String lease = str(claim, "lease_token");
     var context = internal("/runs/" + runId + "/context", null, 200, attempt, lease);
+    assertThat(list(context.get("source_versions")))
+        .anySatisfy(raw -> assertThat(obj(raw)).containsEntry("source_id", confirmed.get("source_id")));
     assertThat(list(context.get("business_versions")))
         .anySatisfy(raw -> assertThat(obj(raw)).containsEntry("type", "weekly_report").containsEntry("id", reportId));
     var finalized = internal("/runs/" + runId + "/finalize", map("attempt", attempt,

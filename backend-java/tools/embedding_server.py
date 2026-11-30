@@ -1,15 +1,16 @@
-"""Loopback-only CPU embeddings for the Java backend; model/cache live under D:/work."""
+"""Loopback-only CPU embeddings; keep runtime and caches in YANJI_RAG_HOME."""
 import os
 from pathlib import Path
 
-os.environ.setdefault("HF_HOME", "D:/work/yanji-rag/hf-cache")
+RAG_HOME = Path(os.environ.get("YANJI_RAG_HOME", "D:/work/中兴杯/dependence/rag"))
+os.environ.setdefault("HF_HOME", str(RAG_HOME / "hf-cache"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 from fastembed import TextEmbedding
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 MODEL_NAME = "BAAI/bge-small-zh-v1.5"
-CACHE = Path(os.environ.get("YANJI_RAG_HOME", "D:/work/yanji-rag")) / "models"
+CACHE = RAG_HOME / "models"
 MODEL = TextEmbedding(model_name=MODEL_NAME, cache_dir=str(CACHE), threads=2)
 app = FastAPI(docs_url=None, redoc_url=None)
 

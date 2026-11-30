@@ -10,6 +10,18 @@ import org.junit.jupiter.api.Test;
 class AlgorithmInsightsServiceTest {
 
   @Test
+  void missingSamplingEquipmentDoesNotInventHardwareOrDatasetFacts() {
+    var service = new AlgorithmInsightsService(null);
+    var result = service.enrichRunResult(map("kind", "research_qa", "input", map("question", "食堂排队采样需要什么设备？")),
+        map("outcome", "needs_input", "missing_inputs", List.of("请说明计时设备及校准方式")));
+    var clarification = obj(result.get("clarification"));
+    var options = list(clarification.get("options")).toString();
+    assertFalse(options.contains("Jetson") || options.contains("GPU") || options.contains("NPU"));
+    assertTrue(options.contains("计时设备"));
+    assertTrue(options.contains("现有材料"));
+  }
+
+  @Test
   void btaMemSupersedesOlderConflictingPolarityMemories() {
     var newer = map(
         "memory_id", "m2",

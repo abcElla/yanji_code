@@ -151,29 +151,12 @@ public class AlgorithmInsightsService {
         || ("research_followup".equals(str(run, "kind")) && steps.isEmpty() && !"ok".equals(outcome));
     if (!needsClarify) return null;
 
-    String joined = question + " " + String.join(" ", missing);
-    List<String> options;
-    String prompt;
-    if (joined.matches("(?is).*(设备|硬件|端侧|时延|batch|量化|部署).*")) {
-      prompt = "检测到端侧实验环境参数尚未固定，点选目标运行配置即可生成对比步骤：";
-      options = List.of(
-          "目标硬件：Jetson Orin (Batch=1, FP16/INT8)",
-          "目标硬件：Android 端侧 NPU 实测",
-          "先在桌面 GPU 固定输入尺寸跑通基线");
-    } else if (joined.matches("(?is).*(划分|数据集|样本|采集|记录).*")) {
-      prompt = "检测到实验样本或划分口径存在缺口，请选择当前推进方式：";
-      options = List.of(
-          "先安排数据划分与口径核对任务",
-          "基于现有已确认实验记录生成初版步骤",
-          "补充实地采样方案与对照指标");
-    } else {
-      prompt = "补充以下任一关键约束，AI 助教即可为你收敛出可采纳的下一步任务清单：";
-      options = new ArrayList<>();
-      for (String item : missing.stream().limit(2).toList()) {
-        options.add("优先补齐：" + ExperienceRanking.clip(item, 28));
-      }
-      options.add("以最新导师意见为准，先给出最小可执行步骤");
+    String prompt = "请补充以下信息，或根据已有材料继续。";
+    List<String> options = new ArrayList<>();
+    for (String item : missing.stream().limit(2).toList()) {
+      options.add("补充说明：" + item);
     }
+    options.add("根据现有材料列出下一步，并标明待确认信息");
     return map("strategy", "SAGE-EVPI", "prompt", prompt, "options", options);
   }
 

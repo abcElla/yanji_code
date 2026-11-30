@@ -67,6 +67,12 @@ class GovernanceServiceTest {
     assertEquals(2, list(exList.get("items")).size());
     var searched = governance.listExemplars(studentId, labId, "秋招", "career_experience");
     assertEquals(1, list(searched.get("items")).size());
+    governance.createExemplar(mentorId, map(
+        "lab_id", labId, "category", "paper_share",
+        "title", "动态规划算法与二叉树题解", "takeaway", "背包递推及树遍历技巧", "excerpt", "数组堆栈链表"));
+    governance.createExemplar(mentorId, map(
+        "lab_id", labId, "category", "thesis_revision",
+        "title", "食堂排队等待时间修改范例", "takeaway", "匿名观察表字段对应排队等待时间样本", "excerpt", "记录食堂抽样的时间段"));
 
     // 3. 交稿前预审：越界表述触发 block 拦回；规范表述通过
     var blocked = governance.preflightAudit(studentId, thesisId, map("draft_summary", "本实验已直接推广全校，证明真实效果显著优于真实食堂拥堵水平"));
@@ -75,10 +81,18 @@ class GovernanceServiceTest {
 
     var clean = governance.preflightAudit(studentId, thesisId, map("draft_summary", "已按导师要求补充匿名观察表字段，并明确当前12条预设数据仅用于验证计算流程。"));
     assertTrue(((Number) clean.get("score")).intValue() >= 80);
+    assertTrue(list(clean.get("recommended_exemplars")).stream().noneMatch(e -> "career_experience".equals(obj(e).get("category"))));
+    var missing = governance.preflightAudit(studentId, thesisId, map());
+    assertFalse(missing.containsKey("score"));
+    assertEquals("修改说明与已有记录", missing.get("checked_material"));
+    assertTrue(list(clean.get("recommended_exemplars")).stream().anyMatch(e -> obj(e).get("title").toString().contains("食堂排队")));
+    assertTrue(list(clean.get("recommended_exemplars")).stream().noneMatch(e -> obj(e).get("title").toString().contains("二叉树")));
 
     // 4. 模拟盲审/答辩拷问 + 模拟作答点评
     var review = governance.adversarialReview(studentId, thesisId);
     assertEquals(3, list(review.get("challenges")).size());
+    assertFalse(review.toString().contains("秋招"));
+    assertFalse(review.toString().contains("二叉树"));
     var eval = governance.evaluateDefenseAnswer(studentId, thesisId, map(
         "answer", "当前12条数据属于模拟预设输入，我们已在方法局限中明确边界，下一步将请导师确认匿名观察表后开展实地采集。"));
     assertTrue(((Number) eval.get("score")).intValue() >= 85);
@@ -90,5 +104,37 @@ class GovernanceServiceTest {
     var brief = governance.mentorWeeklyBrief(mentorId);
     assertEquals(1, list(brief.get("students")).size());
     assertTrue(brief.get("markdown_brief").toString().contains("李雨桐"));
+
+    // 6. 导师专属迟到标记（学生尝试标记应被 403 拦截；导师标记后双方可见统计与记录）
+    assertThrows(AppError.class, () -> governance.markTardiness(studentId, map("student_id", studentId)));
+    var late = governance.markTardiness(mentorId, map("student_id", studentId, "occurred_at", "2026-11-30 09:20", "note", "上午巡查迟到"));
+    assertEquals("2026-11-30 09:20", late.get("occurred_at"));
+    assertEquals(1, governance.listTardiness(mentorId, null).get("total_count"));
+    assertEquals(1, governance.listTardiness(studentId, null).get("total_count"));
+
+    // 7. Word (.docx) 周报自动提取 + 导师全组筛选与直接回复
+    var baos = new java.io.ByteArrayOutputStream();
+    try (var zos = new java.util.zip.ZipOutputStream(baos)) {
+      zos.putNextEntry(new java.util.zip.ZipEntry("word/document.xml"));
+      String xml = "<w:document><w:body>"
+          + "<w:p><w:r><w:t>本周完成</w:t></w:r></w:p>"
+          + "<w:p><w:r><w:t>完成食堂三档口高峰模拟复核</w:t></w:r></w:p>"
+          + "<w:p><w:r><w:t>遇到问题</w:t></w:r></w:p>"
+          + "<w:p><w:r><w:t>实地观察表字段待导师确认</w:t></w:r></w:p>"
+          + "<w:p><w:r><w:t>下周计划</w:t></w:r></w:p>"
+          + "<w:p><w:r><w:t>启动三档口实地抽样采集</w:t></w:r></w:p>"
+          + "</w:body></w:document>";
+      zos.write(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      zos.closeEntry();
+    } catch (Exception e) {
+      throw new RuntimeException(e);
+    }
+    var wr = governance.uploadWordReport(studentId, "李雨桐-第11周周报.docx", baos.toByteArray(), "2026第11周");
+    assertTrue(wr.get("extracted_done").toString().contains("三档口"));
+    assertTrue(wr.get("extracted_issues").toString().contains("观察表"));
+    var mentorList = governance.listWordReports(mentorId, studentId, "submitted", null);
+    assertEquals(1, list(mentorList.get("items")).size());
+    var replied = governance.replyWordReport(mentorId, wr.get("id").toString(), map("reply", "观察表字段已通过，下周按计划采集。", "status", "reviewed"));
+    assertEquals("reviewed", replied.get("status"));
   }
 }
