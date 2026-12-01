@@ -436,8 +436,13 @@ class SessionController extends StateNotifier<AsyncValue<Session?>> {
   }
 
   Future<void> logout() async {
-    await ref.read(apiClientProvider).post('/auth/logout');
-    await expire();
+    try {
+      await ref.read(apiClientProvider).post('/auth/logout');
+    } catch (_) {
+      // Allow local sign-out even when backend is temporarily unreachable.
+    } finally {
+      await expire();
+    }
   }
 
   Future<void> expire() async {

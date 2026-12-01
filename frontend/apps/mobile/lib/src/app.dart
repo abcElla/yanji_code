@@ -13,7 +13,7 @@ import 'registration.dart';
 import 'research_assistant.dart';
 import 'research_followups.dart'
     show AiMentorScreen, ResearchFollowupDetailScreen;
-import 'progress_page.dart';
+import 'progress_cards_tab.dart';
 import 'experiment_route.dart';
 
 const _accent = ResearchDesign.accent;
@@ -60,7 +60,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                   search: state.uri.queryParameters['search'] ?? '')),
           GoRoute(
               path: '/progress',
-              builder: (context, state) => const ProgressPage()),
+              redirect: (_, __) => '/work?tab=progress'),
           GoRoute(
               path: '/research-followups/:id',
               builder: (context, state) => ResearchFollowupDetailScreen(
@@ -70,9 +70,15 @@ final routerProvider = Provider<GoRouter>((ref) {
               builder: (context, state) => const OverviewScreen()),
           GoRoute(
               path: '/work',
-              builder: (context, state) => WorkScreen(
-                  initialTab:
-                      state.uri.queryParameters['tab'] == 'reports' ? 1 : 0)),
+              builder: (context, state) {
+                final tabParam = state.uri.queryParameters['tab'];
+                final initialTab = tabParam == 'reports'
+                    ? 1
+                    : tabParam == 'progress'
+                        ? 2
+                        : 0;
+                return WorkScreen(initialTab: initialTab);
+              }),
           GoRoute(
               path: '/library',
               builder: (context, state) => const LibraryScreen()),
@@ -97,6 +103,20 @@ final routerProvider = Provider<GoRouter>((ref) {
                   key: ValueKey('task-${state.pathParameters['id']}'),
                   taskId: state.pathParameters['id'])),
           GoRoute(
+              path: '/task-draft',
+              builder: (context, state) => const DraftTaskScreen()),
+          GoRoute(
+              path: '/report-draft',
+              builder: (context, state) => const DraftWeeklyReportScreen()),
+          GoRoute(
+              path: '/word-reports/:id',
+              builder: (context, state) => SingleWordReportReviewScreen(
+                  reportId: state.pathParameters['id']!)),
+          GoRoute(
+              path: '/student-tasks/:studentId',
+              builder: (context, state) => MentorStudentTasksScreen(
+                  studentId: state.pathParameters['studentId']!)),
+          GoRoute(
               path: '/agent',
               builder: (context, state) =>
                   AgentRunScreen(runId: state.uri.queryParameters['run_id'])),
@@ -111,7 +131,13 @@ final routerProvider = Provider<GoRouter>((ref) {
               builder: (context, state) => const AgentHistoryScreen()),
           GoRoute(
               path: '/report',
-              builder: (context, state) => const WeeklyReportScreen()),
+              builder: (context, state) => WeeklyReportScreen(
+                  reportId: state.uri.queryParameters['id'])),
+          GoRoute(
+              path: '/reports/:id',
+              builder: (context, state) => WeeklyReportScreen(
+                  key: ValueKey('report-${state.pathParameters['id']}'),
+                  reportId: state.pathParameters['id'])),
         ],
       ),
     ],
@@ -189,23 +215,27 @@ class AppShell extends ConsumerWidget {
       LucideIcons.messageCircle,
       LucideIcons.userRound
     ];
-    final index =
-        location.startsWith('/theses') || location.startsWith('/papers')
-            ? 2
-            : [
-                '/task',
-                '/tasks',
-                '/experiments',
-                '/report',
-                '/progress',
-                '/guidance'
-              ].any((p) => location == p || location.startsWith('$p/'))
-                ? 1
-                : location.startsWith('/agent') ||
-                        location.startsWith('/assistant') ||
-                        location.startsWith('/research-followups')
-                    ? 3
-                    : paths.indexOf(location).clamp(0, 4).toInt();
+            final index = location.startsWith('/papers')
+                ? 2
+                : [
+                    '/work',
+                    '/task',
+                    '/tasks',
+                    '/task-draft',
+                    '/experiments',
+                    '/report',
+                    '/reports',
+                    '/report-draft',
+                    '/word-reports',
+                    '/student-tasks',
+                    '/progress',
+                  ].any((p) => location == p || location.startsWith('$p/'))
+                    ? 1
+                    : location.startsWith('/agent') ||
+                            location.startsWith('/assistant') ||
+                            location.startsWith('/research-followups')
+                        ? 3
+                        : paths.indexOf(location).clamp(0, 4).toInt();
     final desktop = MediaQuery.sizeOf(context).width >= 840;
     final session = ref.watch(sessionProvider).valueOrNull;
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
@@ -267,21 +297,18 @@ class AppShell extends ConsumerWidget {
                                 ListView(padding: EdgeInsets.zero, children: [
                           for (var i = 0; i < 4; i++) ...[
                             navigation(i),
-                            if (i == 1 &&
-                                mentor &&
-                                location.startsWith('/work'))
+                            if (i == 1 && mentor && index == 1)
                               const MentorStudentTree(),
                           ],
-                          const Divider(height: 32),
-                          ListTile(
-                              leading: const Icon(LucideIcons.flag, size: 20),
-                              title: const Text('科研进度'),
-                              selected: location == '/progress',
-                              onTap: () => context.go('/progress')),
                         ])),
                         const Divider(height: 24),
                         ListTile(
                             key: const ValueKey('sidebar-account'),
+                            selected: location == '/profile',
+                            selectedTileColor: ResearchDesign.accentSoft,
+                            selectedColor: _accent,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8)),
                             contentPadding:
                                 const EdgeInsets.symmetric(horizontal: 8),
                             leading: CircleAvatar(
@@ -348,7 +375,7 @@ String studentDegree(Map<String, dynamic> student) {
       (student['degree'] ?? student['education_level'] ?? '').toString();
   return switch (value) {
     'undergraduate' || 'bachelor' || '本科' || '本科生' => '本科生',
-    'master' || '硕士' || '硕士生' => '硕士生',
+    'master' || '硕士' || '硕士生' || '研究生' => '研究生',
     _ => '未设置学历',
   };
 }
@@ -366,7 +393,7 @@ class MentorStudentTree extends ConsumerWidget {
   const MentorStudentTree({super.key});
   Future<void> editStudent(
       BuildContext context, WidgetRef ref, Map<String, dynamic> student) async {
-    var degree = studentDegree(student) == '硕士生' ? 'master' : 'undergraduate';
+    var degree = studentDegree(student) == '研究生' ? 'master' : 'undergraduate';
     var year = (student['enrollment_year'] ?? '').toString();
     final form = GlobalKey<FormState>();
     var saving = false;
@@ -391,7 +418,7 @@ class MentorStudentTree extends ConsumerWidget {
                                       value: 'undergraduate',
                                       child: Text('本科生')),
                                   DropdownMenuItem(
-                                      value: 'master', child: Text('硕士生'))
+                                      value: 'master', child: Text('研究生'))
                                 ],
                                 onChanged: saving ? null : (v) => degree = v!),
                             const SizedBox(height: 16),
@@ -473,7 +500,7 @@ class MentorStudentTree extends ConsumerWidget {
           return const Padding(
               padding: EdgeInsets.all(12), child: Text('暂无学生'));
         }
-        final degrees = ['本科生', '硕士生', '未设置学历']
+        final degrees = ['本科生', '研究生', '未设置学历']
             .where((d) => rows.any((s) => studentDegree(s) == d));
         return Column(children: [
           for (final degree in degrees)
@@ -517,7 +544,10 @@ class MentorStudentTree extends ConsumerWidget {
                           onTap: () {
                             ref.read(selectedStudentProvider.notifier).state =
                                 student['id'].toString();
-                            context.go('/work');
+                            final uri = GoRouterState.of(context).uri;
+                            final tab = uri.queryParameters['tab'];
+                            context.go(
+                                tab != null ? '/work?tab=$tab' : '/work');
                           },
                         ),
                     ],

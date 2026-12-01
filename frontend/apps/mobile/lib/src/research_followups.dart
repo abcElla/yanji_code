@@ -11,16 +11,19 @@ import 'models.dart';
 import 'design_system.dart';
 import 'agent_insights.dart';
 import 'agent_result_cards.dart';
+import 'skill_cards_widgets.dart';
+import 'workflow_forms.dart' show buildBackLeading;
 
 String readableResearchText(dynamic value) => stripTechnicalIds(
       researchCopy(value?.toString() ?? '')
           .replaceAll(RegExp(r'AI\s*导师'), 'AI助教')
           .replaceAllMapped(
-            RegExp(r'\b(todo|in_progress|blocked|completed|cancelled)\b'),
+            RegExp(r'\b(todo|in_progress|blocked|submitted|completed|cancelled)\b'),
             (m) => const {
               'todo': '待开始',
               'in_progress': '进行中',
-              'blocked': '等待前置任务',
+              'blocked': '遇到困难',
+              'submitted': '待验收',
               'completed': '已完成',
               'cancelled': '已取消',
             }[m[0]]!,
@@ -64,14 +67,22 @@ final researchFollowupsForScopeProvider = FutureProvider.autoDispose
     final response = await ref
         .read(apiClientProvider)
         .get('/research-followups', query: {'student_id': student});
-    return (response['items'] as List)
+    final items = (response['items'] as List)
         .map((r) => Map<String, dynamic>.from(r as Map))
         .toList();
-  } finally {
-    // Start the next interval after this request settles, never overlap slow reads.
     if (!disposed) {
-      timer = Timer(const Duration(seconds: 8), ref.invalidateSelf);
+      final hasRunning = researchPlanUpdating(items);
+      timer = Timer(
+        Duration(milliseconds: hasRunning ? 1500 : 6000),
+        ref.invalidateSelf,
+      );
     }
+    return items;
+  } catch (_) {
+    if (!disposed) {
+      timer = Timer(const Duration(seconds: 6), ref.invalidateSelf);
+    }
+    rethrow;
   }
 });
 
@@ -352,11 +363,20 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
     if (sending || question.text.trim().isEmpty) return;
     final session = ref.read(sessionProvider).valueOrNull;
     final role = ref.read(roleProvider);
-    final selected = ref.read(selectedStudentProvider);
+    var selected = ref.read(selectedStudentProvider);
+    if (role == UserRole.mentor && (selected == null || selected.isEmpty)) {
+      final students = ref.read(studentsProvider).valueOrNull ?? [];
+      if (students.isNotEmpty) {
+        selected = students.first['id']?.toString();
+        if (selected != null && selected.isNotEmpty) {
+          ref.read(selectedStudentProvider.notifier).state = selected;
+        }
+      }
+    }
     final scope = collaborationScope(session, role, selected);
     final student = role == UserRole.mentor ? selected : session?.id;
     if (scope == null || student == null) {
-      setState(() => error = '请先选择学生并加入指导关系');
+      setState(() => error = '请先加入实验室或绑定学生后再使用 AI助教');
       return;
     }
     final text = question.text.trim();
@@ -438,23 +458,41 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
         });
       }
     });
+    final isMentor = ref.watch(roleProvider) == UserRole.mentor;
+    if (isMentor) {
+      final students = ref.watch(studentsProvider).valueOrNull ?? [];
+      final currentSelected = ref.watch(selectedStudentProvider);
+      if ((currentSelected == null || currentSelected.isEmpty) &&
+          students.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (ref.read(selectedStudentProvider) == null &&
+              students.isNotEmpty) {
+            ref.read(selectedStudentProvider.notifier).state =
+                students.first['id']?.toString();
+          }
+        });
+      }
+    }
     final plans = ref.watch(researchFollowupsProvider);
     final rows = plans.valueOrNull ?? [];
-    final signature =
-        rows.map((row) => '${row['id']}:${row['run']?['status']}').join('|');
+    final orderedRows = rows.reversed.toList();
+    final signature = orderedRows
+        .map((row) => '${row['id']}:${row['run']?['status']}')
+        .join('|');
     if (signature != conversationSignature) {
       conversationSignature = signature;
       final shouldFollow = followLatest ||
           !conversationScroll.hasClients ||
           conversationScroll.position.maxScrollExtent -
                   conversationScroll.position.pixels <
-              120;
-      if (rows.isNotEmpty && shouldFollow) {
+              140;
+      if (orderedRows.isNotEmpty && shouldFollow) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !conversationScroll.hasClients) return;
           conversationScroll.animateTo(
             conversationScroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 250),
+            duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
           );
           followLatest = false;
@@ -467,7 +505,8 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Row(
             children: [
-              const Icon(Icons.route_outlined, color: ResearchDesign.accent),
+              const Icon(Icons.smart_toy_outlined,
+                  color: ResearchDesign.accent),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -475,16 +514,9 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                   style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
                 ),
               ),
-              TextButton.icon(
-                key: const ValueKey('memory-evolution-button'),
-                onPressed: () =>
-                    showMemoryEvolutionSheet(context, followupRows: rows),
-                icon: const Icon(Icons.hub_outlined, size: 18),
-                label: const Text('指导记录'),
-              ),
               IconButton(
-                onPressed: () => context.push('/assistant'),
-                tooltip: '专项分析与运行历史',
+                onPressed: () => context.push('/agent-runs'),
+                tooltip: '运行历史',
                 icon: const Icon(Icons.history),
               ),
             ],
@@ -497,41 +529,23 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const ResearchStudentSelector(),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.route_rounded,
-                    color: ResearchDesign.accent,
-                  ),
-                  title: const Text(
-                    '查看当前推进计划',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: const Text('查看当前计划与执行记录'),
-                  children: const [ResearchPlanPanel(compact: true)],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  ref.watch(roleProvider) == UserRole.mentor
-                      ? '询问该学生的进展'
-                      : '询问科研进展与下一步',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
+                if (isMentor) const ResearchStudentSelector(),
                 const SizedBox(height: 8),
                 Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: (ref.watch(roleProvider) == UserRole.mentor
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: (isMentor
                           ? const [
-                              '上周遗留任务完成了吗？',
-                              '论文最新进度与待改项？',
-                              '汇总本周进展与卡点',
+                              '这周同学们发的周报有哪些没看？',
+                              '当前选中同学这两周的进度咋样？',
+                              '本月同学的考勤情况咋样？',
+                              '本周实验室全组同学的进展怎么样？',
                             ]
                           : const [
-                              '我现在应该先做什么？',
-                              '导师意见应该怎么落实？',
-                              '目前还缺哪些材料？',
+                              '根据我这周的进展帮我生成一个周报',
+                              '请根据导师上周的建议给我生成任务',
+                              '给我方向相近的实验室论文或者案例',
+                              '结合我目前的科研进度下一步怎么做？',
                             ])
                       .map(
                         (q) => ActionChip(
@@ -546,35 +560,22 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                       )
                       .toList(),
                 ),
-                if (rows.length > 1)
-                  ExpansionTile(
-                    title: Text('查看历史会话（${rows.length - 1}）'),
-                    children: [
-                      for (final row in rows.skip(1).toList().reversed)
-                        _ConversationTurn(row)
-                    ],
-                  ),
-                if (rows.isNotEmpty)
-                  _ConversationTurn(rows.first,
-                      onClarify: sending
-                          ? null
-                          : (supplement) {
-                              question.text = supplement;
-                              ask();
-                            }),
-                if (rows.isEmpty && !plans.isLoading)
+                const SizedBox(height: 8),
+                for (final row in orderedRows) _ConversationTurn(row),
+                if (orderedRows.isEmpty && !plans.isLoading)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Text(
-                      ref.watch(roleProvider) == UserRole.mentor
-                          ? '在上方选择要查看的学生，直接问我 TA 的任务、周报和本周遇到的问题。'
-                          : '我会结合共享资料、你的任务和周报，以及导师意见，帮你理清下一步。',
+                      isMentor
+                          ? '你可以直接问我：哪些周报没看、某位同学近两周进度如何、本月/半年/今年考勤情况，或查看本周全组进展与简报。'
+                          : '你可以让我根据本周任务进展生成周报、根据导师建议生成任务、推荐方向相近的实验室论文案例，或结合当前科研进度解答问题。',
                       style: const TextStyle(
                         color: ResearchDesign.muted,
                         height: 1.7,
                       ),
                     ),
                   ),
+                const SizedBox(height: 12),
               ],
             ),
           ),
@@ -601,14 +602,17 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                       minLines: 1,
                       maxLines: 4,
                       maxLength: 2000,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => ask(),
                       decoration: const InputDecoration(
-                        hintText: '有问题，问问 AI助教…',
+                        hintText: '输入指令或科研问题，按回车直接发送…',
                         counterText: '',
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
+                    key: const ValueKey('ai-mentor-send-btn'),
                     onPressed: sending ? null : ask,
                     tooltip: '发送问题',
                     icon: sending
@@ -629,10 +633,79 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
   }
 }
 
+class _RunningTurnProgress extends ConsumerStatefulWidget {
+  const _RunningTurnProgress({required this.runId});
+  final String? runId;
+
+  @override
+  ConsumerState<_RunningTurnProgress> createState() =>
+      _RunningTurnProgressState();
+}
+
+class _RunningTurnProgressState extends ConsumerState<_RunningTurnProgress> {
+  Timer? _timer;
+  String _hint = '正在调度 Agent 工具并整理回答…';
+
+  @override
+  void initState() {
+    super.initState();
+    _pollEvents();
+    _timer = Timer.periodic(
+        const Duration(milliseconds: 1200), (_) => _pollEvents());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _pollEvents() async {
+    final rid = widget.runId;
+    if (rid == null || rid.isEmpty || !mounted) return;
+    try {
+      final events = await ref.read(apiClientProvider).runEvents(rid);
+      if (!mounted || events.isEmpty) return;
+      final toolEvents = events
+          .where((e) =>
+              e['step'] == 'tool_call' &&
+              (e['message']?.toString().trim() ?? '').isNotEmpty)
+          .toList();
+      if (toolEvents.isNotEmpty) {
+        setState(() => _hint = toolEvents.last['message'].toString());
+        return;
+      }
+      final streamed = events
+          .where((e) => e['step'] == 'text_delta')
+          .map((e) => e['message']?.toString() ?? '')
+          .join();
+      if (streamed.isNotEmpty) {
+        setState(() => _hint = streamed);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const LinearProgressIndicator(),
+        const SizedBox(height: 10),
+        Text(
+          _hint,
+          style: const TextStyle(
+              fontSize: 13.5, color: ResearchDesign.muted, height: 1.5),
+        ),
+      ],
+    );
+  }
+}
+
 class _ConversationTurn extends StatelessWidget {
-  const _ConversationTurn(this.row, {this.onClarify});
+  const _ConversationTurn(this.row);
   final Map<String, dynamic> row;
-  final ValueChanged<String>? onClarify;
+
   @override
   Widget build(BuildContext context) {
     final run = row['run'] as Map?;
@@ -648,17 +721,17 @@ class _ConversationTurn extends StatelessWidget {
             for (final entry in result.entries)
               if (entry.key is String) entry.key as String: entry.value,
           };
-    final missingInputs = normalizedResult == null
-        ? const <String>[]
-        : stringRows(normalizedResult['missing_inputs']);
-    final explicitClarify = normalizedResult?['clarification'] is Map
-        ? normalizedResult!['clarification'] as Map
-        : null;
-    final showClarification = normalizedResult != null &&
-        onClarify != null &&
-        (missingInputs.isNotEmpty ||
-            normalizedResult['outcome'] == 'needs_input' ||
-            explicitClarify != null);
+
+    final skillCards = normalizedResult == null
+        ? const <Map<String, dynamic>>[]
+        : objectRows(normalizedResult['skill_cards']);
+    final nextSteps = normalizedResult == null
+        ? const <Map<String, dynamic>>[]
+        : objectRows(normalizedResult['next_steps']);
+    final cleanSummary = normalizedResult == null
+        ? ''
+        : readableResearchText(normalizedResult['summary']).trim();
+
     return Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 6),
       child: Column(
@@ -668,20 +741,21 @@ class _ConversationTurn extends StatelessWidget {
             Align(
               alignment: Alignment.centerRight,
               child: Container(
-                margin: const EdgeInsets.only(left: 36, bottom: 10),
-                padding: const EdgeInsets.all(14),
+                margin: const EdgeInsets.only(left: 48, bottom: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 decoration: BoxDecoration(
                   color: const Color(0xFFECE6FF),
                   borderRadius: BorderRadius.circular(16),
                 ),
-                child: Text('$question'),
+                child: Text('$question', style: const TextStyle(height: 1.5)),
               ),
             ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Row(
                     children: [
@@ -697,41 +771,26 @@ class _ConversationTurn extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   if (normalizedResult != null) ...[
-                    AgentTraceTimeline(result: normalizedResult),
-                    AgentInlineAnswer({
-                      ...normalizedResult,
-                      'summary':
-                          readableResearchText(normalizedResult['summary']),
-                    }),
-                    if (showClarification)
-                      ProactiveClarificationCard(
-                        missingInputs: missingInputs,
-                        clarificationPrompt:
-                            explicitClarify?['prompt']?.toString(),
-                        explicitOptions:
-                            stringRows(explicitClarify?['options']),
-                        onSelectOption: onClarify!,
+                    if (skillCards.isNotEmpty)
+                      AgentSkillCardsSection(cards: skillCards),
+                    if (cleanSummary.isNotEmpty)
+                      SelectableText(
+                        cleanSummary,
+                        style: const TextStyle(fontSize: 14.5, height: 1.65),
                       ),
-                  ] else
+                    if (skillCards.isEmpty && nextSteps.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      MiniTaskDagCard(steps: nextSteps),
+                    ],
+                  ] else if (run?['status'] == 'failed')
                     Text(
-                      run?['status'] == 'failed'
-                          ? failedAdviceMessage(run?['error'])
-                          : '正在结合你的科研进展整理建议…',
-                    ),
-                  TextButton.icon(
-                    onPressed: () =>
-                        context.push('/research-followups/${row['id']}'),
-                    icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text('查看建议与行动清单'),
-                  ),
-                  if (result?['suggested_skills'] is List)
-                    ResearchSkillActions(
-                      key: ValueKey('skills-${row['id']}'),
-                      skills: result!['suggested_skills'] as List,
-                      nextSteps: objectRows(result['next_steps']),
-                    ),
+                      failedAdviceMessage(run?['error']),
+                      style: const TextStyle(color: ResearchDesign.red),
+                    )
+                  else
+                    _RunningTurnProgress(runId: run?['id']?.toString()),
                 ],
               ),
             ),
@@ -833,9 +892,11 @@ class _ResearchSkillActionsState extends ConsumerState<ResearchSkillActions> {
     }
     final route = researchSkillRoute(skill, widget.nextSteps);
     if (route != null) {
-      if (['/experiments', '/library', '/theses']
-          .contains(Uri.parse(route).path)) {
+      final path = Uri.parse(route).path;
+      if (path == '/experiments') {
         context.push(route);
+      } else if (path == '/library') {
+        context.go(route);
       }
       return;
     }
@@ -1127,7 +1188,10 @@ class _ResearchFollowupDetailScreenState
     ref.watch(selectedStudentProvider);
     if (scope != null && scope != currentScope()) {
       return Scaffold(
-        appBar: AppBar(title: const Text('科研推进计划')),
+        appBar: AppBar(
+          leading: buildBackLeading(context, '/ai-mentor'),
+          title: const Text('科研推进计划'),
+        ),
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
@@ -1142,7 +1206,10 @@ class _ResearchFollowupDetailScreenState
     final canApply =
         plan?['state'] == 'active' && run?['status'] == 'succeeded';
     return Scaffold(
-      appBar: AppBar(title: const Text('科研推进计划')),
+      appBar: AppBar(
+        leading: buildBackLeading(context, '/ai-mentor'),
+        title: const Text('科研推进计划'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -1394,12 +1461,12 @@ class _ResearchFollowupDetailScreenState
             runSpacing: 8,
             children: [
               OutlinedButton.icon(
-                onPressed: () => context.push('/library'),
+                onPressed: () => context.go('/library'),
                 icon: const Icon(Icons.library_books_outlined),
                 label: const Text('补充资料'),
               ),
               OutlinedButton.icon(
-                onPressed: () => context.push('/work'),
+                onPressed: () => context.go('/work'),
                 icon: const Icon(Icons.edit_note),
                 label: const Text('记录与任务'),
               ),

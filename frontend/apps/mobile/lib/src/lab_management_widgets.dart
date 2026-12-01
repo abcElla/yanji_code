@@ -19,10 +19,188 @@ final tardinessProvider =
 final wordReportsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
   final session = ref.watch(sessionProvider).valueOrNull;
-  ref.watch(roleProvider);
+  final role = ref.watch(roleProvider);
+  final selectedStudent = ref.watch(selectedStudentProvider);
   if (session?.collaborationEnabled != true) return const {};
+  if (role == UserRole.mentor) {
+    if (selectedStudent == null || selectedStudent.isEmpty) {
+      return const {'is_mentor': true, 'students': [], 'items': []};
+    }
+    return ref.read(apiClientProvider).get(
+      '/governance/word-reports',
+      query: {'student_id': selectedStudent},
+    );
+  }
   return ref.read(apiClientProvider).get('/governance/word-reports');
 });
+
+final myAcademicProfileProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final session = ref.watch(sessionProvider).valueOrNull;
+  if (session == null) return const {};
+  return ref.read(apiClientProvider).get('/governance/me/profile');
+});
+
+/// 学生端「我的/设置」页：设置本科生/研究生与入学年级（22级~26级），展示所属实验室与导师
+class StudentAcademicProfileCard extends ConsumerStatefulWidget {
+  const StudentAcademicProfileCard({super.key});
+
+  @override
+  ConsumerState<StudentAcademicProfileCard> createState() =>
+      _StudentAcademicProfileCardState();
+}
+
+class _StudentAcademicProfileCardState
+    extends ConsumerState<StudentAcademicProfileCard> {
+  String _degree = 'undergraduate';
+  int _year = 2025;
+  bool _initialized = false;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(apiClientProvider).write(
+        '/governance/me/profile',
+        {
+          'degree': _degree,
+          'enrollment_year': _year,
+        },
+        method: 'PUT',
+      );
+      ref.invalidate(myAcademicProfileProvider);
+      ref.invalidate(studentsProvider);
+      ref.invalidate(tardinessProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('学籍信息已保存')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('保存失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profileAsync = ref.watch(myAcademicProfileProvider);
+    return Card(
+      key: const ValueKey('student-academic-profile-card'),
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: profileAsync.when(
+          loading: () => const LinearProgressIndicator(),
+          error: (_, __) => Row(
+            children: [
+              const Expanded(child: Text('学籍信息加载失败')),
+              TextButton(
+                onPressed: () => ref.invalidate(myAcademicProfileProvider),
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+          data: (data) {
+            if (!_initialized && data.isNotEmpty) {
+              final rawDeg = (data['degree'] ?? '').toString();
+              if (rawDeg == 'master' || rawDeg == 'undergraduate') {
+                _degree = rawDeg;
+              }
+              final rawYr = data['enrollment_year'];
+              if (rawYr is num && rawYr.toInt() >= 2000) {
+                _year = rawYr.toInt();
+              }
+              _initialized = true;
+            }
+            final labName = (data['lab_name'] ?? '').toString().trim();
+            final mentorName = (data['mentor_name'] ?? '').toString().trim();
+            final years = <int>{2022, 2023, 2024, 2025, 2026, _year}.toList()
+              ..sort();
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  '学籍与课题组信息',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                if (labName.isNotEmpty || mentorName.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    [
+                      if (labName.isNotEmpty) '实验室：$labName',
+                      if (mentorName.isNotEmpty) '指导老师：$mentorName',
+                    ].join('  ·  '),
+                    style: const TextStyle(
+                        fontSize: 13, color: ResearchDesign.muted),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('profile-degree-$_degree'),
+                        initialValue: _degree,
+                        decoration: const InputDecoration(labelText: '学历层次'),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'undergraduate', child: Text('本科生')),
+                          DropdownMenuItem(value: 'master', child: Text('研究生')),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (v) {
+                                if (v != null) setState(() => _degree = v);
+                              },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        key: ValueKey('profile-year-$_year'),
+                        initialValue: _year,
+                        decoration: const InputDecoration(labelText: '所属年级'),
+                        items: [
+                          for (final y in years)
+                            DropdownMenuItem(
+                              value: y,
+                              child: Text('${y.toString().substring(2)}级'),
+                            ),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (v) {
+                                if (v != null) setState(() => _year = v);
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton(
+                    key: const ValueKey('save-academic-profile-btn'),
+                    onPressed: _saving ? null : _save,
+                    child: Text(_saving ? '保存中…' : '保存学籍设置'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
 
 /// 导师专属「实验室迟到标记与统计」+ 学生端个人迟到提醒展示
 class LabTardinessCard extends ConsumerStatefulWidget {
@@ -33,129 +211,63 @@ class LabTardinessCard extends ConsumerStatefulWidget {
 }
 
 class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
-  String _filterStudentId = 'all';
+  String _degreeFilter = 'all';
+  String _yearFilter = 'all';
+  final Set<String> _busyStudents = <String>{};
 
-  Future<void> _openMarkDialog() async {
-    final students = ref.read(studentsProvider).valueOrNull ?? [];
-    if (students.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('当前暂无已绑定学生')));
-      return;
-    }
-    String selectedSid = students.first['id'].toString();
-    DateTime pickedDateTime = DateTime.now();
-    final noteCtrl = TextEditingController();
-
-    String fmt(DateTime dt) =>
-        '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
-        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('标记实验室迟到'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: selectedSid,
-                  decoration: const InputDecoration(labelText: '选择学生'),
-                  items: [
-                    for (final s in students)
-                      DropdownMenuItem(
-                        value: s['id'].toString(),
-                        child: Text(s['display_name']?.toString() ??
-                            s['username']?.toString() ??
-                            '学生'),
-                      ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setS(() => selectedSid = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final d = await showDatePicker(
-                      context: ctx,
-                      initialDate: pickedDateTime,
-                      firstDate: DateTime(2024),
-                      lastDate: DateTime(2030),
-                    );
-                    if (d == null || !ctx.mounted) return;
-                    final t = await showTimePicker(
-                      context: ctx,
-                      initialTime: TimeOfDay.fromDateTime(pickedDateTime),
-                    );
-                    if (t == null) return;
-                    setS(() {
-                      pickedDateTime =
-                          DateTime(d.year, d.month, d.day, t.hour, t.minute);
-                    });
-                  },
-                  icon: const Icon(Icons.schedule, size: 17),
-                  label: Text('迟到时间：${fmt(pickedDateTime)}（点击修改）'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '备注说明（可选）',
-                    hintText: '例如：上午 9:20 巡查未到工位',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认标记'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (ok == true) {
-      try {
-        await ref.read(apiClientProvider).post('/governance/tardiness', {
-          'student_id': selectedSid,
-          'occurred_at': fmt(pickedDateTime),
-          'note': noteCtrl.text.trim(),
-        });
-        ref.invalidate(tardinessProvider);
+  Future<void> _toggleStudentTodayTardy(
+      Map studentRow, bool currentlyTardy) async {
+    final sid = studentRow['student_id']?.toString() ?? '';
+    if (sid.isEmpty || _busyStudents.contains(sid)) return;
+    setState(() => _busyStudents.add(sid));
+    try {
+      final api = ref.read(apiClientProvider);
+      if (currentlyTardy) {
+        final recId = studentRow['today_record_id']?.toString() ?? '';
+        if (recId.isNotEmpty) {
+          await api.write('/governance/tardiness/$recId', const {},
+              method: 'DELETE');
+        } else {
+          await api.write('/governance/tardiness/student/$sid', const {},
+              method: 'DELETE');
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已记录迟到标记，并同步显示在学生个人页面')),
+            SnackBar(content: Text('已取消 ${studentRow['student_name']} 的今日迟到记录')),
           );
         }
-      } catch (e) {
+      } else {
+        await api.post('/governance/tardiness', {
+          'student_id': sid,
+          'note': '实验室考勤标记迟到',
+        });
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('标记失败：$e')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已记录 ${studentRow['student_name']} 今日迟到')),
+          );
         }
       }
+      ref.invalidate(tardinessProvider);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('操作失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busyStudents.remove(sid));
     }
-    Future<void>.delayed(const Duration(seconds: 1), noteCtrl.dispose);
   }
 
   @override
   Widget build(BuildContext context) {
     final isMentor = ref.watch(roleProvider) == UserRole.mentor;
     final asyncData = ref.watch(tardinessProvider);
+    final studentsSnapshot = ref.watch(studentsProvider).valueOrNull ?? const [];
 
     return Container(
       key: const ValueKey('lab-tardiness-card'),
       margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
@@ -176,11 +288,11 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
                     Text(
                       isMentor ? '实验室考勤与迟到统计' : '个人实验室考勤记录',
                       style: const TextStyle(
-                          fontSize: 15.5, fontWeight: FontWeight.w700),
+                          fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                     Text(
                       isMentor
-                          ? '仅导师可标记，默认记录当前时间并同步到学生页面'
+                          ? '默认全员正常到勤，导师仅需点击「迟到」标记当天迟到同学，支持随时取消误标'
                           : '由导师巡查记录，便于回溯与自我提醒',
                       style: const TextStyle(
                           fontSize: 13, color: ResearchDesign.muted),
@@ -188,82 +300,35 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
                   ],
                 ),
               ),
-              if (isMentor)
-                FilledButton.tonalIcon(
-                  key: const ValueKey('mark-tardiness-btn'),
-                  onPressed: _openMarkDialog,
-                  icon: const Icon(Icons.add_alarm, size: 17),
-                  label: const Text('标记迟到'),
-                ),
             ],
           ),
           const SizedBox(height: 12),
           asyncData.when(
+            loading: () => const LinearProgressIndicator(),
+            error: (_, __) => const Text('考勤记录加载失败，请下拉刷新重试。',
+                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
             data: (data) {
-              final total = (data['total_count'] as num?)?.toInt() ?? 0;
-              final byStudent =
-                  (data['by_student'] as List? ?? []).whereType<Map>().toList();
-              final allItems =
-                  (data['items'] as List? ?? []).whereType<Map>().toList();
-              final items = (!isMentor || _filterStudentId == 'all')
-                  ? allItems
-                  : allItems
-                      .where((e) =>
-                          e['student_id']?.toString() == _filterStudentId)
-                      .toList();
-
-              if (total == 0) {
-                return Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: ResearchDesign.teal.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    isMentor
-                        ? '目前全组暂无迟到记录，发现迟到时点右上角「标记迟到」即可。'
-                        : '保持得很棒，目前暂无实验室迟到记录。',
-                    style: const TextStyle(
-                        fontSize: 13, color: ResearchDesign.teal),
-                  ),
-                );
-              }
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (isMentor && byStudent.isNotEmpty) ...[
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text('全组汇总（$total 次）'),
-                              selected: _filterStudentId == 'all',
-                              onSelected: (_) =>
-                                  setState(() => _filterStudentId = 'all'),
-                            ),
-                          ),
-                          for (final s in byStudent)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(
-                                    '${s['student_name']} · ${s['count']} 次'),
-                                selected: _filterStudentId ==
-                                    s['student_id']?.toString(),
-                                onSelected: (_) => setState(() =>
-                                    _filterStudentId =
-                                        s['student_id']?.toString() ?? 'all'),
-                              ),
-                            ),
-                        ],
-                      ),
+              if (!isMentor) {
+                final total = (data['total_count'] as num?)?.toInt() ?? 0;
+                final items =
+                    (data['items'] as List? ?? []).whereType<Map>().toList();
+                if (total == 0) {
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: ResearchDesign.teal.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    const SizedBox(height: 10),
-                  ] else if (!isMentor) ...[
+                    child: const Text(
+                      '保持得很棒，目前暂无实验室迟到记录。',
+                      style:
+                          TextStyle(fontSize: 13, color: ResearchDesign.teal),
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),
@@ -281,59 +346,344 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
                         ),
                       ),
                     ),
-                  ],
-                  for (final r in items.take(5))
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(11),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFAF5),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color:
-                                ResearchDesign.orange.withValues(alpha: 0.25)),
+                    for (final r in items)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFAF5),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color:
+                                  ResearchDesign.orange.withValues(alpha: 0.25)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.schedule,
+                                size: 16, color: ResearchDesign.orange),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${r['occurred_at']}（${r['mentor_name']}标记）',
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.schedule,
-                              size: 16, color: ResearchDesign.orange),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  isMentor
-                                      ? '${r['student_name']} · ${r['occurred_at']}'
-                                      : '${r['occurred_at']}（${r['mentor_name']}标记）',
-                                  style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700),
-                                ),
-                                if ((r['note']?.toString().trim() ?? '')
-                                    .isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: Text(
-                                      r['note'].toString(),
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: ResearchDesign.muted),
-                                    ),
-                                  ),
-                              ],
+                  ],
+                );
+              }
+
+              // 导师端视图：昨日播报 + 全部汇总与双下拉框 + 逐行学生默认正常到勤列表
+              List<Map<String, dynamic>> rawRoster = (data['roster'] as List? ?? [])
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+              if (rawRoster.isEmpty && studentsSnapshot.isNotEmpty) {
+                final todayStr =
+                    DateTime.now().toIso8601String().substring(0, 10);
+                final allItems =
+                    (data['items'] as List? ?? []).whereType<Map>().toList();
+                for (final s in studentsSnapshot) {
+                  final sid = s['id']?.toString() ?? '';
+                  final sItems = allItems
+                      .where((it) => it['student_id']?.toString() == sid)
+                      .toList();
+                  final todayItem = sItems
+                      .where((it) => (it['occurred_at']?.toString() ?? '')
+                          .startsWith(todayStr))
+                      .firstOrNull;
+                  final yr = s['enrollment_year'];
+                  final deg = (s['degree'] ?? '').toString();
+                  rawRoster.add({
+                    'student_id': sid,
+                    'student_name':
+                        s['display_name'] ?? s['name'] ?? '学生',
+                    'degree': deg,
+                    'degree_label': deg == 'master'
+                        ? '研究生'
+                        : deg == 'undergraduate'
+                            ? '本科生'
+                            : '未设置学历',
+                    'enrollment_year': yr,
+                    'grade_label': yr != null
+                        ? '${yr.toString().substring(yr.toString().length >= 4 ? 2 : 0)}级'
+                        : '未设置年级',
+                    'today_tardy': todayItem != null,
+                    'today_record_id': todayItem?['id'],
+                    'today_occurred_at': todayItem?['occurred_at'],
+                    'total_tardy_count': sItems.length,
+                  });
+                }
+              }
+
+              final totalStudents =
+                  (data['total_students'] as num?)?.toInt() ?? rawRoster.length;
+              final yesterdayCount =
+                  (data['yesterday_tardy_count'] as num?)?.toInt() ?? 0;
+              final needSupervision = data['yesterday_need_supervision'] == true ||
+                  (totalStudents > 0 && yesterdayCount * 2 >= totalStudents);
+              final yesterdayBanner = (data['yesterday_banner']?.toString() ??
+                      '')
+                  .isNotEmpty
+                  ? data['yesterday_banner'].toString()
+                  : '昨天共有 $yesterdayCount 位同学迟到，${needSupervision ? "请加强监管" : "请继续保持"}';
+
+              final years = <String>{
+                '2022',
+                '2023',
+                '2024',
+                '2025',
+                '2026',
+                for (final y in (data['available_years'] as List? ?? []))
+                  if (y != null) y.toString(),
+                for (final r in rawRoster)
+                  if (r['enrollment_year'] != null)
+                    r['enrollment_year'].toString(),
+              }.toList()
+                ..sort();
+
+              final filteredRoster = rawRoster.where((r) {
+                if (_degreeFilter != 'all' &&
+                    (r['degree']?.toString() ?? '') != _degreeFilter) {
+                  return false;
+                }
+                if (_yearFilter != 'all' &&
+                    (r['enrollment_year']?.toString() ?? '') != _yearFilter) {
+                  return false;
+                }
+                return true;
+              }).toList();
+
+              final isAllSelected =
+                  _degreeFilter == 'all' && _yearFilter == 'all';
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    key: const ValueKey('yesterday-tardiness-banner'),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: needSupervision
+                          ? ResearchDesign.orange.withValues(alpha: 0.12)
+                          : ResearchDesign.teal.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          needSupervision
+                              ? Icons.warning_amber_rounded
+                              : Icons.verified_outlined,
+                          size: 18,
+                          color: needSupervision
+                              ? ResearchDesign.orange
+                              : ResearchDesign.teal,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            yesterdayBanner,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: needSupervision
+                                  ? ResearchDesign.orange
+                                  : ResearchDesign.teal,
                             ),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('tardiness-reset-all'),
+                        label: const Text('全部汇总'),
+                        selected: isAllSelected,
+                        onSelected: (_) => setState(() {
+                          _degreeFilter = 'all';
+                          _yearFilter = 'all';
+                        }),
+                      ),
+                      SizedBox(
+                        width: 148,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('tardiness-degree-$_degreeFilter'),
+                          initialValue: _degreeFilter,
+                          isDense: true,
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                                value: 'all', child: Text('全部学历')),
+                            DropdownMenuItem(
+                                value: 'undergraduate', child: Text('本科生')),
+                            DropdownMenuItem(
+                                value: 'master', child: Text('研究生')),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _degreeFilter = v ?? 'all'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 148,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('tardiness-year-$_yearFilter'),
+                          initialValue:
+                              years.contains(_yearFilter) ? _yearFilter : 'all',
+                          isDense: true,
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                                value: 'all', child: Text('全部年级')),
+                            for (final y in years)
+                              DropdownMenuItem(
+                                value: y,
+                                child: Text(
+                                    '${y.length >= 4 ? y.substring(2) : y}级'),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _yearFilter = v ?? 'all'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (filteredRoster.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        '当前筛选条件下暂无学生。',
+                        style:
+                            TextStyle(fontSize: 13, color: ResearchDesign.muted),
                       ),
                     ),
+                  for (final row in filteredRoster)
+                    Builder(builder: (context) {
+                      final sid = row['student_id']?.toString() ?? '';
+                      final todayTardy = row['today_tardy'] == true;
+                      final busy = _busyStudents.contains(sid);
+                      final count =
+                          (row['total_tardy_count'] as num?)?.toInt() ?? 0;
+                      final metaTags = [
+                        if ((row['grade_label'] ?? '').toString().isNotEmpty &&
+                            row['grade_label'] != '未设置年级')
+                          row['grade_label'].toString(),
+                        if ((row['degree_label'] ?? '').toString().isNotEmpty &&
+                            row['degree_label'] != '未设置学历')
+                          row['degree_label'].toString(),
+                      ].join(' · ');
+
+                      return Container(
+                        key: ValueKey('attendance-row-$sid'),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: todayTardy
+                              ? const Color(0xFFFFFAF5)
+                              : const Color(0xFFF9FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: todayTardy
+                                ? ResearchDesign.orange.withValues(alpha: 0.35)
+                                : ResearchDesign.border,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              todayTardy
+                                  ? Icons.schedule_rounded
+                                  : Icons.check_circle_outline_rounded,
+                              size: 18,
+                              color: todayTardy
+                                  ? ResearchDesign.orange
+                                  : ResearchDesign.teal,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          '${row['student_name'] ?? '学生'}',
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                      if (metaTags.isNotEmpty) ...[
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          metaTags,
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              color: ResearchDesign.muted),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    todayTardy
+                                        ? '今日已标记迟到${row['today_occurred_at'] != null ? '（${row['today_occurred_at']}）' : ''} · 累计迟到 $count 次'
+                                        : '今日正常到勤 · 累计迟到 $count 次',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: todayTardy
+                                          ? ResearchDesign.orange
+                                          : ResearchDesign.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (todayTardy)
+                              OutlinedButton(
+                                key: ValueKey('cancel-tardy-$sid'),
+                                onPressed: busy
+                                    ? null
+                                    : () =>
+                                        _toggleStudentTodayTardy(row, true),
+                                child: Text(busy ? '处理中…' : '取消迟到'),
+                              )
+                            else
+                              FilledButton.tonal(
+                                key: ValueKey('mark-tardy-$sid'),
+                                onPressed: busy
+                                    ? null
+                                    : () =>
+                                        _toggleStudentTodayTardy(row, false),
+                                child: Text(busy ? '标记中…' : '迟到'),
+                              ),
+                          ],
+                        ),
+                      );
+                    }),
                 ],
               );
             },
-            loading: () => const LinearProgressIndicator(),
-            error: (_, __) => const Text('考勤记录加载失败，请下拉刷新重试。',
-                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
           ),
         ],
       ),
@@ -341,60 +691,29 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
   }
 }
 
-/// Word (.docx) 周报一键上传自动提取 + 导师全组周报汇总筛选与一键打开/直接回复
-class WordReportHubCard extends ConsumerStatefulWidget {
-  const WordReportHubCard({this.actions = const [], super.key});
-  final List<Widget> actions;
+/// 可复用的单份 Word 周报审阅与建议卡片（周报页与 AI 助教跳转页统一复用）
+class SingleWordReportCard extends ConsumerStatefulWidget {
+  const SingleWordReportCard({
+    required this.item,
+    this.onReplied,
+    super.key,
+  });
+
+  final Map<String, dynamic> item;
+  final VoidCallback? onReplied;
 
   @override
-  ConsumerState<WordReportHubCard> createState() => _WordReportHubCardState();
+  ConsumerState<SingleWordReportCard> createState() =>
+      _SingleWordReportCardState();
 }
 
-class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
-  bool uploading = false;
-  String studentFilter = 'all';
-  String statusFilter = 'all';
+class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
+  bool _opening = false;
+  bool _replying = false;
 
-  Future<void> _uploadWordReport() async {
-    if (uploading) return;
-    final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['docx'],
-      withData: true,
-    );
-    if (picked == null || picked.files.isEmpty) return;
-    final file = picked.files.first;
-    final bytes = file.bytes;
-    if (bytes == null || bytes.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('无法读取文件内容，请重新选择 .docx 文件')));
-      }
-      return;
-    }
-    setState(() => uploading = true);
-    try {
-      await ref.read(apiClientProvider).post('/governance/word-reports', {
-        'file_name': file.name,
-        'content_base64': base64Encode(bytes),
-      });
-      ref.invalidate(wordReportsProvider);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已上传《${file.name}》并自动提取周报要点')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('上传失败：$e')));
-      }
-    } finally {
-      if (mounted) setState(() => uploading = false);
-    }
-  }
-
-  Future<void> _openWordFile(Map item) async {
+  Future<void> _openWordFile() async {
+    if (_opening) return;
+    setState(() => _opening = true);
     final authHeader = ref
             .read(apiClientProvider)
             .dio
@@ -404,30 +723,38 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
         '';
     final token = authHeader.replaceFirst(RegExp(r'^Bearer\s+'), '');
     final base = ref.read(serverAddressProvider).replaceAll(RegExp(r'/$'), '');
-    final url = '$base/api/v1/governance/word-reports/${item['id']}/download';
+    final url =
+        '$base/api/v1/governance/word-reports/${widget.item['id']}/download';
     try {
       await openWordReportUrl(
         url,
-        item['file_name']?.toString() ?? '周报.docx',
+        widget.item['file_name']?.toString() ?? '周报.docx',
         token,
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('打开 Word 失败：$e')));
+            .showSnackBar(SnackBar(content: Text('打开 Word 原件失败：$e')));
       }
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
-  Future<void> _replyReport(Map item) async {
-    final ctrl =
-        TextEditingController(text: item['mentor_reply']?.toString() ?? '');
-    String status = 'reviewed';
+  Future<void> _replyReport() async {
+    if (_replying) return;
+    final ctrl = TextEditingController(
+        text: widget.item['mentor_reply']?.toString() ?? '');
+    String status = widget.item['status'] == 'changes_requested'
+        ? 'changes_requested'
+        : 'reviewed';
+    String? validationError;
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: Text('回复 ${item['student_name']} 的周报'),
+          title: Text('回复 ${widget.item['student_name'] ?? '学生'} 的周报'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -447,9 +774,10 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                   controller: ctrl,
                   minLines: 3,
                   maxLines: 5,
-                  decoration: const InputDecoration(
-                    labelText: '导师回复意见',
-                    hintText: '直接写明下一步要求或修改建议，发出后立即留档',
+                  decoration: InputDecoration(
+                    labelText: '导师建议与回复',
+                    hintText: '写明下一步要求或修改建议',
+                    errorText: validationError,
                   ),
                 ),
               ],
@@ -461,31 +789,41 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  setS(() => validationError = '请填写导师建议内容');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
               child: const Text('发送回复'),
             ),
           ],
         ),
       ),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
+    if (ok == true) {
+      setState(() => _replying = true);
       try {
         await ref
             .read(apiClientProvider)
-            .post('/governance/word-reports/${item['id']}/reply', {
+            .post('/governance/word-reports/${widget.item['id']}/reply', {
           'reply': ctrl.text.trim(),
           'status': status,
         });
         ref.invalidate(wordReportsProvider);
+        widget.onReplied?.call();
         if (mounted) {
           ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已发送回复并归档')));
+              .showSnackBar(const SnackBar(content: Text('已保存导师回复')));
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text('回复失败：$e')));
         }
+      } finally {
+        if (mounted) setState(() => _replying = false);
       }
     }
     Future<void>.delayed(const Duration(seconds: 1), ctrl.dispose);
@@ -494,11 +832,206 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
   @override
   Widget build(BuildContext context) {
     final isMentor = ref.watch(roleProvider) == UserRole.mentor;
-    final asyncData = ref.watch(wordReportsProvider);
+    final it = widget.item;
+    final hasReply = (it['mentor_reply']?.toString().trim() ?? '').isNotEmpty;
 
     return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ResearchDesign.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  isMentor
+                      ? '${it['student_name'] ?? ''} · ${it['file_name'] ?? '周报'}'
+                      : '${it['file_name'] ?? '周报'}（${it['week_label'] ?? ''}）',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+              _WordStatusBadge(it['status']?.toString() ?? 'submitted'),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '本周进展：${it['extracted_done'] ?? it['done_summary'] ?? ''}',
+            style: const TextStyle(fontSize: 13.5, height: 1.5),
+          ),
+          if ((it['extracted_issues'] ?? it['issues_summary'] ?? '')
+              .toString()
+              .isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '问题/卡点：${it['extracted_issues'] ?? it['issues_summary']}',
+                style: const TextStyle(
+                    fontSize: 13, color: ResearchDesign.muted, height: 1.45),
+              ),
+            ),
+          if ((it['extracted_next'] ?? it['next_summary'] ?? '')
+              .toString()
+              .isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '下周计划：${it['extracted_next'] ?? it['next_summary']}',
+                style: const TextStyle(
+                    fontSize: 13, color: ResearchDesign.muted, height: 1.45),
+              ),
+            ),
+          if (hasReply)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: ResearchDesign.teal.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '导师回复（${(it['replied_by_name']?.toString() ?? '').isNotEmpty ? it['replied_by_name'] : '导师'}）：${it['mentor_reply']}',
+                style: const TextStyle(
+                    fontSize: 13,
+                    color: ResearchDesign.teal,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _opening ? null : _openWordFile,
+                icon: const Icon(Icons.open_in_new, size: 15),
+                label: Text(_opening ? '打开中…' : '打开 Word 原件'),
+              ),
+              if (isMentor)
+                FilledButton.tonalIcon(
+                  onPressed: _replying ? null : _replyReport,
+                  icon: const Icon(Icons.reply, size: 16),
+                  label: Text(hasReply ? '修改回复' : '直接回复'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 周报页 Word 周报区域：学生端支持上传 .docx 与在线填写；导师端严格仅展示左侧当前选中学生的 Word 周报
+class WordReportHubCard extends ConsumerStatefulWidget {
+  const WordReportHubCard({this.actions = const [], super.key});
+  final List<Widget> actions;
+
+  @override
+  ConsumerState<WordReportHubCard> createState() => _WordReportHubCardState();
+}
+
+class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
+  bool uploading = false;
+
+  Future<void> _uploadWordReport() async {
+    if (uploading) return;
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['docx'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法读取文件内容，请重新选择 .docx 文件')));
+      }
+      return;
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Word 文件大小请勿超过 10MB')));
+      }
+      return;
+    }
+    setState(() => uploading = true);
+    try {
+      await ref.read(apiClientProvider).post('/governance/word-reports', {
+        'file_name': file.name,
+        'content_base64': base64Encode(bytes),
+      });
+      ref.invalidate(wordReportsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已上传《${file.name}》并提取周报内容')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('上传失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMentor = ref.watch(roleProvider) == UserRole.mentor;
+    final selectedStudent = ref.watch(selectedStudentProvider);
+    final asyncData = ref.watch(wordReportsProvider);
+
+    if (isMentor) {
+      // 导师端：去掉顶部全组筛选框，只展示左侧当前选中学生的 Word 周报（若无则不占多余空白）
+      return asyncData.when(
+        loading: () => const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: LinearProgressIndicator(),
+        ),
+        error: (_, __) => const SizedBox.shrink(),
+        data: (data) {
+          if (selectedStudent == null || selectedStudent.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          final items = (data['items'] as List? ?? [])
+              .whereType<Map>()
+              .where((it) => it['student_id']?.toString() == selectedStudent)
+              .map((it) => Map<String, dynamic>.from(it))
+              .toList();
+          if (items.isEmpty) return const SizedBox.shrink();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Word 周报',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              for (final it in items) SingleWordReportCard(item: it),
+              const SizedBox(height: 6),
+            ],
+          );
+        },
+      );
+    }
+
+    // 学生端：清爽的上传 Word + 在线填写操作区（已移除右侧 AI 生成周报）
+    return Container(
       key: const ValueKey('word-report-hub-card'),
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -508,272 +1041,79 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          const Row(
             children: [
-              const ResearchIcon(Icons.description_outlined,
+              ResearchIcon(Icons.description_outlined,
                   color: ResearchDesign.purple),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       '周报',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 15.5, fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      isMentor
-                          ? '查看全组周报，可按学生和状态筛选。'
-                          : '上传 .docx 文件，查看进展、计划和导师回复。',
-                      style: const TextStyle(
-                          fontSize: 13, color: ResearchDesign.muted),
+                      '上传 .docx 文件或在线填写，查看进展、计划和导师回复。',
+                      style:
+                          TextStyle(fontSize: 13, color: ResearchDesign.muted),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          if (!isMentor)
-            LayoutBuilder(builder: (context, constraints) {
-              final manual = Row(children: [
-                Expanded(
-                    child: FilledButton.icon(
-                  key: const ValueKey('upload-word-report-btn'),
-                  onPressed: uploading ? null : _uploadWordReport,
-                  icon: uploading
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.upload_file, size: 17),
-                  label: Text(uploading ? '提取中…' : '上传 Word'),
-                )),
-                if (widget.actions.isNotEmpty) ...[
-                  const SizedBox(width: 12),
-                  Expanded(child: widget.actions.first)
-                ],
-              ]);
-              final ai = widget.actions.length > 1
-                  ? widget.actions.last
-                  : const SizedBox.shrink();
-              return constraints.maxWidth >= 700
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                          Expanded(child: manual),
-                          const SizedBox(width: 16),
-                          Expanded(child: ai)
-                        ])
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [manual, const SizedBox(height: 12), ai]);
-            }),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.icon(
+                key: const ValueKey('upload-word-report-btn'),
+                onPressed: uploading ? null : _uploadWordReport,
+                icon: uploading
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.upload_file, size: 17),
+                label: Text(uploading ? '提取中…' : '上传 Word'),
+              ),
+              if (widget.actions.isNotEmpty) widget.actions.first,
+            ],
+          ),
           const SizedBox(height: 12),
           asyncData.when(
+            loading: () => const LinearProgressIndicator(),
+            error: (_, __) => const Text('Word 周报暂未加载，请下拉刷新重试。',
+                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
             data: (data) {
-              final students =
-                  (data['students'] as List? ?? []).whereType<Map>().toList();
-              final allItems =
-                  (data['items'] as List? ?? []).whereType<Map>().toList();
-              final items = allItems.where((it) {
-                if (isMentor &&
-                    studentFilter != 'all' &&
-                    it['student_id']?.toString() != studentFilter) {
-                  return false;
-                }
-                if (statusFilter != 'all' &&
-                    it['status']?.toString() != statusFilter) {
-                  return false;
-                }
-                return true;
-              }).toList();
-
+              final items = (data['items'] as List? ?? [])
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+              if (items.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    '暂无已上传的 Word 周报。',
+                    style:
+                        TextStyle(fontSize: 13, color: ResearchDesign.muted),
+                  ),
+                );
+              }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (isMentor) ...[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        for (final (st, label) in const [
-                          ('all', '全部状态'),
-                          ('submitted', '待审阅'),
-                          ('reviewed', '已阅'),
-                          ('changes_requested', '需修改'),
-                        ])
-                          ChoiceChip(
-                            label: Text(label,
-                                style: const TextStyle(fontSize: 13)),
-                            selected: statusFilter == st,
-                            onSelected: (_) =>
-                                setState(() => statusFilter = st),
-                          ),
-                        if (students.isNotEmpty)
-                          SizedBox(
-                            width: 150,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: students.any((s) =>
-                                      s['id']?.toString() == studentFilter)
-                                  ? studentFilter
-                                  : 'all',
-                              isDense: true,
-                              decoration: const InputDecoration(
-                                contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                              ),
-                              items: [
-                                const DropdownMenuItem(
-                                    value: 'all', child: Text('全部学生')),
-                                for (final s in students)
-                                  DropdownMenuItem(
-                                    value: s['id'].toString(),
-                                    child: Text(s['name']?.toString() ?? '学生'),
-                                  ),
-                              ],
-                              onChanged: (v) =>
-                                  setState(() => studentFilter = v ?? 'all'),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (items.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(
-                        isMentor
-                            ? '当前筛选下暂无 Word 周报。'
-                            : '暂无 Word 周报，可上传 .docx 文件。',
-                        style: const TextStyle(
-                            fontSize: 13, color: ResearchDesign.muted),
-                      ),
-                    ),
-                  for (final it in items)
-                    ExpansionTile(
-                        title: Text(
-                            '${it['student_name'] ?? ''} · ${it['file_name'] ?? '周报'}'),
-                        trailing: _WordStatusBadge(
-                            it['status']?.toString() ?? 'submitted'),
-                        children: [
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFAF9FE),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: ResearchDesign.border),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        isMentor
-                                            ? '${it['student_name']} · ${it['file_name']}'
-                                            : '${it['file_name']}（${it['week_label']}）',
-                                        style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    _WordStatusBadge(it['status']?.toString() ??
-                                        'submitted'),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '本周进展：${it['extracted_done'] ?? ''}',
-                                  style: const TextStyle(
-                                      fontSize: 13, height: 1.45),
-                                ),
-                                if ((it['extracted_issues']?.toString() ?? '')
-                                    .isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 3),
-                                    child: Text(
-                                      '问题/卡点：${it['extracted_issues']}',
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: ResearchDesign.muted,
-                                          height: 1.4),
-                                    ),
-                                  ),
-                                if ((it['extracted_next']?.toString() ?? '')
-                                    .isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 3),
-                                    child: Text(
-                                      '下周计划：${it['extracted_next']}',
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: ResearchDesign.muted,
-                                          height: 1.4),
-                                    ),
-                                  ),
-                                if ((it['mentor_reply']?.toString().trim() ??
-                                        '')
-                                    .isNotEmpty)
-                                  Container(
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.only(top: 8),
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: ResearchDesign.teal
-                                          .withValues(alpha: 0.08),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '导师回复（${it['replied_by_name'] ?? '导师'}）：${it['mentor_reply']}',
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          color: ResearchDesign.teal,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      onPressed: () => _openWordFile(it),
-                                      icon: const Icon(Icons.open_in_new,
-                                          size: 15),
-                                      label: const Text('打开 Word 原件'),
-                                    ),
-                                    if (isMentor)
-                                      FilledButton.tonalIcon(
-                                        onPressed: () => _replyReport(it),
-                                        icon: const Icon(Icons.reply, size: 16),
-                                        label: Text((it['mentor_reply']
-                                                    ?.toString()
-                                                    .trim()
-                                                    .isNotEmpty ??
-                                                false)
-                                            ? '修改回复'
-                                            : '直接回复'),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          )
-                        ]),
+                  for (final it in items) SingleWordReportCard(item: it),
                 ],
               );
             },
-            loading: () => const LinearProgressIndicator(),
-            error: (_, __) => const Text('Word 周报汇总暂未加载，请下拉刷新重试。',
-                style: TextStyle(fontSize: 13, color: ResearchDesign.muted)),
           ),
         ],
       ),

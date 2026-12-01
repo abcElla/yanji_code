@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'data.dart';
 import 'models.dart';
 import 'agent_result_cards.dart';
+import 'workflow_forms.dart' show buildBackLeading;
 import 'design_system.dart';
 
 const assistantDefaultQuestion = '结合任务、周报和导师意见，建议下一步做什么？';
@@ -449,7 +450,10 @@ class _AgentHistoryScreenState extends ConsumerState<AgentHistoryScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
     }
     return Scaffold(
-        appBar: AppBar(title: const Text('运行历史')),
+        appBar: AppBar(
+          leading: buildBackLeading(context, '/ai-mentor'),
+          title: const Text('运行历史'),
+        ),
         body: RefreshIndicator(
             onRefresh: () async {
               setState(reset);

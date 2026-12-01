@@ -5,6 +5,7 @@ import 'data.dart';
 import 'models.dart';
 import 'experiment_editor.dart';
 import 'research_followups.dart' show ResearchStudentSelector;
+import 'workflow_forms.dart' show buildBackLeading;
 
 final experimentTaskContextProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, String>((ref, id) async {
@@ -61,10 +62,14 @@ class _ExperimentRecordRouteState extends ConsumerState<ExperimentRecordRoute> {
     }
     final tasks = ref.watch(tasksProvider);
     return Scaffold(
-        appBar: AppBar(title: const Text('选择记录任务')),
+        appBar: AppBar(
+          leading: buildBackLeading(context, '/work'),
+          title: const Text('选择记录任务'),
+        ),
         body: ListView(padding: const EdgeInsets.all(20), children: [
           const ResearchStudentSelector(),
           TextFormField(
+              key: ValueKey('exp-search-$keyword'),
               initialValue: keyword,
               decoration: const InputDecoration(
                   labelText: '搜索任务', prefixIcon: Icon(Icons.search)),
@@ -82,7 +87,10 @@ class _ExperimentRecordRouteState extends ConsumerState<ExperimentRecordRoute> {
                     const Text('没有找到匹配的任务'),
                     if (keyword.isNotEmpty)
                       TextButton(
-                          onPressed: () => context.replace('/experiments'),
+                          onPressed: () {
+                            setState(() => keyword = '');
+                            context.go('/experiments');
+                          },
                           child: const Text('查看全部任务')),
                   ],
                   for (final task in matches)
@@ -90,7 +98,7 @@ class _ExperimentRecordRouteState extends ConsumerState<ExperimentRecordRoute> {
                         title: Text(task.title),
                         subtitle: Text(task.type),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.replace(Uri(
+                        onTap: () => context.push(Uri(
                             path: '/experiments',
                             queryParameters: {'task_id': task.id}).toString())),
                 ]);

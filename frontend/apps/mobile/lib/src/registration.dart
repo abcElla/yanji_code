@@ -157,7 +157,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                       CircularProgressIndicator(strokeWidth: 2))
                               : const Text('提交注册')),
                       TextButton(
-                          onPressed: loading ? null : () => context.pop(),
+                          onPressed: loading
+                              ? null
+                              : () => context.canPop()
+                                  ? context.pop()
+                                  : context.go('/login'),
                           child: const Text('已有账号？返回登录')),
                     ]),
               ),

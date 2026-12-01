@@ -1,31 +1,35 @@
-import 'screens.dart' show AgentRunScreen;
 import 'package:flutter/material.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'agent_insights.dart' show stripTechnicalIds;
 import 'data.dart';
-import 'models.dart';
 import 'design_system.dart';
-import 'agent_result_cards.dart';
+import 'models.dart';
 
+/// 除 AI 助教外的统一极简 AI 分析卡片：
+/// 未点击时：仅显示「标题 + 按钮」；
+/// 分析完成后：仅显示「标题 + 重新分析按钮 + 精炼正文」，去除一切折叠层与冗余操作框。
 class AiActionPanel extends ConsumerStatefulWidget {
-  const AiActionPanel(
-      {required this.title,
-      required this.kind,
-      this.stageId,
-      this.taskId,
-      this.paperId,
-      this.reportId,
-      this.question,
-      this.description = '',
-      this.enabled = true,
-      this.compact = false,
-      this.action = '开始分析',
-      super.key});
+  const AiActionPanel({
+    required this.title,
+    required this.kind,
+    this.stageId,
+    this.taskId,
+    this.paperId,
+    this.reportId,
+    this.question,
+    this.description = '',
+    this.enabled = true,
+    this.compact = false,
+    this.action = '开始分析',
+    super.key,
+  });
+
   final String title, kind, action;
   final String? stageId, taskId, paperId, reportId, question;
   final String description;
   final bool enabled, compact;
+
   @override
   ConsumerState<AiActionPanel> createState() => _AiActionPanelState();
 }
@@ -36,6 +40,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
   bool busy = false;
   String progress = '';
   int epoch = 0;
+
   @override
   void dispose() {
     epoch++;
@@ -45,9 +50,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
   String? scope() {
     final session = ref.read(sessionProvider).valueOrNull;
     var student = ref.read(selectedStudentProvider);
-    if (student == null &&
-        widget.kind == 'risk_brief' &&
-        (widget.question ?? '').contains('全组')) {
+    if (student == null && ref.read(roleProvider) == UserRole.mentor) {
       final rows = ref.read(studentsProvider).valueOrNull ?? [];
       if (rows.isNotEmpty) student = rows.first['id']?.toString();
     }
@@ -83,6 +86,23 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     }
   }
 
+  String _formatCleanResultText(Map<String, dynamic> result) {
+    final summary = stripTechnicalIds(
+      researchCopy(result['summary']?.toString() ?? '').trim(),
+    );
+    final rawSteps = (result['next_steps'] as List? ?? [])
+        .whereType<Map>()
+        .toList();
+    if (summary.isNotEmpty && rawSteps.isEmpty) return summary;
+    final parts = <String>[
+      if (summary.isNotEmpty) summary,
+      for (var i = 0; i < rawSteps.length; i++)
+        '${i + 1}. ${(rawSteps[i]['title'] ?? '').toString().trim()}'
+            '${(rawSteps[i]['description'] ?? '').toString().trim().isNotEmpty ? '：${(rawSteps[i]['description'] ?? '').toString().trim()}' : ''}',
+    ];
+    return parts.join('\n\n').trim();
+  }
+
   Future<void> launch({bool existing = false}) async {
     if (busy || !widget.enabled || scope() == null) return;
     final requestedScope = scope()!;
@@ -108,13 +128,13 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
             'student_id': requestedScope.split('|').last,
             if (widget.stageId != null) 'stage_id': widget.stageId,
             if (widget.taskId != null) 'task_id': widget.taskId,
-            if (widget.paperId != null) 'paper_id': widget.paperId
+            if (widget.paperId != null) 'paper_id': widget.paperId,
           },
           'input': widget.kind == 'risk_brief'
               ? {
                   'horizon_days': 7,
                   if (widget.question != null) 'question': widget.question,
-                  if (widget.reportId != null) 'report_id': widget.reportId
+                  if (widget.reportId != null) 'report_id': widget.reportId,
                 }
               : widget.kind == 'weekly_report'
                   ? {
@@ -123,13 +143,16 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
                           : (await api
                                   .get('/weekly-reports/${widget.reportId}'))[
                               'week_start'],
-                      if (widget.reportId != null) 'report_id': widget.reportId
+                      if (widget.reportId != null) 'report_id': widget.reportId,
                     }
                   : widget.kind == 'paper_guide'
-                      ? <String, dynamic>{}
+                      ? <String, dynamic>{
+                          if (widget.question != null)
+                            'question': widget.question,
+                        }
                       : {
-                          'question':
-                              widget.question ?? '请对照当前阶段目标和已有材料，说明缺少的证据与下一步。'
+                          'question': widget.question ??
+                              '请结合当前科研阶段目标和已有材料，简明扼要说明接下来怎么做。',
                         },
           'client_context': <String, dynamic>{},
         };
@@ -159,24 +182,10 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
           run = latest;
           progress = streamed.isNotEmpty
               ? streamed
-              : events.isEmpty
-                  ? runStatusLabel(latest['status'])
-                  : events
-                      .map((e) =>
-                          '${eventStepLabel(e['step'] ?? e['type'])} · ${eventStatusLabel(e['status'])}')
-                      .join('\n');
-          if (!['queued', 'running'].contains(latest['status'])) {
-            final result = latest['result'];
-            if (result is Map) {
-              progress = result['outcome'] == 'insufficient_evidence' ||
-                      result['outcome'] == 'needs_input'
-                  ? '材料不足，请补充后重新分析'
-                  : (result['summary']?.toString() ?? '分析完成');
-            }
-          }
+              : (events.isEmpty ? '正在分析…' : '正在整理建议…');
         });
         if (!['queued', 'running'].contains(latest['status'])) break;
-        await Future<void>.delayed(const Duration(seconds: 2));
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
       } while (valid());
     } catch (e) {
       if (valid()) {
@@ -212,73 +221,77 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     });
     ref.watch(sessionProvider);
     ref.watch(selectedStudentProvider);
-    ref.watch(roleProvider);
-    if (widget.kind == 'risk_brief') ref.watch(studentsProvider);
+    if (ref.watch(roleProvider) == UserRole.mentor) {
+      ref.watch(studentsProvider);
+    }
+
     final result = run?['result'] is Map
         ? Map<String, dynamic>.from(run!['result'])
         : null;
     final enabled = widget.enabled && scope() != null && !busy;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-            maxWidth: result != null || busy || error != null
-                ? double.infinity
-                : 360),
-        margin: const EdgeInsets.symmetric(vertical: 8),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-            color: ResearchDesign.accentSoft,
-            borderRadius: ResearchDesign.radius),
-        child: Material(
-            color: Colors.transparent,
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(widget.title,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  if (!busy)
-                    Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton(
-                            onPressed: enabled ? () => launch() : null,
-                            child: Text(error != null
-                                ? '重试'
-                                : runId == null
-                                    ? widget.action
-                                    : '重新分析'))),
-                  if (busy) ...[
-                    const LinearProgressIndicator(),
-                    const SizedBox(height: 12),
-                    Text(progress.isEmpty ? '正在分析…' : progress,
-                        style: const TextStyle(height: 1.6)),
-                  ],
-                  if (error != null)
-                    Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(error!,
-                            style: const TextStyle(color: ResearchDesign.red))),
-                  if (result != null && !busy) ...[
-                    const SizedBox(height: 12),
-                    if (result['outcome'] == 'insufficient_evidence' ||
-                        result['outcome'] == 'needs_input')
-                      const Text('材料不足，请补充后重新分析'),
-                    AgentInlineAnswer(result),
-                    Material(
-                        color: Colors.transparent,
-                        child: ExpansionTile(
-                            title: const Text('查看建议与操作'),
-                            children: [
-                              SizedBox(
-                                  height: 640,
-                                  child: AgentRunScreen(
-                                      key: ValueKey(runId), runId: runId)),
-                            ])),
-                  ],
-                ])),
+    final cleanText = result == null ? '' : _formatCleanResultText(result);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: ResearchDesign.accentSoft,
+        borderRadius: ResearchDesign.radius,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: const TextStyle(
+                      fontSize: 15.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (!busy)
+            FilledButton(
+              onPressed: enabled ? () => launch() : null,
+              child: Text(
+                error != null
+                    ? '重试'
+                    : runId == null
+                        ? widget.action
+                        : '重新分析',
+              ),
+            ),
+          if (busy) ...[
+            const LinearProgressIndicator(),
+            const SizedBox(height: 8),
+            Text(
+              progress.isEmpty ? '正在分析…' : progress,
+              style: const TextStyle(fontSize: 13.5, height: 1.55),
+            ),
+          ],
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                error!,
+                style: const TextStyle(color: ResearchDesign.red, fontSize: 13),
+              ),
+            ),
+          if (result != null && !busy) ...[
+            const SizedBox(height: 10),
+            Text(
+              (result['outcome'] == 'insufficient_evidence' ||
+                      result['outcome'] == 'needs_input')
+                  ? (cleanText.isNotEmpty ? cleanText : '材料不足，请补充任务记录后重新分析。')
+                  : (cleanText.isNotEmpty ? cleanText : '分析已完成。'),
+              style: const TextStyle(fontSize: 14, height: 1.6),
+            ),
+          ],
+        ],
       ),
     );
   }
