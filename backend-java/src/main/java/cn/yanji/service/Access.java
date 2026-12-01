@@ -166,6 +166,14 @@ public class Access {
     var requester = db.get("users", actor);
     if (requester == null || !eq(requester.get("status"), "active")) return false;
     var snapshot = db.get("context_snapshots", str(run, "snapshot_id"));
+    if(snapshot!=null) {
+      var saved=obj(obj(snapshot.get("authorized_scope")).get("context"));
+      for(String field:List.of("collaboration_tasks","collaboration_reports"))
+        for(Object raw:list(saved.get(field))) {
+          var item=obj(raw);
+          if(!canStudent(actor,str(item,"student_id"),str(run,"lab_id"),false))return false;
+        }
+    }
     if (snapshot != null
         && (!referencesReadable(actor, snapshot.get("source_versions"))
             || !referencesReadable(actor, snapshot.get("authorized_scope")))) return false;

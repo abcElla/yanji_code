@@ -450,6 +450,12 @@ public class RecordService {
       return detail;
     }
     db.version(r, b);
+    if(method.equals("DELETE") && table.equals("weekly_reports")) {
+      require(eq(actor,r.get("student_id")) && eq(r.get("status"),"draft"),403,"FORBIDDEN","只能删除自己的周报草稿");
+      db.execute("DELETE FROM weekly_report_revisions WHERE report_id=?",r.get("id"));
+      db.execute("DELETE FROM weekly_reports WHERE id=?",r.get("id"));
+      return map("deleted",true);
+    }
     String lab = str(r, "lab_id");
     if (method.equals("PATCH")) {
       Map<String, Object> content = b;

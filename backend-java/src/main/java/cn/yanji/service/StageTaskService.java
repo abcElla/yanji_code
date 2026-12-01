@@ -9,6 +9,7 @@ import java.util.*;
 @org.springframework.stereotype.Service
 public class StageTaskService {
   final Repository db;
+  final CollaborationDetails details;
   public final Access access;
   static final String[] STAGE = {
     "id", "lab_id", "student_id", "title", "goal", "due_at", "rule_set_id", "status", "version"
@@ -31,8 +32,9 @@ public class StageTaskService {
     "version"
   };
 
-  public StageTaskService(Repository db, Access access) {
+  public StageTaskService(Repository db, Access access, CollaborationDetails details) {
     this.db = db;
+    this.details = details;
     this.access = access;
   }
 
@@ -45,7 +47,10 @@ public class StageTaskService {
   public Map<String, Object> taskData(Map<String, Object> t) {
     var r = pick(t, TASK);
     r.put("created_by", verifiedCreator(t));
-    var deps = dependencies(str(t, "id"));
+    var deps = List.<String>of();
+    var detail=details.get("task:"+t.get("id"));
+    r.put("mentor_feedback",detail.getOrDefault("mentor_feedback",""));
+    r.put("pending_mentor_fields",detail.getOrDefault("pending_mentor_fields",List.of()));
     r.put("dependency_ids", deps);
     r.put(
         "is_overdue",
@@ -77,8 +82,7 @@ public class StageTaskService {
 
   public void authorizeCompletionReplay(String actor, String id, Map<String, Object> body) {
     var task = access.visible(actor, "tasks", id);
-    if (eq(actor, task.get("student_id")) && eq(body.get("to_status"), "completed"))
-      require(personal(task), 403, "FORBIDDEN", "指派任务须由导师验收");
+
   }
 
   boolean blocked(List<String> deps) {
@@ -309,9 +313,14 @@ public class StageTaskService {
       row = access.visible(actor, table, id);
     }
     db.version(row, b);
+    if (!stages && parts.length==4 && parts[3].equals("acknowledge")) {
+      require(eq(actor,student),403,"FORBIDDEN","仅学生本人可确认修改");
+      var detail=details.get("task:"+id);detail.put("pending_mentor_fields",List.of());details.put("task:"+id,detail);
+      db.bump(table,row);return taskData(row);
+    }
     if (method.equals("PATCH")) {
       require(
-          stages ? !status.equals("accepted") : !Set.of("submitted", "completed").contains(status),
+          stages ? !status.equals("accepted") : !status.equals("completed"),
           400,
           "INVALID_STATE",
           "当前状态不可编辑");
@@ -325,7 +334,19 @@ public class StageTaskService {
             "学生不能修改培养任务期限、标准或依赖");
       var values = new LinkedHashMap<>(b);
       values.remove("expected_version");
-      require(!values.isEmpty(), 422, "VALIDATION_ERROR", "没有需要修改的字段");
+      if(!stages) {
+        var detail=details.get("task:"+id);
+        if(!eq(actor,student)) {
+          var changed=new LinkedHashSet<String>();
+          for(var old:list(detail.get("pending_mentor_fields")))changed.add(old.toString());
+          for(String field:List.of("title","description","acceptance_criteria"))
+            if(values.containsKey(field) && !eq(values.get(field),row.get(field)))changed.add(field);
+          detail.put("pending_mentor_fields",new ArrayList<>(changed));
+          if(values.containsKey("mentor_feedback"))detail.put("mentor_feedback",values.remove("mentor_feedback"));
+          details.put("task:"+id,detail);
+        } else require(!values.containsKey("mentor_feedback"),403,"FORBIDDEN","导师意见仅导师可编辑");
+      }
+      require(!values.isEmpty() || b.containsKey("mentor_feedback"), 422, "VALIDATION_ERROR", "没有需要修改的字段");
       if (values.containsKey("due_at")) values.put("due_at", due(values.get("due_at")));
       if (values.containsKey("dependency_ids") && values.get("dependency_ids") != null) {
         var deps = list(values.remove("dependency_ids")).stream().map(Object::toString).toList();
@@ -379,7 +400,7 @@ public class StageTaskService {
       String to = str(b, "to_status");
       boolean own = eq(actor, student), personal = personal(row);
       if (own) {
-        require(personal || !to.equals("completed"), 403, "FORBIDDEN", "培养任务须由导师验收");
+        require(!status.equals("completed"),400,"INVALID_STATE","任务已完成");
         require(
             !(status.equals("submitted") && to.equals("in_progress")),
             403,
@@ -388,7 +409,7 @@ public class StageTaskService {
       } else {
         access.student(actor, student, lab, true);
         require(
-            status.equals("submitted") && Set.of("completed", "in_progress").contains(to),
+            (to.equals("completed") && !status.equals("completed")) || (status.equals("submitted") && to.equals("in_progress")),
             403,
             "FORBIDDEN",
             "导师只能验收或退回已提交任务");
@@ -406,13 +427,13 @@ public class StageTaskService {
               "completed",
               Set.of());
       require(
-          (own && personal && to.equals("completed") && !status.equals("completed"))
+          (to.equals("completed") && !status.equals("completed"))
               || allowed.getOrDefault(status, Set.of()).contains(to),
           400,
           "INVALID_STATE",
           "任务状态不允许此操作");
       require(
-          !Set.of("in_progress", "submitted", "completed").contains(to) || !blocked(dependencies(id)),
+          true,
           400,
           "INVALID_STATE",
           "依赖任务尚未完成");

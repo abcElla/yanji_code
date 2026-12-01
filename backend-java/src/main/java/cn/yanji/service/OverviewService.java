@@ -15,6 +15,7 @@ public class OverviewService {
     return task != null && access.canStudent(actor, str(task, "student_id"), str(task, "lab_id"), false);
   }
   final Repository db;
+  final CollaborationDetails details;
   final Access access;
   final IdentityService identity;
   final StageTaskService tasks;
@@ -25,8 +26,9 @@ public class OverviewService {
       Access access,
       IdentityService identity,
       StageTaskService tasks,
-      org.springframework.core.env.Environment env) {
+      org.springframework.core.env.Environment env, CollaborationDetails details) {
     this.db = db;
+    this.details = details;
     this.access = access;
     this.identity = identity;
     this.tasks = tasks;
@@ -35,6 +37,12 @@ public class OverviewService {
 
   public Object handle(
       String method, String path, String actor, Map<String, Object> b, Map<String, Object> q) {
+    if(path.startsWith("/students/") && path.endsWith("/profile") && method.equals("PATCH")) {
+      String student=path.split("/")[2];access.lab(actor,student,true);
+      require(Set.of("undergraduate","master").contains(str(b,"degree")),422,"VALIDATION_ERROR","请选择本科生或硕士生");
+      require(num(b,"enrollment_year")>=1900 && num(b,"enrollment_year")<=2100,422,"VALIDATION_ERROR","请输入正确入学年份");
+      details.put("student:"+student,pick(b,"degree","enrollment_year"));return details.get("student:"+student);
+    }
     if (path.equals("/students")) {
       require(
           identity.memberships(actor).stream().anyMatch(m -> eq(m.get("role"), "mentor")),
@@ -61,7 +69,9 @@ public class OverviewService {
                           "display_name",
                           db.get("users", str(l, "student_id")).get("display_name"),
                           "lab_id",
-                          l.get("lab_id")))
+                          l.get("lab_id"),
+                          "degree",details.get("student:"+l.get("student_id")).get("degree"),
+                          "enrollment_year",details.get("student:"+l.get("student_id")).get("enrollment_year")))
               .toList(),
           "next_cursor",
           links.size() > limit ? page.get(page.size() - 1).get("id") : null);

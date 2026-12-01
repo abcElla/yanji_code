@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 @org.springframework.stereotype.Service
 public class FileSourceService {
   final Repository db;
+  final CollaborationDetails details;
   final Access access;
   public final StorageService storage;
   static final String[] FILE = {
@@ -30,8 +31,9 @@ public class FileSourceService {
     "created_at"
   };
 
-  public FileSourceService(Repository db, Access access, StorageService storage) {
+  public FileSourceService(Repository db, Access access, StorageService storage, CollaborationDetails details) {
     this.db = db;
+    this.details = details;
     this.access = access;
     this.storage = storage;
   }
@@ -52,7 +54,7 @@ public class FileSourceService {
   public Map<String, Object> paper(String actor, String id, boolean owner) {
     var p = access.found(db.lock("papers", id));
     require(
-        access.source(actor, p) && (!owner || eq(p.get("owner_id"), actor)),
+        access.source(actor, p) && (!owner || eq(p.get("owner_id"), actor) || access.canStudent(actor, str(p,"owner_id"), str(p,"lab_id"), true)),
         404,
         "NOT_FOUND",
         "文献不存在");
@@ -60,7 +62,7 @@ public class FileSourceService {
   }
 
   public Map<String, Object> paperData(Map<String, Object> p) {
-    return pick(
+    var out = pick(
         p,
         "id",
         "lab_id",
@@ -76,6 +78,10 @@ public class FileSourceService {
         "source_id",
         "version",
         "created_at");
+    var owner=db.get("users",str(p,"owner_id"));
+    out.put("owner_name",owner==null?"":owner.get("display_name"));
+    out.put("category",details.get("paper:"+p.get("id")).getOrDefault("category","文献学习"));
+    return out;
   }
 
   public Object upload(String actor, MultipartFile file, Map<String, Object> form, String key)
@@ -414,6 +420,7 @@ public class FileSourceService {
                   f.get("id"),
                   "visibility",
                   b.get("visibility")));
+      details.put("paper:"+r.get("id"), map("category",b.getOrDefault("category","文献学习")));
       var e =
           db.insert(
               "outbox_events",
@@ -425,7 +432,15 @@ public class FileSourceService {
       return map("paper_id", r.get("id"), "ingest_status", "queued", "ingest_job_id", e.get("id"));
     }
     var r = paper(actor, p[2], !method.equals("GET"));
-    if (method.equals("GET")) return paperData(r);
+    if (method.equals("GET")) {
+      var out=paperData(r);
+      if(r.get("source_id")!=null) {
+        var source=db.get("sources",str(r,"source_id"));
+        if(source!=null) {var revision=db.one("source_revisions","WHERE source_id=? AND revision=?",source.get("id"),source.get("active_revision"));
+          if(revision!=null)out.put("content",revision.get("text_snapshot"));}
+      }
+      return out;
+    }
     db.version(r, b);
     if (method.equals("DELETE")) {
       r.put("revoked_at", now());

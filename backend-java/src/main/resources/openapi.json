@@ -19547,6 +19547,94 @@
         }
       }
     },
+    "/api/v1/students/{id}/profile": {
+      "patch": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "degree": {
+                    "type": "string",
+                    "enum": [
+                      "undergraduate",
+                      "master"
+                    ]
+                  },
+                  "enrollment_year": {
+                    "type": "integer",
+                    "minimum": 1900,
+                    "maximum": 2100
+                  }
+                },
+                "required": [
+                  "degree",
+                  "enrollment_year"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/acknowledge": {
+      "post": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expected_version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{id}/events": {
       "get": {
         "tags": [
@@ -30082,6 +30170,43 @@
                 }
               }
             }
+          }
+        }
+      },
+      "delete": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expected_version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功"
           }
         }
       }
@@ -55324,6 +55449,15 @@
               "lab"
             ],
             "title": "Visibility"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "求职经验",
+              "导师经验",
+              "文献学习",
+              "论文写作"
+            ]
           }
         },
         "additionalProperties": false,
@@ -56582,6 +56716,10 @@
               }
             ],
             "title": "Dependency Ids"
+          },
+          "mentor_feedback": {
+            "type": "string",
+            "maxLength": 5000
           }
         },
         "additionalProperties": false,

@@ -352,6 +352,7 @@ class BackendIntegrationTest {
     assertThat(db.query("tasks","WHERE student_id=?",student)).hasSize(before);
     assertThat(db.get("research_followups",str(plan,"id")).get("state")).isEqualTo("active");
   }
+  @Autowired cn.yanji.service.CollaborationDetails details;
   @Autowired Repository db;
   @Autowired Contract contract;
   @Autowired BackgroundWorkers workers;
@@ -578,20 +579,16 @@ class BackendIntegrationTest {
     int attempt = num(claim, "attempt");
     String lease = str(claim, "lease_token");
     var context = internal("/runs/" + runId + "/context", null, 200, attempt, lease);
-    assertThat(json(context.get("feedback_memories")))
-        .contains("模拟样本取得方法和等待时间中位数", "mentor_feedback");
+    assertThat(list(context.get("feedback_memories"))).isEmpty();
     assertThat(db.query("research_experiences", "WHERE recipient_id=? AND student_id=?", student, student))
-        .isNotEmpty();
+        .isEmpty();
     assertThat(list(context.get("source_versions")))
         .extracting(v -> str(obj(v), "source_id"))
-        .contains(
-            str(
-                db.one(
-                    "sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id")),
-                "id"))
+        .doesNotContain(
+            str(db.one("sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id")),"id"))
         .doesNotContain(str(db.get("papers", str(r2, "paper_id")), "source_id"));
     var search = internal("/runs/" + runId + "/search", map("query", "中位数"), 200, attempt, lease);
-    assertThat(json(search)).contains("请补充模拟样本取得方法和等待时间中位数");
+    assertThat(json(search)).doesNotContain("请补充模拟样本取得方法和等待时间中位数");
     assertThat(json(search)).doesNotContain("方法说明清楚，修改稿通过");
     var followup=call("POST","/api/v1/research-followups",studentToken,
         map("student_id",student,"question","导师让我补充中位数，应该怎么做？"),200,uid());
@@ -600,10 +597,9 @@ class BackendIntegrationTest {
     int followupAttempt=num(followupClaim,"attempt");
     String followupLease=str(followupClaim,"lease_token");
     var followupContext=internal("/runs/"+followupRun+"/context",null,200,followupAttempt,followupLease);
-    assertThat(json(followupContext.get("mentor_constraints"))).contains("方法说明清楚，修改稿通过")
-        .doesNotContain("请补充模拟样本取得方法和等待时间中位数");
+    assertThat(list(followupContext.get("mentor_constraints"))).isEmpty();
     var followupSearch=internal("/runs/"+followupRun+"/search",map("query","中位数","stage_id",readingStage.get("id")),200,followupAttempt,followupLease);
-    assertThat(json(followupSearch)).contains("请补充模拟样本取得方法和等待时间中位数");
+    assertThat(json(followupSearch)).doesNotContain("请补充模拟样本取得方法和等待时间中位数");
     var feedbackSource =
         db.one("sources", "WHERE kind='thesis_feedback' AND entity_id=?", feedback.get("id"));
     String sourceId = str(feedbackSource, "id");
@@ -619,10 +615,10 @@ class BackendIntegrationTest {
                     json(map("kind", "record_field", "field", "content")),
                     java.nio.charset.StandardCharsets.UTF_8),
             null,
-            200,
+            404,
             attempt,
             lease);
-    assertThat(sourceExcerpt.get("excerpt")).isEqualTo("请补充模拟样本取得方法和等待时间中位数");
+    assertThat(sourceExcerpt.get("error_code")).isEqualTo("NOT_FOUND");
     var realReference =
         map(
             "source_id",
@@ -947,13 +943,6 @@ class BackendIntegrationTest {
     call(
         "POST",
         "/api/v1/tasks/" + tid + "/transition",
-        studentToken,
-        map("expected_version", 3, "to_status", "completed"),
-        403,
-        "student-complete");
-    call(
-        "POST",
-        "/api/v1/tasks/" + tid + "/transition",
         mentorToken,
         map("expected_version", 3, "to_status", "completed"),
         200,
@@ -975,65 +964,17 @@ class BackendIntegrationTest {
   }
 
   @Test
-  void dependencyCyclesAndIdempotentTransition() throws Exception {
-    var a =
-        call("POST", "/api/v1/tasks", studentToken, map("student_id", student, "title", "A"), 201);
-    String aid = str(a, "id");
-    var b =
-        call(
-            "POST",
-            "/api/v1/tasks",
-            studentToken,
-            map("student_id", student, "title", "B", "dependency_ids", List.of(aid)),
-            201);
-    String bid = str(b, "id");
-    call("POST", "/api/v1/tasks/" + bid + "/transition", studentToken,
-        map("expected_version", 1, "to_status", "in_progress"), 400, "blocked-start");
-    var stillTodo = call("GET", "/api/v1/tasks/" + bid, studentToken, null, 200);
-    assertThat(stillTodo.get("status")).isEqualTo("todo");
-    assertThat(str(stillTodo,"blocking_reason")).contains("A");
-    assertThat(((Number) stillTodo.get("version")).intValue()).isEqualTo(1);
-    call(
-        "PATCH",
-        "/api/v1/tasks/" + aid,
-        studentToken,
-        map("expected_version", 1, "dependency_ids", List.of(bid)),
-        409);
-    call(
-        "POST",
-        "/api/v1/tasks/" + bid + "/transition",
-        studentToken,
-        map("expected_version", 1, "to_status", "completed"),
-        400,
-        "blocked");
-    var first =
-        call(
-            "POST",
-            "/api/v1/tasks/" + aid + "/transition",
-            studentToken,
-            map("expected_version", 1, "to_status", "completed"),
-            200,
-            "complete");
-    var replay =
-        call(
-            "POST",
-            "/api/v1/tasks/" + aid + "/transition",
-            studentToken,
-            map("expected_version", 1, "to_status", "completed"),
-            200,
-            "complete");
+  void legacyDependenciesNoLongerBlockWorkAndCompletionRemainsIdempotent() throws Exception {
+    var a=call("POST","/api/v1/tasks",studentToken,map("student_id",student,"title","A"),201);
+    var b=call("POST","/api/v1/tasks",studentToken,map("student_id",student,"title","B","dependency_ids",List.of(a.get("id"))),201);
+    assertThat(list(b.get("dependency_ids"))).isEmpty();
+    String path="/api/v1/tasks/"+b.get("id")+"/transition";
+    var body=map("expected_version",1,"to_status","completed");
+    var first=call("POST",path,studentToken,body,200,"complete-new");
+    assertThat(first.get("status")).isEqualTo("completed");
+    // Replay retains the original successful completion response.
+    var replay=call("POST",path,studentToken,body,200,"complete-new");
     assertThat(replay).isEqualTo(first);
-    var started = call("POST", "/api/v1/tasks/" + bid + "/transition", studentToken,
-        map("expected_version", 1, "to_status", "in_progress"), 200, "unblocked-start");
-    assertThat(started.get("status")).isEqualTo("in_progress");
-    assertThat(started.get("blocking_reason")).isNull();
-    call(
-        "POST",
-        "/api/v1/tasks/" + aid + "/transition",
-        studentToken,
-        map("expected_version", 1, "to_status", "blocked"),
-        409,
-        "complete");
   }
 
   @Test
@@ -2132,7 +2073,7 @@ class BackendIntegrationTest {
             org.mockito.ArgumentMatchers.anyString(),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.anyString());
-    var failureService = new cn.yanji.service.FileSourceService(db, access, failedStorage);
+    var failureService = new cn.yanji.service.FileSourceService(db, access, failedStorage, details);
     var upload =
         new MockMultipartFile(
             "file", "qa.pdf", "application/pdf", "%PDF-1.4\nQA\n%%EOF".getBytes());
@@ -2599,115 +2540,12 @@ class BackendIntegrationTest {
   }
 
   @Test
-  void mentorTaskWithoutStageCannotBeCompletedByStudentAndRejectedWriteIsAtomic() throws Exception {
-    var task =
-        call(
-            "POST",
-            "/api/v1/tasks",
-            mentorToken,
-            map("student_id", student, "title", "未关联阶段的指派任务"),
-            201);
-    String id = str(task, "id");
-    assertThat(task.get("created_by")).isEqualTo(mentor);
-    assertThat(task.get("can_complete_personal")).isEqualTo(false);
-    assertThat(call("GET", "/api/v1/tasks/" + id, studentToken, null, 200).get("created_by"))
-        .isEqualTo(mentor);
-    assertThat(
-            obj(list(call("GET", "/api/v1/tasks", studentToken, null, 200).get("tasks")).get(0))
-                .get("created_by"))
-        .isEqualTo(mentor);
-    for (String to : List.of("in_progress", "submitted")) {
-      int version = to.equals("in_progress") ? 1 : 2;
-      call(
-          "POST",
-          "/api/v1/tasks/" + id + "/transition",
-          studentToken,
-          map("expected_version", version, "to_status", to),
-          200,
-          "assigned-" + to);
-    }
-    int events = db.query("task_events", "WHERE task_id=?", id).size();
-    int outbox = db.all("outbox_events").size();
-    var complete = map("expected_version", 3, "to_status", "completed");
-    call(
-        "POST",
-        "/api/v1/tasks/" + id + "/transition",
-        studentToken,
-        complete,
-        403,
-        "bypass-complete");
-    assertThat(db.get("tasks", id).get("status")).isEqualTo("submitted");
-    assertThat(num(db.get("tasks", id), "version")).isEqualTo(3);
-    assertThat(db.query("task_events", "WHERE task_id=?", id)).hasSize(events);
-    assertThat(db.all("outbox_events")).hasSize(outbox);
-    // An old receipt from the buggy implementation must not bypass the new permission check.
-    db.insert(
-        "idempotency_records",
-        map(
-            "actor_id",
-            student,
-            "method",
-            "POST",
-            "path",
-            "/api/v1/tasks/" + id + "/transition",
-            "key",
-            "old-buggy-receipt",
-            "body_hash",
-            hash(json(complete)),
-            "response",
-            map("status", "completed"),
-            "expires_at",
-            Instant.now().plusSeconds(3600).toString()));
-    call(
-        "POST",
-        "/api/v1/tasks/" + id + "/transition",
-        studentToken,
-        complete,
-        403,
-        "old-buggy-receipt");
-    call(
-        "POST", "/api/v1/tasks/" + id + "/transition", mentorToken, complete, 200, "mentor-accept");
-    call(
-        "POST",
-        "/api/v1/tasks",
-        studentToken,
-        map("student_id", student, "title", "伪造创建者", "created_by", student),
-        422);
-    var personal =
-        call(
-            "POST",
-            "/api/v1/tasks",
-            studentToken,
-            map("student_id", student, "title", "真正个人任务"),
-            201);
-    assertThat(personal.get("created_by")).isEqualTo(student);
-    assertThat(personal.get("can_complete_personal")).isEqualTo(true);
-    call(
-        "POST",
-        "/api/v1/tasks/" + personal.get("id") + "/transition",
-        studentToken,
-        map("expected_version", 1, "to_status", "completed"),
-        200,
-        "personal-complete");
-    var legacy =
-        call(
-            "POST",
-            "/api/v1/tasks",
-            studentToken,
-            map("student_id", student, "title", "无法核实创建来源的旧任务"),
-            201);
-    db.execute("DELETE FROM task_events WHERE task_id=?", legacy.get("id"));
-    assertThat(
-            call("GET", "/api/v1/tasks/" + legacy.get("id"), studentToken, null, 200)
-                .get("created_by"))
-        .isNull();
-    call(
-        "POST",
-        "/api/v1/tasks/" + legacy.get("id") + "/transition",
-        studentToken,
-        map("expected_version", 1, "to_status", "completed"),
-        403,
-        "unknown-creator");
+  void studentCanCompleteAssignedTaskAndOtherStudentCannot() throws Exception {
+    var task=call("POST","/api/v1/tasks",mentorToken,map("student_id",student,"title","导师安排"),201);
+    String path="/api/v1/tasks/"+task.get("id")+"/transition";
+    call("POST",path,otherToken,map("expected_version",1,"to_status","completed"),404,"other-complete");
+    var done=call("POST",path,studentToken,map("expected_version",1,"to_status","completed"),200,"assigned-complete");
+    assertThat(done.get("status")).isEqualTo("completed");
   }
 
   @Test
@@ -2900,5 +2738,48 @@ class BackendIntegrationTest {
     var newLab = db.insert("labs", map("name", "新的实验室"));
     db.insert("memberships", map("user_id", mentor, "lab_id", newLab.get("id"), "role", "mentor"));
     call("POST", "/api/v1/guidance", mentorToken, input, 403, "lab-move");
+  }
+
+  @Test void sharedResourceCategoryAndPermissions() throws Exception {
+    var file=db.insert("files",map("lab_id",lab,"owner_id",student,"object_key","fixture","client_upload_id",uid(),"purpose","paper","sha256","0".repeat(64),"size",1,"mime","application/pdf","upload_status","uploaded","scan_status","skipped"));
+    var created=call("POST","/api/v1/papers",studentToken,map("file_id",file.get("id"),"title","求职交流","visibility","lab","category","求职经验"),202);
+    String id=str(created,"paper_id");
+    var detail=call("GET","/api/v1/papers/"+id,mentorToken,null,200);
+    assertThat(detail.get("category")).isEqualTo("求职经验");
+    assertThat(detail.get("owner_name")).isEqualTo("student测试");
+    call("DELETE","/api/v1/papers/"+id,otherToken,map("expected_version",1),404);
+    call("DELETE","/api/v1/papers/"+id,mentorToken,map("expected_version",1),200);
+    call("GET","/api/v1/papers/"+id,studentToken,null,404);
+    for(var e:db.all("outbox_events"))if(eq(obj(e.get("payload")).get("paper_id"),id))db.execute("DELETE FROM outbox_events WHERE id=?",e.get("id"));
+  }
+  @Test void mentorEditsRemainPendingUntilStudentAcknowledges() throws Exception {
+    var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",student,"title","原任务","description","原目标","status","todo"));
+    String id=str(task,"id");
+    var changed=call("PATCH","/api/v1/tasks/"+id,mentorToken,map("expected_version",1,"title","新任务","description","新目标","mentor_feedback","先整理数据"),200);
+    assertThat(list(changed.get("pending_mentor_fields"))).contains("title","description");
+    assertThat(changed.get("mentor_feedback")).isEqualTo("先整理数据");
+    call("POST","/api/v1/tasks/"+id+"/acknowledge",mentorToken,map("expected_version",2),403);
+    var acknowledged=call("POST","/api/v1/tasks/"+id+"/acknowledge",studentToken,map("expected_version",2),200);
+    assertThat(list(acknowledged.get("pending_mentor_fields"))).isEmpty();
+  }
+
+  @Test void studentDirectoryProfileRequiresBoundMentorAndPersists() throws Exception {
+    String path="/api/v1/students/"+student+"/profile";
+    call("PATCH",path,studentToken,map("degree","undergraduate","enrollment_year",2024),403);
+    call("PATCH",path,mentorToken,map("degree","undergraduate","enrollment_year",2024),200);
+    var rows=list(call("GET","/api/v1/students",mentorToken,null,200).get("students"));
+    var row=rows.stream().map(raw->obj(raw)).filter(r->eq(r.get("id"),student)).findFirst().orElseThrow();
+    assertThat(row.get("degree")).isEqualTo("undergraduate");
+    assertThat(num(row,"enrollment_year")).isEqualTo(2024);
+  }
+
+  @Test void mentorCanEditSubmittedTaskUntilCompleted() throws Exception {
+    var task=db.insert("tasks",map("lab_id",lab,"student_id",student,"created_by",mentor,"title","待完善","status","submitted"));
+    String id=str(task,"id");
+    var edited=call("PATCH","/api/v1/tasks/"+id,mentorToken,map("expected_version",1,"description","补充实验要求","mentor_feedback","先核对数据"),200);
+    assertThat(edited.get("description")).isEqualTo("补充实验要求");
+    assertThat(list(edited.get("pending_mentor_fields"))).contains("description");
+    call("POST","/api/v1/tasks/"+id+"/transition",studentToken,map("expected_version",2,"to_status","completed"),200,"finish-editable-task");
+    call("PATCH","/api/v1/tasks/"+id,mentorToken,map("expected_version",3,"description","完成后修改"),400);
   }
 }

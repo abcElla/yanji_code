@@ -12,6 +12,7 @@ import java.util.*;
 @org.springframework.stereotype.Service
 public class InternalAgentService {
   final Repository db;
+  final CollaborationDetails details;
   final Access access;
   final AgentService agents;
   final RecordService records;
@@ -25,8 +26,9 @@ public class InternalAgentService {
       AgentService agents,
       RecordService records,
       FileSourceService files,
-      RetrievalService retrieval, ResearchExperienceService experiences) {
+      RetrievalService retrieval, ResearchExperienceService experiences, CollaborationDetails details) {
     this.db = db;
+    this.details = details;
     this.access = access;
     this.agents = agents;
     this.records = records;
@@ -111,6 +113,7 @@ public class InternalAgentService {
   boolean visibleSource(Map<String, Object> r, String actor, Map<String, Object> s) {
     if (!access.source(actor, s) || !eq(s.get("lab_id"), r.get("lab_id"))) return false;
     String kind = str(s, "kind");
+    if(Set.of("note","reading_note","thesis_feedback").contains(kind))return false;
     if (kind.equals("weekly_report")) {
       var report = db.get("weekly_reports", str(s, "entity_id"));
       var saved = db.one("source_revisions", "WHERE source_id=? AND revision=?", s.get("id"), s.get("active_revision"));
@@ -527,27 +530,6 @@ public class InternalAgentService {
       selectedReport.put("source_revision", feedbackSource.get("active_revision"));
       c.put("weekly_report", selectedReport);
     }
-    {
-      // Only the newest revision's current mentor feedback is an active requirement.
-      // Historical feedback remains searchable, but must not silently override it.
-      var constraints=new ArrayList<Map<String,Object>>();
-      for(var thesis:db.query("theses","WHERE student_id=? AND lab_id=?",run.get("student_id"),run.get("lab_id"))) {
-        var revision=db.one("thesis_revisions","WHERE thesis_id=? ORDER BY revision_number DESC,id DESC",thesis.get("id"));
-        if(revision==null)continue;
-        var seenMentors=new HashSet<String>();
-        for(var feedback:db.query("thesis_feedback","WHERE revision_id=? ORDER BY created_at DESC,id DESC",revision.get("id"))) {
-          String mentor=str(feedback,"mentor_id");
-          if(!seenMentors.add(mentor))continue;
-          if(db.one("mentorships","WHERE student_id=? AND mentor_id=? AND lab_id=? AND active=TRUE",run.get("student_id"),mentor,run.get("lab_id"))==null)continue;
-          var source=db.one("sources","WHERE kind='thesis_feedback' AND entity_id=? AND revoked_at IS NULL",feedback.get("id"));
-          if(source==null || !sourceVersions.stream().anyMatch(v->eq(v.get("source_id"),source.get("id")) && eq(v.get("revision"),source.get("active_revision"))))continue;
-          var teacher=db.get("users",mentor);
-          constraints.add(map("mentor_name",teacher==null?"导师":teacher.get("display_name"),"thesis_title",thesis.get("title"),
-              "content",feedback.get("content"),"decision",feedback.get("decision"),"source_id",source.get("id"),"source_revision",source.get("active_revision")));
-        }
-      }
-      c.put("mentor_constraints",constraints);
-    }
     if (eq(run.get("kind"), "research_followup")) {
       var skillCatalog=new ArrayList<Map<String,Object>>();
       var studentSubject=map("student_id",run.get("student_id"));
@@ -642,6 +624,31 @@ public class InternalAgentService {
         }
     }
     experiences.enrich(run,c);
+    // The shared library and authorized task/report collaboration are the app's knowledge base.
+    var scopes=access.scopes(actor,eq(actor,run.get("student_id"))?str(run,"student_id"):null);
+    var mentorConstraints=new ArrayList<Map<String,Object>>();
+    var collaboration=new ArrayList<Map<String,Object>>();
+    for(var task:db.all("tasks"))if(eq(task.get("lab_id"),run.get("lab_id")) && access.inScopes(task,scopes,"student_id")) {
+      var item=pick(task,"id","student_id","title","description","acceptance_criteria","status","version");
+      item.put("mentor_feedback",details.get("task:"+task.get("id")).getOrDefault("mentor_feedback",""));
+      if(!str(item,"mentor_feedback").isBlank())mentorConstraints.add(map("task_id",task.get("id"),"content",item.get("mentor_feedback")));
+      collaboration.add(item);
+    }
+    c.put("collaboration_tasks",collaboration);
+    var reportsContext=new ArrayList<Map<String,Object>>();
+    for(var weekly:db.all("weekly_reports"))if(eq(weekly.get("lab_id"),run.get("lab_id")) && access.inScopes(weekly,scopes,"student_id") && !eq(weekly.get("status"),"draft")) {
+      var item=pick(weekly,"id","student_id","week_start","status","version");
+      item.put("content",records.reportSourceContent(weekly));
+      var reviews=db.query("mentor_reviews","WHERE report_id=? AND report_revision=? ORDER BY created_at DESC",weekly.get("id"),weekly.get("current_revision"));
+      item.put("mentor_feedback",reviews.stream().map(r->pick(r,"mentor_id","body","decision")).toList());
+      for(var review:reviews)mentorConstraints.add(map("report_id",weekly.get("id"),"content",review.get("body")));
+      reportsContext.add(item);
+    }
+    c.put("collaboration_reports",reportsContext);
+    c.put("mentor_constraints",mentorConstraints);
+    c.remove("research_charter");
+    c.put("feedback_memories",List.of());
+    c.put("knowledge_scope","共享资料及当前用户有权查看的任务、周报和导师反馈");
     db.insert(
         "context_snapshots",
         map(
