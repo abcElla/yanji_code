@@ -38,7 +38,8 @@ public final class ReadableModelAnswer {
     else {
       result = out.putObject("result");
       if (raw.path("result").isTextual()) result.put("summary", raw.path("result").asText());
-      for (String field : new String[] {"summary", "claims", "next_steps", "suggested_skills"})
+      for (String field :
+          new String[] {"summary", "claims", "next_steps", "suggested_skills", "skill_cards"})
         if (raw.has(field)) result.set(field, raw.path(field).deepCopy());
     }
     if (result.path("summary").asText().isBlank()) {

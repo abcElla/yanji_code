@@ -113,15 +113,92 @@ public final class SpringAiModelGateway implements ModelGateway {
       instruction = SPARSE_ADVICE_PROTOCOL + "\n本次功能：" + kind;
       citationProtocol = "";
     }
+    String progressContextPrompt = buildResearchProgressPrompt(context);
+    var activeToolSession = cn.yanji.agent.skills.AgentToolSession.current();
+    String toolProtocol =
+        (activeToolSession != null
+                && java.util.Set.of("research_followup", "research_qa").contains(kind))
+            ? buildAgentSkillsPrompt(activeToolSession.mentorRole())
+            : "";
     return request(
         content,
         instruction
             + citationProtocol
             + ExperienceInstructions.forContext(context)
-            + (advice ? ADVICE_PROTOCOL : ""),
+            + progressContextPrompt
+            + (advice ? ADVICE_PROTOCOL : "")
+            + toolProtocol,
         kind,
         null,
-        advice);
+        advice,
+        context.at("/input/question").asText(""));
+  }
+
+  private static String buildResearchProgressPrompt(ObjectNode context) {
+    StringBuilder sb = new StringBuilder();
+    JsonNode studentProgress = context.path("student_research_progress");
+    if (studentProgress.isArray() && !studentProgress.isEmpty()) {
+      sb.append("\n\n【当前学生的科研进度阶段卡片（正在推进与已完成，回答所有问题时请结合该科研进度）】\n");
+      for (JsonNode card : studentProgress) {
+        sb.append("- [")
+            .append(card.path("status_label").asText("正在推进"))
+            .append("] ")
+            .append(card.path("title").asText(""))
+            .append("：")
+            .append(card.path("description").asText(""));
+        String sug = card.path("mentor_suggestion").asText("");
+        if (!sug.isBlank()) sb.append("（导师建议：").append(sug).append("）");
+        sb.append('\n');
+      }
+    }
+    JsonNode allProgress = context.path("all_students_research_progress");
+    if (allProgress.isArray() && !allProgress.isEmpty()) {
+      sb.append("\n\n【全组所有学生的科研进度阶段卡片（正在推进与已完成，回答导师问题时请结合各学生科研进度）】\n");
+      for (JsonNode st : allProgress) {
+        String sname = st.path("student_name").asText("学生");
+        JsonNode cards = st.path("cards");
+        if (!cards.isArray() || cards.isEmpty()) continue;
+        sb.append("- ").append(sname).append("：");
+        boolean first = true;
+        for (JsonNode c : cards) {
+          if (!first) sb.append(" -> ");
+          first = false;
+          sb.append("[")
+              .append(c.path("status_label").asText(""))
+              .append("]")
+              .append(c.path("title").asText(""));
+          String desc = c.path("description").asText("");
+          if (!desc.isBlank()) sb.append("（").append(desc).append("）");
+        }
+        sb.append('\n');
+      }
+    }
+    return sb.toString();
+  }
+
+  private static String buildAgentSkillsPrompt(boolean mentorRole) {
+    String today = java.time.LocalDate.now().toString();
+    if (mentorRole) {
+      return "\n\n【Agent 工具调度协议（导师端）· 当前日期："
+          + today
+          + "】\n"
+          + "你现在具备真实的后台工具调用（Tool Calling）能力。请根据导师提问意图自主调度工具：\n"
+          + "1. 若导师问「这周有哪些周报没看 / 未审阅周报」：调用 listUnreadWeeklyReports 获取未看周报列表卡片，并用简短一两句话说明未看份数，引导导师点击上方周报卡片直接审阅给建议。\n"
+          + "2. 若导师问「某同学当前进度咋样」：调用 getStudentProgressDetail(学生姓名) 获取该生本周与上周任务列表卡片，并在正文中用连贯的一两段话汇报其进展，重点结合该同学近期向AI助教提问的问题、以及阅读/下载过的实验室论文或使用的实验室经验。\n"
+          + "3. 若导师问「本月 / 近半年 / 今年 / 某时间段同学考勤或迟到情况」：根据当前日期("
+          + today
+          + ")推算 start_date 与 end_date，调用 getLabAttendanceChart 生成按同级分组的迟到次数柱状图卡片，并附简短文字说明。\n"
+          + "4. 若导师问「本周 / 上周全组或实验室进展怎么样」：先调用 getLabWeeklyProgressOverview 查看每位同学的任务困难标记及与AI助教的对话，自行判断学生是否掌握或遇到困难，再调用 publishLabWeeklyProgressCard 发布三态进展卡片和一段精炼全组简报，正文只需简短引导。\n"
+          + "5. 普通问答无需强行调无关工具。最终输出必须仍是一个合法的 JSON 对象：{\"result\":{\"outcome\":\"ok\",\"summary\":\"干净自然的几段中文回复，不要罗嗦\",\"claims\":[],\"missing_inputs\":[],\"limitations\":[],\"next_steps\":[],\"suggested_skills\":[]},\"proposal_drafts\":[]}。除非导师明确询问分步安排，否则 next_steps 保持为空数组 []。";
+    }
+    return "\n\n【Agent 工具调度协议（学生端）· 当前日期："
+        + today
+        + "】\n"
+        + "你现在具备真实的后台工具调用（Tool Calling）能力。请根据学生提问意图自主调度工具：\n"
+        + "1. 若学生要求「根据本周任务进展帮我生成一份周报」：先调用 getStudentWeeklyContext 读取本周任务进展与导师评语，再调用 createWeeklyReportDraftLink 填入生成的周报内容以发送跳转链接卡片；正文只需简短几句话概括周报亮点并提示点击上方链接检查、保存或提交，next_steps 置为空数组 []。\n"
+        + "2. 若学生要求「根据导师上周建议给我生成任务」：先调用 getStudentWeeklyContext（必要时再调用 searchLabPapersAndExperiences 参考实验室经验），结合上周任务、上周周报、导师评语和实验室特色，调用 createTaskDraftLink 生成预填好的任务跳转链接卡片；正文用简短一两段话说明任务安排依据，next_steps 置为空数组 []。\n"
+        + "3. 若学生要求「推荐方向相近的实验室论文或案例」：先调用 getStudentWeeklyContext 了解近两周任务与周报方向（若已知可直接提炼关键词），再调用 searchLabPapersAndExperiences 推送可点击下载的论文列表卡片；正文结合检索到的导师经验与案例给予针对性的阅读与实验指导，next_steps 置为空数组 []。\n"
+        + "4. 若学生询问一般问题：直接用几段清晰精炼的话解答；仅当学生明确询问「下一步怎么推进/操作步骤」时，才在 next_steps 中给出 2~4 项步骤以展示任务顺序图。最终输出必须是一个合法的 JSON 对象：{\"result\":{\"outcome\":\"ok\",\"summary\":\"干净自然的几段中文回复\",\"claims\":[],\"missing_inputs\":[],\"limitations\":[],\"next_steps\":[],\"suggested_skills\":[]},\"proposal_drafts\":[]}。";
   }
 
   private static final String SPARSE_ADVICE_PROTOCOL =
@@ -203,28 +280,48 @@ public final class SpringAiModelGateway implements ModelGateway {
   }
 
   private ObjectNode request(String content, String instruction, String kind, Integer maxTokens) {
-    return request(content, instruction, kind, maxTokens, false);
+    return request(content, instruction, kind, maxTokens, false, "");
   }
 
   private ObjectNode request(
-      String content, String instruction, String kind, Integer maxTokens, boolean advice) {
+      String content,
+      String instruction,
+      String kind,
+      Integer maxTokens,
+      boolean advice,
+      String userQuestion) {
     long start = System.nanoTime();
     try {
+      var toolSession = cn.yanji.agent.skills.AgentToolSession.current();
+      boolean useTools =
+          toolSession != null
+              && java.util.Set.of("research_followup", "research_qa").contains(kind);
+      cn.yanji.agent.skills.AgentSkillTools.BaseSkillSet skillSet = null;
+      if (useTools) {
+        skillSet =
+            toolSession.mentorRole()
+                ? new cn.yanji.agent.skills.AgentSkillTools.MentorSkills(
+                    toolSession.lease(), toolSession.backend(), json)
+                : new cn.yanji.agent.skills.AgentSkillTools.StudentSkills(
+                    toolSession.lease(), toolSession.backend(), json);
+      }
+
+      var optionsBuilder = OpenAiChatOptions.builder().maxTokens(maxTokens);
+      if (!useTools) {
+        optionsBuilder.responseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null));
+      }
       var prompt =
-          client
-              .prompt()
-              .system(instruction)
-              .user(content)
-              .options(
-                  OpenAiChatOptions.builder()
-                      .maxTokens(maxTokens)
-                      .responseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null))
-                      .build());
+          client.prompt().system(instruction).user(content).options(optionsBuilder.build());
+      if (skillSet != null) {
+        prompt = prompt.tools(skillSet);
+      }
+
       StringBuilder streamed = new StringBuilder();
       ChatResponse response;
       var sink = outputSink.get();
-      if (sink == null) response = prompt.call().chatResponse();
-      else {
+      if (sink == null || useTools) {
+        response = prompt.call().chatResponse();
+      } else {
         var summary = new SummaryStream(sink);
         response =
             prompt.stream()
@@ -263,12 +360,35 @@ public final class SpringAiModelGateway implements ModelGateway {
       }
       if ("length".equals(response.getResult().getMetadata().getFinishReason()))
         throw new AgentFailure("MODEL_OUTPUT_TRUNCATED", "模型输出超出长度预算", false);
-      String raw = sink == null ? response.getResult().getOutput().getText() : streamed.toString();
+      String raw =
+          (sink == null || useTools)
+              ? response.getResult().getOutput().getText()
+              : streamed.toString();
       if (raw == null || raw.length() > 80000)
         throw new AgentFailure("MODEL_RESPONSE_INVALID", "模型响应为空或超过长度限制", false);
-      JsonNode parsed = advice ? ReadableModelAnswer.parse(json, raw) : json.readTree(raw);
+      JsonNode parsed =
+          (advice || useTools) ? ReadableModelAnswer.parse(json, raw) : json.readTree(raw);
       if (!parsed.isObject())
         throw new AgentFailure("MODEL_RESPONSE_INVALID", "模型响应必须是JSON对象", false);
+      ObjectNode parsedObj = (ObjectNode) parsed;
+      if (skillSet != null) {
+        if (skillSet instanceof cn.yanji.agent.skills.AgentSkillTools.MentorSkills ms) {
+          ms.ensureFallbackProgressCardIfQueried();
+        }
+        ArrayNode collected = skillSet.collectedCards();
+        cn.yanji.agent.skills.AgentSkillTools.applyFallbackDraftCardIfNeeded(
+            json, toolSession.mentorRole(), userQuestion, parsedObj, collected);
+        if (!collected.isEmpty()) {
+          ObjectNode resNode = parsedObj.withObject("/result");
+          resNode.set("skill_cards", collected.deepCopy());
+          resNode.putArray("claims");
+          resNode.putArray("missing_inputs");
+        }
+        if (sink != null) {
+          String finalSummary = parsedObj.at("/result/summary").asText("");
+          if (!finalSummary.isEmpty()) sink.accept(finalSummary);
+        }
+      }
       if ("research_followup".equals(kind))
         LOG.info(
             "followup_model_shape run={} result_object={} next_steps_array={} next_steps_count={} top_level_steps_count={}",

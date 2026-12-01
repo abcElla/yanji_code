@@ -108,6 +108,57 @@ public final class HttpBackendClient implements BackendClient {
         body(lease).put("code", code).put("message", message).put("retryable", retryable));
   }
 
+  @Override
+  public boolean supportsAgentTools() {
+    return true;
+  }
+
+  @Override
+  public ObjectNode callAgentTool(Lease lease, String subPathAndQuery) {
+    UUID.fromString(lease.runId());
+    String clean = subPathAndQuery.startsWith("/") ? subPathAndQuery.substring(1) : subPathAndQuery;
+    URI target = URI.create(baseUrl + "/internal/v1/agent-tools/" + lease.runId() + "/" + clean);
+    HttpRequest request =
+        HttpRequest.newBuilder(target)
+            .timeout(timeout)
+            .header("X-Service-Key", serviceKey)
+            .header("Accept", "application/json")
+            .header("X-Run-Lease", lease.token())
+            .header("X-Run-Attempt", Integer.toString(lease.attempt()))
+            .GET()
+            .build();
+    for (int index = 0; index < attempts; index++) {
+      try {
+        HttpResponse<String> response =
+            http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode envelope = json.readTree(response.body());
+        int status = response.statusCode();
+        if (status >= 200 && status < 300) {
+          if (envelope != null
+              && envelope.isObject()
+              && envelope.has("data")
+              && envelope.path("data").isObject()) {
+            return (ObjectNode) envelope.path("data");
+          }
+          if (envelope instanceof ObjectNode direct) {
+            return direct;
+          }
+          return json.createObjectNode();
+        }
+        throw new AgentFailure(
+            "BACKEND_TOOL_HTTP_" + status, "工具数据读取失败（HTTP " + status + "）", status >= 500);
+      } catch (AgentFailure failure) {
+        if (!failure.retryable() || index + 1 == attempts) throw failure;
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AgentFailure("WORKER_INTERRUPTED", "工具调用已中断", true, true);
+      } catch (Exception e) {
+        if (index + 1 == attempts) throw new AgentFailure("BACKEND_TOOL_ERROR", "无法连接后端工具网关", true);
+      }
+    }
+    return json.createObjectNode();
+  }
+
   private ObjectNode body(Lease lease) {
     return json.createObjectNode().put("attempt", lease.attempt());
   }

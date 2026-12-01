@@ -18,4 +18,12 @@ public interface BackendClient {
   void finalizeRun(Lease lease, ObjectNode body);
 
   void fail(Lease lease, String code, String message, boolean retryable);
+
+  default boolean supportsAgentTools() {
+    return false;
+  }
+
+  default ObjectNode callAgentTool(Lease lease, String subPathAndQuery) {
+    throw new UnsupportedOperationException("Agent tools endpoint not supported by this client");
+  }
 }

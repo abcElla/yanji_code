@@ -82,6 +82,8 @@ public final class OutputGuard {
     result.put("summary", summary.substring(0, Math.min(summary.length(), 5000)));
     if (raw.at("/result/feedback_interpretations").isArray())
       result.set("feedback_interpretations", raw.at("/result/feedback_interpretations").deepCopy());
+    if (raw.at("/result/skill_cards").isArray() && !raw.at("/result/skill_cards").isEmpty())
+      result.set("skill_cards", raw.at("/result/skill_cards").deepCopy());
     ArrayNode claims = result.putArray("claims");
     for (JsonNode claim : raw.at("/result/claims"))
       addDisplayText(claims, claim.isTextual() ? claim.asText() : claim.path("text").asText());
@@ -357,7 +359,7 @@ public final class OutputGuard {
         .replaceAll("\\s*[（(]\\s*(?:task_id|stage_id|paper_id)\\s*[:：][^）)\\n]{1,150}[）)]", "")
         .replaceAll("\\b(?:todo|ready)\\b", "待开始")
         .replaceAll("\\bin_progress\\b", "进行中")
-        .replaceAll("\\bblocked\\b", "等待前置任务")
+        .replaceAll("\\bblocked\\b", "遇到困难")
         .replaceAll("\\bcompleted\\b", "已完成");
   }
 

@@ -48,6 +48,9 @@ public final class ModelInputPlanner {
           List.of(
               "collaboration_tasks",
               "collaboration_reports",
+              "student_research_progress",
+              "all_students_research_progress",
+              "mentored_students",
               "knowledge_scope",
               "schema_version",
               "kind",

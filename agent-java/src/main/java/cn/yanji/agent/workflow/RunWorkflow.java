@@ -402,6 +402,16 @@ public final class RunWorkflow {
       Lease lease) {
     check(deadline, leaseFailure);
     ObjectNode modelContext = GroundedGuidance.prepare(context, evidence);
+    boolean mentorRole =
+        context.has("all_students_research_progress")
+            || (!context.path("requested_by").asText("").isBlank()
+                && !context
+                    .path("requested_by")
+                    .asText("")
+                    .equals(context.path("student_id").asText("")));
+    boolean enableTools =
+        backend.supportsAgentTools()
+            && Set.of("research_followup", "research_qa").contains(context.path("kind").asText());
     for (String field :
         List.of(
             "requested_by",
@@ -415,7 +425,11 @@ public final class RunWorkflow {
         models.submit(
             () -> {
               try (var scope =
-                  org.slf4j.MDC.putCloseable("run_id", context.path("run_id").asText())) {
+                      org.slf4j.MDC.putCloseable("run_id", context.path("run_id").asText());
+                  var toolScope =
+                      enableTools
+                          ? cn.yanji.agent.skills.AgentToolSession.open(lease, backend, mentorRole)
+                          : (AutoCloseable) () -> {}) {
                 var streamKey = java.util.UUID.randomUUID().toString();
                 var seq = new java.util.concurrent.atomic.AtomicInteger();
                 if (!(model instanceof cn.yanji.agent.model.SpringAiModelGateway))
@@ -433,6 +447,10 @@ public final class RunWorkflow {
                             "running",
                             text.substring(offset, Math.min(offset + 480, text.length())));
                     });
+              } catch (RuntimeException re) {
+                throw re;
+              } catch (Exception ex) {
+                throw new RuntimeException(ex);
               }
             });
     try {
