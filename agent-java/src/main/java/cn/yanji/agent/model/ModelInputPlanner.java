@@ -46,6 +46,9 @@ public final class ModelInputPlanner {
       selected.removeAll();
       for (String key :
           List.of(
+              "collaboration_tasks",
+              "collaboration_reports",
+              "knowledge_scope",
               "schema_version",
               "kind",
               "input",

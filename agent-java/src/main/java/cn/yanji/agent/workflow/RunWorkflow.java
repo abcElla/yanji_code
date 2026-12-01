@@ -229,7 +229,8 @@ public final class RunWorkflow {
                   loop ? EvidenceRetriever.modelView(evidence) : evidence,
                   ruleRisks,
                   deadline,
-                  leaseFailure);
+                  leaseFailure,
+                  lease);
           generated = true;
         }
       }
@@ -252,7 +253,8 @@ public final class RunWorkflow {
                   evidence,
                   ruleRisks,
                   deadline,
-                  leaseFailure);
+                  leaseFailure,
+                  lease);
           check(deadline, leaseFailure);
           draft = GroundedGuidance.publish(context, draft);
           preconditionErrors =
@@ -296,7 +298,7 @@ public final class RunWorkflow {
                   + "最多120字符且绝不超过300字符；source_id、source_revision、chunk_id、locator"
                   + "均逐字照抄同一evidence对象。不能提供有效引用的claims或proposal直接省略，"
                   + "不得补造来源或更改授权范围。建议外层source_refs不可为空。");
-          draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure);
+          draft = generate(repairContext, evidence, ruleRisks, deadline, leaseFailure, lease);
           check(deadline, leaseFailure);
           draft = GroundedGuidance.publish(context, draft);
           var repairedErrors =
@@ -396,7 +398,8 @@ public final class RunWorkflow {
       ArrayNode evidence,
       ArrayNode ruleRisks,
       long deadline,
-      AtomicReference<AgentFailure> leaseFailure) {
+      AtomicReference<AgentFailure> leaseFailure,
+      Lease lease) {
     check(deadline, leaseFailure);
     ObjectNode modelContext = GroundedGuidance.prepare(context, evidence);
     for (String field :
@@ -413,7 +416,23 @@ public final class RunWorkflow {
             () -> {
               try (var scope =
                   org.slf4j.MDC.putCloseable("run_id", context.path("run_id").asText())) {
-                return model.generate(modelContext, evidence, ruleRisks);
+                var streamKey = java.util.UUID.randomUUID().toString();
+                var seq = new java.util.concurrent.atomic.AtomicInteger();
+                if (!(model instanceof cn.yanji.agent.model.SpringAiModelGateway))
+                  return model.generate(modelContext, evidence, ruleRisks);
+                return model.generate(
+                    modelContext,
+                    evidence,
+                    ruleRisks,
+                    text -> {
+                      for (int offset = 0; offset < text.length(); offset += 480)
+                        backend.event(
+                            lease,
+                            "text-" + streamKey + "-" + seq.incrementAndGet(),
+                            "text_delta",
+                            "running",
+                            text.substring(offset, Math.min(offset + 480, text.length())));
+                    });
               }
             });
     try {

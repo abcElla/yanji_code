@@ -44,6 +44,22 @@ public final class SpringAiModelGateway implements ModelGateway {
     }
   }
 
+  private final ThreadLocal<java.util.function.Consumer<String>> outputSink = new ThreadLocal<>();
+
+  @Override
+  public ObjectNode generate(
+      ObjectNode context,
+      ArrayNode evidence,
+      ArrayNode risks,
+      java.util.function.Consumer<String> sink) {
+    outputSink.set(sink);
+    try {
+      return generate(context, evidence, risks);
+    } finally {
+      outputSink.remove();
+    }
+  }
+
   @Override
   public ObjectNode generate(ObjectNode context, ArrayNode evidence, ArrayNode risks) {
     String kind = context.path("kind").asText();
@@ -87,6 +103,9 @@ public final class SpringAiModelGateway implements ModelGateway {
     // Followup has its own complete protocol. The legacy system example lacks
     // next_steps and suggested_skills and can make the provider omit those fields.
     String instruction = "research_followup".equals(kind) ? business : system + "\n" + business;
+    if ("paper_guide".equals(kind))
+      instruction +=
+          "\n资料摘要只需一段通俗中文说明这份资料的主要内容和用途，不要分节或列阅读笔记，不要提供任务或笔记草稿。保持原有JSON结构，summary为这一段摘要。";
     boolean advice = context.path("advice_mode").asBoolean(false);
     if (advice && evidence.isEmpty()) {
       // Without citable sources, use an advisory protocol instead of contradictory
@@ -191,7 +210,7 @@ public final class SpringAiModelGateway implements ModelGateway {
       String content, String instruction, String kind, Integer maxTokens, boolean advice) {
     long start = System.nanoTime();
     try {
-      ChatResponse response =
+      var prompt =
           client
               .prompt()
               .system(instruction)
@@ -200,9 +219,28 @@ public final class SpringAiModelGateway implements ModelGateway {
                   OpenAiChatOptions.builder()
                       .maxTokens(maxTokens)
                       .responseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null))
-                      .build())
-              .call()
-              .chatResponse();
+                      .build());
+      StringBuilder streamed = new StringBuilder();
+      ChatResponse response;
+      var sink = outputSink.get();
+      if (sink == null) response = prompt.call().chatResponse();
+      else {
+        var summary = new SummaryStream(sink);
+        response =
+            prompt.stream()
+                .chatResponse()
+                .doOnNext(
+                    part -> {
+                      if (part.getResult() != null && part.getResult().getOutput() != null) {
+                        String token = part.getResult().getOutput().getText();
+                        if (token != null) {
+                          streamed.append(token);
+                          summary.accept(token);
+                        }
+                      }
+                    })
+                .blockLast();
+      }
       if (response == null || response.getResult() == null)
         throw new AgentFailure("MODEL_RESPONSE_INVALID", "模型未返回有效内容", false);
       if (response.getMetadata() != null && response.getMetadata().getUsage() != null) {
@@ -225,7 +263,7 @@ public final class SpringAiModelGateway implements ModelGateway {
       }
       if ("length".equals(response.getResult().getMetadata().getFinishReason()))
         throw new AgentFailure("MODEL_OUTPUT_TRUNCATED", "模型输出超出长度预算", false);
-      String raw = response.getResult().getOutput().getText();
+      String raw = sink == null ? response.getResult().getOutput().getText() : streamed.toString();
       if (raw == null || raw.length() > 80000)
         throw new AgentFailure("MODEL_RESPONSE_INVALID", "模型响应为空或超过长度限制", false);
       JsonNode parsed = advice ? ReadableModelAnswer.parse(json, raw) : json.readTree(raw);
