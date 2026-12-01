@@ -137,4 +137,64 @@ class GovernanceServiceTest {
     var replied = governance.replyWordReport(mentorId, wr.get("id").toString(), map("reply", "观察表字段已通过，下周按计划采集。", "status", "reviewed"));
     assertEquals("reviewed", replied.get("status"));
   }
+
+  @Test
+  void newAttendanceProfileAndProgressCardsFlow() {
+    String labId = uid();
+    String mentorId = uid();
+    String s1 = uid();
+    String s2 = uid();
+
+    db.insert("labs", map("id", labId, "name", "智能软件实验室"));
+    db.insert("users", map("id", mentorId, "username", "m2_" + mentorId.substring(0, 6), "password_hash", "x", "display_name", "陈老师", "account_role", "mentor"));
+    db.insert("users", map("id", s1, "username", "s1_" + s1.substring(0, 6), "password_hash", "x", "display_name", "张同学", "account_role", "student"));
+    db.insert("users", map("id", s2, "username", "s2_" + s2.substring(0, 6), "password_hash", "x", "display_name", "林同学", "account_role", "student"));
+    db.insert("memberships", map("lab_id", labId, "user_id", mentorId, "role", "mentor"));
+    db.insert("memberships", map("lab_id", labId, "user_id", s1, "role", "student"));
+    db.insert("memberships", map("lab_id", labId, "user_id", s2, "role", "student"));
+    db.insert("mentorships", map("lab_id", labId, "mentor_id", mentorId, "student_id", s1));
+    db.insert("mentorships", map("lab_id", labId, "mentor_id", mentorId, "student_id", s2));
+
+    // 1. 学生自助设置本科生/研究生与年级
+    var prof = governance.updateMyProfile(s1, map("degree", "master", "enrollment_year", 2025));
+    assertEquals("研究生", prof.get("degree_label"));
+    assertEquals("25级", prof.get("grade_label"));
+
+    // 2. 默认正常到勤，昨日 0 人迟到 -> 请继续保持；昨日 1/2 人迟到(>=一半) -> 请加强监管；支持取消误标
+    var initAtt = governance.listTardiness(mentorId, null);
+    assertTrue(initAtt.get("yesterday_banner").toString().contains("请继续保持"));
+    String yesterday = java.time.LocalDate.now().minusDays(1) + " 09:15";
+    governance.markTardiness(mentorId, map("student_id", s1, "occurred_at", yesterday));
+    var afterYesterday = governance.listTardiness(mentorId, null);
+    assertTrue(afterYesterday.get("yesterday_banner").toString().contains("请加强监管"));
+
+    var todayMark = governance.markTardiness(mentorId, map("student_id", s2));
+    governance.cancelTardiness(mentorId, todayMark.get("id").toString());
+    var afterCancel = governance.listTardiness(mentorId, s2);
+    assertEquals(0, afterCancel.get("total_count"));
+
+    // 3. 新版科研进度卡片：首张默认正在推进、第二张默认未开始、首张完成后第二张自动变正在推进
+    governance.createProgressCard(s1, map("title", "A阶段", "description", "完成数据清洗"));
+    var afterTwo = governance.createProgressCard(s1, map("title", "B阶段", "description", "模型对比实验"));
+    var cards = list(afterTwo.get("items"));
+    assertEquals(2, cards.size());
+    assertEquals("in_progress", obj(cards.get(0)).get("status"));
+    assertEquals("not_started", obj(cards.get(1)).get("status"));
+
+    String cardAId = obj(cards.get(0)).get("id").toString();
+    String cardBId = obj(cards.get(1)).get("id").toString();
+    var afterCompleteA = governance.updateProgressCard(s1, cardAId, map("status", "completed"));
+    var updatedCards = list(afterCompleteA.get("items"));
+    assertEquals("completed", obj(updatedCards.get(0)).get("status"));
+    assertEquals("in_progress", obj(updatedCards.get(1)).get("status"));
+
+    // 4. 导师填写建议 -> 学生未采纳前禁止编辑其他卡片或新增卡片 -> 点击采纳后解锁
+    governance.suggestProgressCard(mentorId, cardAId, map("suggestion", "补充边界条件验证"));
+    assertThrows(AppError.class, () -> governance.updateProgressCard(s1, cardBId, map("title", "尝试修改其他卡片")));
+    assertThrows(AppError.class, () -> governance.createProgressCard(s1, map("title", "C阶段")));
+
+    governance.adoptProgressCard(s1, cardAId);
+    var unlocked = governance.updateProgressCard(s1, cardBId, map("title", "B阶段（已按建议深化）"));
+    assertEquals("B阶段（已按建议深化）", obj(list(unlocked.get("items")).get(1)).get("title"));
+  }
 }

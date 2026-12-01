@@ -33,13 +33,25 @@ public class GovernanceService {
   private final Repository db;
   private final Access access;
   private final IdentityService identity;
+  private final CollaborationDetails details;
 
   public GovernanceService(
       JdbcTemplate jdbc, Repository db, Access access, IdentityService identity) {
+    this(jdbc, db, access, identity, new CollaborationDetails(jdbc));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public GovernanceService(
+      JdbcTemplate jdbc,
+      Repository db,
+      Access access,
+      IdentityService identity,
+      CollaborationDetails details) {
     this.jdbc = jdbc;
     this.db = db;
     this.access = access;
     this.identity = identity;
+    this.details = details;
   }
 
   @PostConstruct
@@ -92,6 +104,30 @@ public class GovernanceService {
             + "mentor_reply TEXT, "
             + "replied_by VARCHAR(64), "
             + "replied_at TIMESTAMP NULL, "
+            + "created_at TIMESTAMP NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE IF NOT EXISTS research_plan_cards ("
+            + "id VARCHAR(36) PRIMARY KEY, "
+            + "lab_id VARCHAR(64) NOT NULL, "
+            + "student_id VARCHAR(64) NOT NULL, "
+            + "sort_order INT NOT NULL DEFAULT 0, "
+            + "title VARCHAR(200) NOT NULL, "
+            + "description TEXT, "
+            + "status VARCHAR(32) NOT NULL DEFAULT 'not_started', "
+            + "mentor_suggestion TEXT, "
+            + "mentor_id VARCHAR(64), "
+            + "suggestion_status VARCHAR(32) NOT NULL DEFAULT 'none', "
+            + "created_at TIMESTAMP NOT NULL, "
+            + "updated_at TIMESTAMP NOT NULL)");
+    jdbc.execute(
+        "CREATE TABLE IF NOT EXISTS student_resource_events ("
+            + "id VARCHAR(36) PRIMARY KEY, "
+            + "lab_id VARCHAR(64) NOT NULL, "
+            + "student_id VARCHAR(64) NOT NULL, "
+            + "resource_type VARCHAR(32) NOT NULL, "
+            + "resource_id VARCHAR(64) NOT NULL, "
+            + "resource_title VARCHAR(255) NOT NULL, "
+            + "action VARCHAR(32) NOT NULL, "
             + "created_at TIMESTAMP NOT NULL)");
   }
 
@@ -470,20 +506,20 @@ public class GovernanceService {
     if (pendingTasks > 0) {
       score -= 8;
       checks.add(map(
-          "category", "前置进度核验",
+          "category", "阶段任务核验",
           "status", "warn",
           "title", "还有 " + pendingTasks + " 项关联任务正在推进中",
           "detail", "交稿时可在修改说明中注明哪些任务已完成、哪些计划在下一阶段补齐，方便导师快速拍板。",
           "suggestion", "在修改说明中同步标注当前未完成任务的预计节点。",
-          "source_label", "任务依赖进度"));
+          "source_label", "阶段任务进度"));
     } else {
       checks.add(map(
-          "category", "前置进度核验",
+          "category", "阶段任务核验",
           "status", "pass",
           "title", "当前阶段关联任务均已收口",
-          "detail", "所有关联任务已完成，无阻塞项。",
+          "detail", "所有关联任务已完成，无受阻项。",
           "suggestion", "",
-          "source_label", "任务依赖进度"));
+          "source_label", "阶段任务进度"));
     }
 
     score = Math.max(35, Math.min(100, score));
@@ -601,7 +637,7 @@ public class GovernanceService {
             "role_name", "研究方法",
             "severity", "high",
             "question", "请结合《" + title + "》说明如何设计多组对照与异常波动分析，并说明「" + pendingTaskTitle + "」的验证安排。",
-            "why_asked", "关联任务库显示仍有未完成前置任务，答辩评委通常会顺着最薄弱的实验环节追问。",
+            "why_asked", "关联任务库显示仍有未完成任务，答辩评委通常会顺着最薄弱的实验环节追问。",
             "defense_tip", peerTip,
             "suggested_task_title", "补齐" + ExperienceRanking.clip(pendingTaskTitle, 24) + "与对照分析",
             "suggested_task_desc", "针对盲审方法论质疑，补充对照指标、边界条件说明并留存可复现实验记录。"),
@@ -673,7 +709,49 @@ public class GovernanceService {
         "improvements", improvements);
   }
 
-  /** 导师端全组科研健康雷达与本周组会 3 分钟重点议程 */
+  /** 评估某位学生近期与 AI 助教的对话掌握度（struggling: 遇到困难未掌握 / needs_decision: 频繁提问基本掌握待拍板 / smooth: 掌握良好或无需频繁求助） */
+  public Map<String, Object> evaluateStudentAiDialogue(String studentId, String labId) {
+    Instant cutoff = Instant.now().minusSeconds(14L * 86400L);
+    var runs =
+        db.query(
+            "agent_runs",
+            "WHERE student_id=? AND lab_id=? AND requested_by=? ORDER BY created_at DESC",
+            studentId,
+            labId,
+            studentId);
+    var questions = new ArrayList<String>();
+    boolean strugglingSignal = false;
+    int totalRecent = 0;
+    for (var r : runs) {
+      try {
+        if (r.get("created_at") != null && instant(r.get("created_at")).isBefore(cutoff)) continue;
+      } catch (Exception ignored) {
+      }
+      String q = str(obj(r.get("input")), "question");
+      if (q == null || q.isBlank()) continue;
+      totalRecent++;
+      if (questions.size() < 6) questions.add(q.trim());
+      var res = obj(r.get("result"));
+      String outcome = str(res, "outcome");
+      if ("insufficient_evidence".equals(outcome) || "needs_input".equals(outcome)) {
+        strugglingSignal = true;
+      }
+      if (q.matches(".*(不会|卡住|报错|失败|不懂|受阻|困难|没思路|走不通|怎么弄|求助).*")) {
+        strugglingSignal = true;
+      }
+    }
+    String state =
+        strugglingSignal
+            ? "struggling"
+            : (totalRecent >= 2 ? "needs_decision" : "smooth");
+    return map(
+        "state", state,
+        "recent_question_count", totalRecent,
+        "recent_questions", questions,
+        "struggling", strugglingSignal);
+  }
+
+  /** 导师端全组科研健康雷达与本周学生进展（结合任务困难标记 + AI 助教对话掌握度评估） */
   public Map<String, Object> labRadar(String actor) {
     var mentorLabs =
         identity.memberships(actor).stream()
@@ -704,42 +782,49 @@ public class GovernanceService {
         if ("completed".equals(st)) completed++;
         else if ("blocked".equals(st)) blocked++;
         else if ("in_progress".equals(st)) inProgress++;
-        if ("submitted".equals(str(t, "review_status"))) awaitingReview++;
+        else if ("submitted".equals(st)) awaitingReview++;
       }
 
-      var theses = db.query("theses", "WHERE student_id=? AND lab_id=?", sid, labId);
-      int pendingThesisFeedback = 0;
-      for (var th : theses) {
-        var revs = db.query("thesis_revisions", "WHERE thesis_id=? ORDER BY revision_number DESC", th.get("id"));
-        if (!revs.isEmpty()) {
-          var fbs = db.query("thesis_feedback", "WHERE revision_id=?", revs.get(0).get("id"));
-          if (fbs.isEmpty()) pendingThesisFeedback++;
-        }
-      }
+      var dialogue = evaluateStudentAiDialogue(sid, labId);
+      String aiState = Objects.toString(dialogue.get("state"), "smooth");
+      int aiQuestionCount = ((Number) dialogue.getOrDefault("recent_question_count", 0)).intValue();
 
       var exps = db.query("experiments", "WHERE owner_id=? AND lab_id=? AND status='confirmed'", sid, labId);
       int confirmedExps = exps.size();
+      var theses = db.query("theses", "WHERE student_id=? AND lab_id=?", sid, labId);
 
       String health;
       String headline;
       int priority;
-      if (blocked > 0 || (tasks.size() > 0 && confirmedExps == 0 && completed == 0)) {
+      if (blocked > 0 || "struggling".equals(aiState)) {
         health = "red";
         redCount++;
         priority = 1;
-        headline = blocked > 0 ? "有 " + blocked + " 项任务因前置依赖受阻" : "尚无已确认实验记录，需尽快核对起步进度";
-      } else if (awaitingReview > 0 || pendingThesisFeedback > 0 || inProgress >= 3) {
+        if (blocked > 0 && "struggling".equals(aiState)) {
+          headline = "有 " + blocked + " 项任务标记困难，且向 AI 助教求助反映存在卡点";
+        } else if (blocked > 0) {
+          headline = "有 " + blocked + " 项任务标记遇到困难，需导师指导疏通";
+        } else {
+          headline = "近期与 AI 助教对话显示关键概念/步骤遇到困难，建议当面疏通";
+        }
+      } else if ("needs_decision".equals(aiState) || awaitingReview > 0) {
         health = "amber";
         amberCount++;
         priority = 2;
-        if (pendingThesisFeedback > 0) headline = "有新提交的论文稿件等待导师审阅";
-        else if (awaitingReview > 0) headline = "有 " + awaitingReview + " 项任务已提交等待验收";
-        else headline = inProgress + " 项任务并行推进中，建议组会确认优先级";
+        if ("needs_decision".equals(aiState) && awaitingReview > 0) {
+          headline = "已提交 " + awaitingReview + " 项任务待验收，近期向 AI 助教咨询 " + aiQuestionCount + " 次（掌握尚可，待导师拍板）";
+        } else if ("needs_decision".equals(aiState)) {
+          headline = "近期向 AI 助教提问 " + aiQuestionCount + " 次，整体掌握尚可，待导师确认下一步方向";
+        } else {
+          headline = "有 " + awaitingReview + " 项任务已提交，待导师审阅拍板";
+        }
       } else {
         health = "green";
         greenCount++;
         priority = 3;
-        headline = "节奏平稳，已完成 " + completed + " 项任务、确认 " + confirmedExps + " 条实验";
+        headline = "节奏平稳，已完成 " + completed + " 项任务"
+            + (inProgress > 0 ? "、推进中 " + inProgress + " 项" : "")
+            + (aiQuestionCount > 0 ? "，AI 助教评估掌握良好" : "");
       }
 
       studentCards.add(map(
@@ -751,17 +836,20 @@ public class GovernanceService {
           "headline", headline,
           "in_progress", inProgress,
           "blocked", blocked,
+          "awaiting_review", awaitingReview,
           "completed", completed,
+          "ai_question_count", aiQuestionCount,
+          "ai_dialogue_state", aiState,
           "confirmed_experiments", confirmedExps,
           "thesis_count", theses.size()));
     }
 
     studentCards.sort(Comparator.comparingInt(c -> ((Number) c.get("priority")).intValue()));
-    for (var card : studentCards.stream().limit(3).toList()) {
+    for (var card : studentCards) {
       String action = switch (Objects.toString(card.get("health"), "green")) {
-        case "red" -> "组会优先疏通卡点并明确前置依赖";
-        case "amber" -> "组会确认验收结果或下周重点";
-        default -> "简要同步成果，鼓励保持当前节奏";
+        case "red" -> "点击查看当周任务并协助疏通困难卡点";
+        case "amber" -> "点击查看当周任务并确认推进方案";
+        default -> "推进平稳，可点击查看任务详情并给予鼓励或建议";
       };
       agenda.add(map(
           "student_id", card.get("student_id"),
@@ -883,6 +971,49 @@ public class GovernanceService {
     }
 
     int rate = totalCarryover == 0 ? 100 : (int) Math.round(totalCarryoverDone * 100.0 / totalCarryover);
+    var conciseParts = new ArrayList<String>();
+    int aiActiveStudents = 0;
+    var stuckNames = new ArrayList<String>();
+    for (var ms : mentorships) {
+      String sid = str(ms, "student_id");
+      String labId = str(ms, "lab_id");
+      if (db.get("users", sid) == null) continue;
+      var dlg = evaluateStudentAiDialogue(sid, labId);
+      int qCnt = ((Number) dlg.getOrDefault("recent_question_count", 0)).intValue();
+      if (qCnt > 0) aiActiveStudents++;
+      if ("struggling".equals(dlg.get("state"))) stuckNames.add(userDisplayName(sid));
+    }
+    conciseParts.add(
+        "本周课题组共 "
+            + studentBriefs.size()
+            + " 位同学推进科研工作，累计完成任务 "
+            + totalCompletedAll
+            + " 项（整体推进闭环率 "
+            + rate
+            + "%）。");
+    for (var sbItem : studentBriefs) {
+      conciseParts.add(
+          sbItem.get("student_name")
+              + "："
+              + sbItem.get("this_week_summary")
+              + (Boolean.TRUE.equals(sbItem.get("has_blocker"))
+                  ? "（" + sbItem.get("blocker_summary") + "）"
+                  : ""));
+    }
+    if (aiActiveStudents > 0) {
+      conciseParts.add(
+          "AI 助教协同方面，本周共有 "
+              + aiActiveStudents
+              + " 位同学向 AI 助教发起专题研讨"
+              + (stuckNames.isEmpty()
+                  ? "，整体理解与吸收较为顺畅。"
+                  : "，其中 " + String.join("、", stuckNames) + " 在关键环节仍有疑问，建议组会重点疏通。"));
+    } else if (totalBlockersAll > 0) {
+      conciseParts.add("目前仍有 " + totalBlockersAll + " 项任务标记遇到困难，建议导师优先针对性指导。");
+    } else {
+      conciseParts.add("全组整体节奏平稳，无明显阻塞风险。");
+    }
+    String conciseBrief = String.join(" ", conciseParts);
     return map(
         "generated_at", now(),
         "mentor_name", userDisplayName(actor),
@@ -892,12 +1023,59 @@ public class GovernanceService {
             "completed_tasks", totalCompletedAll,
             "blocker_count", totalBlockersAll),
         "students", studentBriefs,
+        "concise_brief", conciseBrief,
         "markdown_brief", md.toString().trim());
   }
 
   // =========================================================================
-  // 导师专属：实验室考勤/迟到标记与统计分析（仅导师可记，学生可见个人记录）
+  // 导师专属：实验室考勤/迟到标记与统计分析（默认正常到勤、支持撤销误标、昨日播报、按学历年级与时间范围统计）
   // =========================================================================
+
+  public static String normalizeDegreeCode(String raw) {
+    if (raw == null) return "";
+    String v = raw.trim().toLowerCase(Locale.ROOT);
+    if (Set.of("undergraduate", "bachelor", "本科", "本科生").contains(v)) return "undergraduate";
+    if (Set.of("master", "graduate", "postgraduate", "硕士", "硕士生", "研究生").contains(v)) return "master";
+    return "";
+  }
+
+  public static String degreeDisplayLabel(String code) {
+    return switch (normalizeDegreeCode(code)) {
+      case "undergraduate" -> "本科生";
+      case "master" -> "研究生";
+      default -> "未设置学历";
+    };
+  }
+
+  public static Integer normalizeEnrollmentYear(Object raw) {
+    if (raw == null) return null;
+    String s = raw.toString().trim().replace("级", "").trim();
+    if (s.isEmpty()) return null;
+    try {
+      int n = Integer.parseInt(s);
+      if (n >= 0 && n <= 99) n += 2000;
+      if (n >= 1990 && n <= 2100) return n;
+    } catch (NumberFormatException ignored) {
+    }
+    return null;
+  }
+
+  public static String gradeDisplayLabel(Integer year) {
+    if (year == null) return "未设置年级";
+    String ys = String.valueOf(year);
+    return (ys.length() == 4 ? ys.substring(2) : ys) + "级";
+  }
+
+  private Map<String, Object> studentProfileMeta(String studentId) {
+    var d = details.get("student:" + studentId);
+    String deg = normalizeDegreeCode(str(d, "degree"));
+    Integer yr = normalizeEnrollmentYear(d.get("enrollment_year"));
+    return map(
+        "degree", deg,
+        "degree_label", degreeDisplayLabel(deg),
+        "enrollment_year", yr,
+        "grade_label", gradeDisplayLabel(yr));
+  }
 
   public Map<String, Object> markTardiness(String actor, Map<String, Object> body) {
     var mentorLabs =
@@ -920,8 +1098,29 @@ public class GovernanceService {
     if (occurredAt.isEmpty()) {
       occurredAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
+    String dayPrefix = occurredAt.length() >= 10 ? occurredAt.substring(0, 10) : LocalDate.now().toString();
     String note = Objects.toString(body.get("note"), "").trim();
     if (note.isEmpty()) note = "实验室巡查标记迟到";
+
+    // 同一学生同一天已标记过则幂等返回，不重复累加当天记录
+    var existingToday =
+        jdbc.queryForList(
+            "SELECT * FROM lab_tardiness WHERE mentor_id=? AND student_id=? AND occurred_at LIKE ? ORDER BY created_at DESC",
+            actor,
+            studentId,
+            dayPrefix + "%");
+    if (!existingToday.isEmpty()) {
+      var ex = existingToday.get(0);
+      return map(
+          "id", ex.get("id"),
+          "lab_id", ex.get("lab_id"),
+          "student_id", studentId,
+          "student_name", userDisplayName(studentId),
+          "mentor_name", userDisplayName(actor),
+          "occurred_at", Objects.toString(ex.get("occurred_at"), occurredAt),
+          "note", Objects.toString(ex.get("note"), note),
+          "created_at", ex.get("created_at").toString());
+    }
 
     String id = uid();
     Timestamp ts = Timestamp.from(Instant.now());
@@ -941,36 +1140,109 @@ public class GovernanceService {
         "created_at", ts.toString());
   }
 
+  public Map<String, Object> cancelTardiness(String actor, String tardinessId) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_tardiness WHERE id=?", tardinessId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该迟到记录");
+    var r = rows.get(0);
+    String sid = Objects.toString(r.get("student_id"), "");
+    String labId = Objects.toString(r.get("lab_id"), "");
+    require(access.member(actor, labId, "mentor"), 403, "FORBIDDEN", "只有导师可以取消迟到标记");
+    access.student(actor, sid, labId, true);
+    jdbc.update("DELETE FROM lab_tardiness WHERE id=?", tardinessId);
+    return map("cancelled", true, "id", tardinessId, "student_id", sid);
+  }
+
+  public Map<String, Object> cancelTodayTardiness(String actor, String studentId, String dateOpt) {
+    var msRows =
+        db.query("mentorships", "WHERE mentor_id=? AND student_id=? AND active=true", actor, studentId);
+    require(!msRows.isEmpty(), 403, "FORBIDDEN", "只能操作自己指导的学生");
+    String targetDate =
+        (dateOpt == null || dateOpt.isBlank()) ? LocalDate.now().toString() : dateOpt.trim().substring(0, Math.min(10, dateOpt.trim().length()));
+    int deleted =
+        jdbc.update(
+            "DELETE FROM lab_tardiness WHERE mentor_id=? AND student_id=? AND occurred_at LIKE ?",
+            actor,
+            studentId,
+            targetDate + "%");
+    return map("cancelled", deleted > 0, "deleted_count", deleted, "student_id", studentId, "date", targetDate);
+  }
+
   public Map<String, Object> listTardiness(String actor, String requestedStudentId) {
+    return listTardiness(actor, requestedStudentId, null, null, null, null);
+  }
+
+  public Map<String, Object> listTardiness(
+      String actor,
+      String requestedStudentId,
+      String degreeFilter,
+      String yearFilter,
+      String startDate,
+      String endDate) {
     var memberships =
         identity.memberships(actor).stream()
             .filter(m -> !Boolean.FALSE.equals(m.get("active")))
             .toList();
     boolean isMentor = memberships.stream().anyMatch(m -> eq(m.get("role"), "mentor"));
+    String todayStr = LocalDate.now().toString();
+    String yesterdayStr = LocalDate.now().minusDays(1).toString();
+    String normDegree = (degreeFilter == null || "all".equalsIgnoreCase(degreeFilter)) ? "" : normalizeDegreeCode(degreeFilter);
+    Integer normYear = (yearFilter == null || "all".equalsIgnoreCase(yearFilter)) ? null : normalizeEnrollmentYear(yearFilter);
+
+    List<String> allMentoredIds = List.of();
+    List<Map<String, Object>> allMentorRows = List.of();
     List<Map<String, Object>> rows;
+
     if (isMentor) {
-      var mentoredIds =
-          db.query("mentorships", "WHERE mentor_id=? AND active=true", actor).stream()
+      allMentoredIds =
+          db.query("mentorships", "WHERE mentor_id=? AND active=true ORDER BY id", actor).stream()
               .map(m -> str(m, "student_id"))
               .filter(Objects::nonNull)
               .distinct()
               .toList();
-      if (mentoredIds.isEmpty()) {
-        return map("is_mentor", true, "total_count", 0, "by_student", List.of(), "items", List.of());
+      if (allMentoredIds.isEmpty()) {
+        return map(
+            "is_mentor", true,
+            "total_students", 0,
+            "yesterday_tardy_count", 0,
+            "yesterday_banner", "昨天共有 0 位同学迟到，请继续保持",
+            "available_years", List.of(2022, 2023, 2024, 2025, 2026),
+            "roster", List.of(),
+            "cohort_charts", List.of(),
+            "total_count", 0,
+            "by_student", List.of(),
+            "items", List.of());
       }
       if (requestedStudentId != null && !requestedStudentId.isBlank()) {
-        require(mentoredIds.contains(requestedStudentId), 403, "FORBIDDEN", "无权查看该学生考勤记录");
-        rows =
-            jdbc.queryForList(
-                "SELECT * FROM lab_tardiness WHERE mentor_id=? AND student_id=? ORDER BY occurred_at DESC, created_at DESC",
-                actor,
-                requestedStudentId);
-      } else {
-        rows =
-            jdbc.queryForList(
-                "SELECT * FROM lab_tardiness WHERE mentor_id=? ORDER BY occurred_at DESC, created_at DESC",
-                actor);
+        require(allMentoredIds.contains(requestedStudentId), 403, "FORBIDDEN", "无权查看该学生考勤记录");
       }
+      allMentorRows =
+          jdbc.queryForList(
+              "SELECT * FROM lab_tardiness WHERE mentor_id=? ORDER BY occurred_at DESC, created_at DESC",
+              actor);
+      final List<String> mentoredSnapshot = allMentoredIds;
+      rows =
+          allMentorRows.stream()
+              .filter(
+                  r -> {
+                    String sid = Objects.toString(r.get("student_id"), "");
+                    if (!mentoredSnapshot.contains(sid)) return false;
+                    if (requestedStudentId != null && !requestedStudentId.isBlank() && !requestedStudentId.equals(sid)) {
+                      return false;
+                    }
+                    var meta = studentProfileMeta(sid);
+                    if (!normDegree.isEmpty() && !normDegree.equals(meta.get("degree"))) return false;
+                    if (normYear != null && !normYear.equals(meta.get("enrollment_year"))) return false;
+                    String occ = Objects.toString(r.get("occurred_at"), "");
+                    String day = occ.length() >= 10 ? occ.substring(0, 10) : "";
+                    if (startDate != null && !startDate.isBlank() && !day.isEmpty() && day.compareTo(startDate.trim()) < 0) {
+                      return false;
+                    }
+                    if (endDate != null && !endDate.isBlank() && !day.isEmpty() && day.compareTo(endDate.trim()) > 0) {
+                      return false;
+                    }
+                    return true;
+                  })
+              .toList();
     } else {
       if (requestedStudentId != null
           && !requestedStudentId.isBlank()
@@ -1012,8 +1284,95 @@ public class GovernanceService {
     }
     byStudent.sort((a, b) -> Integer.compare(((Number) b.get("count")).intValue(), ((Number) a.get("count")).intValue()));
 
+    if (!isMentor) {
+      return map(
+          "is_mentor", false,
+          "total_count", items.size(),
+          "by_student", byStudent,
+          "items", items);
+    }
+
+    // 计算全组昨日迟到人数与提示语（默认无迟到按0人计）
+    var yesterdayStudents = new HashSet<String>();
+    var todayRecordByStudent = new HashMap<String, Map<String, Object>>();
+    for (var r : allMentorRows) {
+      String sid = Objects.toString(r.get("student_id"), "");
+      if (!allMentoredIds.contains(sid)) continue;
+      String occ = Objects.toString(r.get("occurred_at"), "");
+      if (occ.startsWith(yesterdayStr)) yesterdayStudents.add(sid);
+      if (occ.startsWith(todayStr)) todayRecordByStudent.putIfAbsent(sid, r);
+    }
+    int totalStudents = allMentoredIds.size();
+    int yesterdayCount = yesterdayStudents.size();
+    boolean strictNeeded = totalStudents > 0 && (yesterdayCount * 2 >= totalStudents);
+    String yesterdayBanner =
+        "昨天共有 " + yesterdayCount + " 位同学迟到，" + (strictNeeded ? "请加强监管" : "请继续保持");
+
+    // 构造逐行考勤名单（默认正常到勤）与按同级分组柱状图数据
+    var yearSet = new TreeSet<Integer>(List.of(2022, 2023, 2024, 2025, 2026));
+    var roster = new ArrayList<Map<String, Object>>();
+    var cohortGroups = new LinkedHashMap<String, List<Map<String, Object>>>();
+    var cohortLabels = new LinkedHashMap<String, String>();
+
+    for (String sid : allMentoredIds) {
+      if (db.get("users", sid) == null) continue;
+      var meta = studentProfileMeta(sid);
+      Integer yr = (Integer) meta.get("enrollment_year");
+      if (yr != null) yearSet.add(yr);
+      String deg = Objects.toString(meta.get("degree"), "");
+      String degLabel = Objects.toString(meta.get("degree_label"), "未设置学历");
+      String gradeLabel = Objects.toString(meta.get("grade_label"), "未设置年级");
+
+      if (requestedStudentId != null && !requestedStudentId.isBlank() && !requestedStudentId.equals(sid)) continue;
+      if (!normDegree.isEmpty() && !normDegree.equals(deg)) continue;
+      if (normYear != null && !normYear.equals(yr)) continue;
+
+      var todayRec = todayRecordByStudent.get(sid);
+      int rangeCount = countByStudent.getOrDefault(sid, 0);
+      roster.add(map(
+          "student_id", sid,
+          "student_name", userDisplayName(sid),
+          "degree", deg,
+          "degree_label", degLabel,
+          "enrollment_year", yr,
+          "grade_label", gradeLabel,
+          "today_tardy", todayRec != null,
+          "today_record_id", todayRec == null ? null : todayRec.get("id"),
+          "today_occurred_at", todayRec == null ? null : todayRec.get("occurred_at"),
+          "total_tardy_count", rangeCount,
+          "latest_at", latestByStudent.getOrDefault(sid, "")));
+
+      String cohortKey = (yr == null ? "unset" : yr.toString()) + ":" + (deg.isEmpty() ? "unset" : deg);
+      String cohortLabel =
+          (yr == null && deg.isEmpty())
+              ? "未设置年级与学历"
+              : (gradeLabel + (deg.isEmpty() ? "" : degLabel));
+      cohortLabels.putIfAbsent(cohortKey, cohortLabel);
+      cohortGroups
+          .computeIfAbsent(cohortKey, k -> new ArrayList<>())
+          .add(map(
+              "student_id", sid,
+              "student_name", userDisplayName(sid),
+              "tardy_count", rangeCount));
+    }
+
+    var cohortCharts = new ArrayList<Map<String, Object>>();
+    for (var entry : cohortGroups.entrySet()) {
+      cohortCharts.add(map(
+          "cohort_key", entry.getKey(),
+          "cohort_label", cohortLabels.get(entry.getKey()),
+          "bars", entry.getValue()));
+    }
+
     return map(
-        "is_mentor", isMentor,
+        "is_mentor", true,
+        "total_students", totalStudents,
+        "yesterday_tardy_count", yesterdayCount,
+        "yesterday_need_supervision", strictNeeded,
+        "yesterday_banner", yesterdayBanner,
+        "available_years", new ArrayList<>(yearSet),
+        "roster", roster,
+        "cohort_charts", cohortCharts,
         "total_count", items.size(),
         "by_student", byStudent,
         "items", items);
@@ -1279,5 +1638,414 @@ public class GovernanceService {
         "mentor_reply", reply,
         "replied_by_name", userDisplayName(actor),
         "replied_at", ts.toString());
+  }
+
+  public Map<String, Object> getWordReport(String actor, String reportId) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_word_reports WHERE id=?", reportId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该周报记录");
+    var r = rows.get(0);
+    String sid = Objects.toString(r.get("student_id"), "");
+    String labId = Objects.toString(r.get("lab_id"), "");
+    if (!eq(actor, sid)) {
+      access.student(actor, sid, labId, true);
+    }
+    return map(
+        "id", r.get("id"),
+        "lab_id", labId,
+        "student_id", sid,
+        "student_name", userDisplayName(sid),
+        "week_label", Objects.toString(r.get("week_label"), ""),
+        "file_name", r.get("file_name"),
+        "extracted_summary", Objects.toString(r.get("extracted_summary"), ""),
+        "extracted_done", Objects.toString(r.get("extracted_done"), ""),
+        "extracted_issues", Objects.toString(r.get("extracted_issues"), ""),
+        "extracted_next", Objects.toString(r.get("extracted_next"), ""),
+        "status", Objects.toString(r.get("status"), "submitted"),
+        "mentor_reply", Objects.toString(r.get("mentor_reply"), ""),
+        "replied_by_name", r.get("replied_by") == null ? "" : userDisplayName(r.get("replied_by").toString()),
+        "replied_at", r.get("replied_at") == null ? "" : r.get("replied_at").toString(),
+        "created_at", r.get("created_at").toString());
+  }
+
+  // =========================================================================
+  // 学生个人学籍设置（本科生/研究生 + xx级）与绑定导师/实验室详情
+  // =========================================================================
+
+  public Map<String, Object> getMyProfile(String actor) {
+    var user = access.found(db.get("users", actor));
+    var meta = studentProfileMeta(actor);
+    var ms = db.query("mentorships", "WHERE student_id=? AND active=true", actor);
+    String labId = "";
+    String labName = "";
+    String mentorId = "";
+    String mentorName = "";
+    if (!ms.isEmpty()) {
+      labId = Objects.toString(ms.get(0).get("lab_id"), "");
+      mentorId = Objects.toString(ms.get(0).get("mentor_id"), "");
+      mentorName = userDisplayName(mentorId);
+      var lab = db.get("labs", labId);
+      if (lab != null) labName = Objects.toString(lab.get("name"), "");
+    } else {
+      var mems = identity.memberships(actor);
+      if (!mems.isEmpty()) {
+        labId = Objects.toString(mems.get(0).get("lab_id"), "");
+        var lab = db.get("labs", labId);
+        if (lab != null) labName = Objects.toString(lab.get("name"), "");
+      }
+    }
+    return map(
+        "user_id", actor,
+        "username", user.get("username"),
+        "display_name", user.get("display_name"),
+        "account_role", user.get("account_role"),
+        "degree", meta.get("degree"),
+        "degree_label", meta.get("degree_label"),
+        "enrollment_year", meta.get("enrollment_year"),
+        "grade_label", meta.get("grade_label"),
+        "lab_id", labId,
+        "lab_name", labName,
+        "mentor_id", mentorId,
+        "mentor_name", mentorName);
+  }
+
+  public Map<String, Object> updateMyProfile(String actor, Map<String, Object> body) {
+    access.found(db.get("users", actor));
+    String deg = normalizeDegreeCode(str(body, "degree"));
+    require(!deg.isEmpty(), 422, "VALIDATION_ERROR", "请选择本科生或研究生");
+    Integer yr = normalizeEnrollmentYear(body.get("enrollment_year") != null ? body.get("enrollment_year") : body.get("grade"));
+    require(yr != null, 422, "VALIDATION_ERROR", "请选择有效的入学年级（如 2023 或 25级）");
+    details.put("student:" + actor, map("degree", deg, "enrollment_year", yr));
+    return getMyProfile(actor);
+  }
+
+  // =========================================================================
+  // 新版科研进度卡片流（学生自定阶段卡片 + 状态自动流转 + 导师建议与强制采纳锁）
+  // =========================================================================
+
+  private String resolveLabForStudent(String actor, String studentId, boolean mentorAction) {
+    if (eq(actor, studentId) && !mentorAction) {
+      var ms = db.query("mentorships", "WHERE student_id=? AND active=true", studentId);
+      if (!ms.isEmpty()) return str(ms.get(0), "lab_id");
+      var mems = identity.memberships(studentId);
+      require(!mems.isEmpty(), 403, "FORBIDDEN", "请先加入实验室");
+      return str(mems.get(0), "lab_id");
+    }
+    return access.lab(actor, studentId, true);
+  }
+
+  private void ensureNoUnadoptedSuggestionLock(String studentId, String editingCardId) {
+    var pending =
+        jdbc.queryForList(
+            "SELECT id, title FROM research_plan_cards WHERE student_id=? AND suggestion_status='pending'",
+            studentId);
+    for (var p : pending) {
+      String pid = Objects.toString(p.get("id"), "");
+      if (editingCardId == null || !pid.equals(editingCardId)) {
+        throw new cn.yanji.core.AppError(
+            409,
+            "SUGGESTION_NOT_ADOPTED",
+            "阶段「" + Objects.toString(p.get("title"), "") + "」有未采纳的导师建议，请先点击「采纳」后再操作其他卡片");
+      }
+    }
+  }
+
+  private Map<String, Object> formatProgressCard(Map<String, Object> r) {
+    String status = Objects.toString(r.get("status"), "not_started");
+    String statusLabel = switch (status) {
+      case "in_progress" -> "正在推进";
+      case "completed" -> "已完成";
+      default -> "未开始";
+    };
+    String suggestion = Objects.toString(r.get("mentor_suggestion"), "");
+    String sugStatus = Objects.toString(r.get("suggestion_status"), "none");
+    return map(
+        "id", r.get("id"),
+        "lab_id", r.get("lab_id"),
+        "student_id", r.get("student_id"),
+        "student_name", userDisplayName(Objects.toString(r.get("student_id"), "")),
+        "sort_order", ((Number) r.get("sort_order")).intValue(),
+        "title", Objects.toString(r.get("title"), ""),
+        "description", Objects.toString(r.get("description"), ""),
+        "status", status,
+        "status_label", statusLabel,
+        "mentor_suggestion", suggestion,
+        "mentor_id", r.get("mentor_id"),
+        "mentor_name", r.get("mentor_id") == null ? "" : userDisplayName(r.get("mentor_id").toString()),
+        "suggestion_status", sugStatus,
+        "created_at", r.get("created_at").toString(),
+        "updated_at", r.get("updated_at").toString());
+  }
+
+  public Map<String, Object> listProgressCards(String actor, String requestedStudentId) {
+    String sid = (requestedStudentId == null || requestedStudentId.isBlank()) ? actor : requestedStudentId.trim();
+    if (!eq(actor, sid)) {
+      access.lab(actor, sid, true);
+    }
+    var rows =
+        jdbc.queryForList(
+            "SELECT * FROM research_plan_cards WHERE student_id=? ORDER BY sort_order ASC, created_at ASC",
+            sid);
+    // 若该学生首次使用新版科研进度且旧 stages 表有历史阶段，自动平滑迁移初始化，避免空白
+    if (rows.isEmpty()) {
+      var legacyStages = db.query("stages", "WHERE student_id=? ORDER BY created_at ASC", sid);
+      if (!legacyStages.isEmpty()) {
+        int idx = 0;
+        boolean hasActive = false;
+        for (var st : legacyStages) {
+          String legStatus = str(st, "status");
+          String mapped;
+          if ("accepted".equals(legStatus)) mapped = "completed";
+          else if (!hasActive) {
+            mapped = "in_progress";
+            hasActive = true;
+          } else {
+            mapped = "not_started";
+          }
+          Timestamp ts = Timestamp.from(Instant.now());
+          jdbc.update(
+              "INSERT INTO research_plan_cards (id, lab_id, student_id, sort_order, title, description, status, suggestion_status, created_at, updated_at) "
+                  + "VALUES (?, ?, ?, ?, ?, ?, ?, 'none', ?, ?)",
+              uid(),
+              st.get("lab_id"),
+              sid,
+              idx++,
+              Objects.toString(st.get("title"), "科研阶段 " + idx),
+              Objects.toString(st.get("goal"), ""),
+              mapped,
+              ts,
+              ts);
+        }
+        rows =
+            jdbc.queryForList(
+                "SELECT * FROM research_plan_cards WHERE student_id=? ORDER BY sort_order ASC, created_at ASC",
+                sid);
+      }
+    }
+    var items = rows.stream().map(this::formatProgressCard).toList();
+    boolean hasPendingSuggestion =
+        items.stream().anyMatch(c -> "pending".equals(c.get("suggestion_status")));
+    return map(
+        "student_id", sid,
+        "student_name", userDisplayName(sid),
+        "locked_by_suggestion", hasPendingSuggestion,
+        "items", items);
+  }
+
+  public Map<String, Object> createProgressCard(String actor, Map<String, Object> body) {
+    String sid = str(body, "student_id");
+    if (sid == null || sid.isBlank()) sid = actor;
+    require(eq(actor, sid), 403, "FORBIDDEN", "科研计划阶段由学生本人创建");
+    String labId = resolveLabForStudent(actor, sid, false);
+    ensureNoUnadoptedSuggestionLock(sid, null);
+
+    String title = Objects.toString(body.get("title"), "").trim();
+    require(!title.isEmpty() && title.length() <= 200, 422, "VALIDATION_ERROR", "请填写阶段标题（最多200字）");
+    String description = Objects.toString(body.get("description"), "").trim();
+
+    var existing =
+        jdbc.queryForList(
+            "SELECT * FROM research_plan_cards WHERE student_id=? ORDER BY sort_order ASC, created_at ASC",
+            sid);
+    int nextOrder =
+        existing.isEmpty()
+            ? 0
+            : (((Number) existing.get(existing.size() - 1).get("sort_order")).intValue() + 1);
+    // 第一个卡片创建后默认是正在推进，后续默认是未开始
+    String defaultStatus = existing.isEmpty() ? "in_progress" : "not_started";
+    String reqStatus = Objects.toString(body.get("status"), defaultStatus).trim();
+    if (!Set.of("not_started", "in_progress", "completed").contains(reqStatus)) {
+      reqStatus = defaultStatus;
+    }
+
+    String id = uid();
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "INSERT INTO research_plan_cards (id, lab_id, student_id, sort_order, title, description, status, suggestion_status, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, 'none', ?, ?)",
+        id,
+        labId,
+        sid,
+        nextOrder,
+        title,
+        description,
+        reqStatus,
+        ts,
+        ts);
+    return listProgressCards(actor, sid);
+  }
+
+  public Map<String, Object> updateProgressCard(String actor, String cardId, Map<String, Object> body) {
+    var rows = jdbc.queryForList("SELECT * FROM research_plan_cards WHERE id=?", cardId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "阶段卡片不存在");
+    var card = rows.get(0);
+    String sid = Objects.toString(card.get("student_id"), "");
+    require(eq(actor, sid), 403, "FORBIDDEN", "只有学生本人可以编辑科研进度卡片");
+    ensureNoUnadoptedSuggestionLock(sid, cardId);
+
+    String title =
+        body.containsKey("title")
+            ? Objects.toString(body.get("title"), "").trim()
+            : Objects.toString(card.get("title"), "");
+    require(!title.isEmpty() && title.length() <= 200, 422, "VALIDATION_ERROR", "阶段标题不能为空");
+    String description =
+        body.containsKey("description")
+            ? Objects.toString(body.get("description"), "").trim()
+            : Objects.toString(card.get("description"), "");
+    String oldStatus = Objects.toString(card.get("status"), "not_started");
+    String newStatus =
+        body.containsKey("status")
+            ? Objects.toString(body.get("status"), oldStatus).trim()
+            : oldStatus;
+    require(
+        Set.of("not_started", "in_progress", "completed").contains(newStatus),
+        422,
+        "VALIDATION_ERROR",
+        "状态必须是 not_started、in_progress 或 completed");
+
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "UPDATE research_plan_cards SET title=?, description=?, status=?, updated_at=? WHERE id=?",
+        title,
+        description,
+        newStatus,
+        ts,
+        cardId);
+
+    // 当该卡片被调成已完成时，紧接的下一张未开始卡片自动变为正在推进
+    if (!"completed".equals(oldStatus) && "completed".equals(newStatus)) {
+      var allCards =
+          jdbc.queryForList(
+              "SELECT * FROM research_plan_cards WHERE student_id=? ORDER BY sort_order ASC, created_at ASC",
+              sid);
+      boolean foundCurrent = false;
+      for (var c : allCards) {
+        if (cardId.equals(Objects.toString(c.get("id"), ""))) {
+          foundCurrent = true;
+          continue;
+        }
+        if (foundCurrent) {
+          if ("not_started".equals(Objects.toString(c.get("status"), ""))) {
+            jdbc.update(
+                "UPDATE research_plan_cards SET status='in_progress', updated_at=? WHERE id=?",
+                ts,
+                c.get("id"));
+          }
+          break;
+        }
+      }
+    }
+    return listProgressCards(actor, sid);
+  }
+
+  public Map<String, Object> deleteProgressCard(String actor, String cardId) {
+    var rows = jdbc.queryForList("SELECT * FROM research_plan_cards WHERE id=?", cardId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "阶段卡片不存在");
+    var card = rows.get(0);
+    String sid = Objects.toString(card.get("student_id"), "");
+    require(eq(actor, sid), 403, "FORBIDDEN", "只有学生本人可以删除科研进度卡片");
+    ensureNoUnadoptedSuggestionLock(sid, cardId);
+    jdbc.update("DELETE FROM research_plan_cards WHERE id=?", cardId);
+    return listProgressCards(actor, sid);
+  }
+
+  public Map<String, Object> suggestProgressCard(String actor, String cardId, Map<String, Object> body) {
+    var rows = jdbc.queryForList("SELECT * FROM research_plan_cards WHERE id=?", cardId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "阶段卡片不存在");
+    var card = rows.get(0);
+    String sid = Objects.toString(card.get("student_id"), "");
+    String labId = Objects.toString(card.get("lab_id"), "");
+    require(access.member(actor, labId, "mentor"), 403, "FORBIDDEN", "只有导师可以填写科研进度建议");
+    access.student(actor, sid, labId, true);
+
+    String suggestion = Objects.toString(body.get("suggestion"), "").trim();
+    require(!suggestion.isEmpty() && suggestion.length() <= 2000, 422, "VALIDATION_ERROR", "请填写具体的导师建议");
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "UPDATE research_plan_cards SET mentor_suggestion=?, mentor_id=?, suggestion_status='pending', updated_at=? WHERE id=?",
+        suggestion,
+        actor,
+        ts,
+        cardId);
+    return listProgressCards(actor, sid);
+  }
+
+  public Map<String, Object> adoptProgressCard(String actor, String cardId) {
+    var rows = jdbc.queryForList("SELECT * FROM research_plan_cards WHERE id=?", cardId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "阶段卡片不存在");
+    var card = rows.get(0);
+    String sid = Objects.toString(card.get("student_id"), "");
+    require(eq(actor, sid), 403, "FORBIDDEN", "只有学生本人可以采纳导师建议");
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "UPDATE research_plan_cards SET suggestion_status='adopted', updated_at=? WHERE id=?",
+        ts,
+        cardId);
+    return listProgressCards(actor, sid);
+  }
+
+  /** 获取用于注入 AI 助教提示词的「正在推进 + 已完成」科研进度摘要 */
+  public List<Map<String, Object>> activeAndCompletedProgressCards(String studentId) {
+    var full = listProgressCards(studentId, studentId);
+    return list(full.get("items")).stream()
+        .map(cn.yanji.core.Data::obj)
+        .filter(c -> Set.of("in_progress", "completed").contains(Objects.toString(c.get("status"), "")))
+        .toList();
+  }
+
+  // =========================================================================
+  // 学生阅读 / 下载实验室论文与经验埋点（供导师端 Agent 查询学生资料使用情况）
+  // =========================================================================
+
+  public void logResourceEventQuietly(
+      String actor, String labId, String resourceType, String resourceId, String title, String action) {
+    try {
+      if (actor == null || actor.isBlank()) return;
+      var u = db.get("users", actor);
+      if (u == null || !"student".equals(str(u, "account_role"))) return;
+      logResourceEvent(actor, labId, resourceType, resourceId, title, action);
+    } catch (Exception ignored) {
+    }
+  }
+
+  public Map<String, Object> logResourceEvent(
+      String actor, String labId, String resourceType, String resourceId, String title, String action) {
+    String resolvedLab = (labId == null || labId.isBlank()) ? resolveLabForStudent(actor, actor, false) : labId;
+    String id = uid();
+    Timestamp ts = Timestamp.from(Instant.now());
+    jdbc.update(
+        "INSERT INTO student_resource_events (id, lab_id, student_id, resource_type, resource_id, resource_title, action, created_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        id,
+        resolvedLab,
+        actor,
+        Objects.toString(resourceType, "paper"),
+        Objects.toString(resourceId, ""),
+        ExperienceRanking.clip(Objects.toString(title, "实验室资料"), 240),
+        Objects.toString(action, "view"),
+        ts);
+    return map("id", id, "recorded", true);
+  }
+
+  public List<Map<String, Object>> listStudentResourceEvents(String studentId, int days) {
+    Timestamp cutoff = Timestamp.from(Instant.now().minusSeconds(Math.max(1, days) * 86400L));
+    var rows =
+        jdbc.queryForList(
+            "SELECT * FROM student_resource_events WHERE student_id=? AND created_at >= ? ORDER BY created_at DESC",
+            studentId,
+            cutoff);
+    var seen = new LinkedHashSet<String>();
+    var out = new ArrayList<Map<String, Object>>();
+    for (var r : rows) {
+      String key = r.get("resource_type") + ":" + r.get("resource_id");
+      if (!seen.add(key)) continue;
+      out.add(map(
+          "resource_type", r.get("resource_type"),
+          "resource_id", r.get("resource_id"),
+          "resource_title", r.get("resource_title"),
+          "action", r.get("action"),
+          "created_at", r.get("created_at").toString()));
+      if (out.size() >= 15) break;
+    }
+    return out;
   }
 }

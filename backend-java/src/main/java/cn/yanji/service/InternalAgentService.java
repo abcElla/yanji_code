@@ -19,6 +19,8 @@ public class InternalAgentService {
   final FileSourceService files;
   final RetrievalService retrieval;
   final ResearchExperienceService experiences;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  GovernanceService governance;
 
   public InternalAgentService(
       Repository db,
@@ -649,6 +651,38 @@ public class InternalAgentService {
     c.remove("research_charter");
     c.put("feedback_memories",List.of());
     c.put("knowledge_scope","共享资料及当前用户有权查看的任务、周报和导师反馈");
+    if (governance != null) {
+      var actorUser = db.get("users", actor);
+      boolean isMentorActor =
+          (actorUser != null && "mentor".equals(str(actorUser, "account_role")))
+              || !eq(actor, run.get("student_id"));
+      if (isMentorActor) {
+        var msList = db.query("mentorships", "WHERE mentor_id=? AND active=TRUE ORDER BY id", actor);
+        var allProgress = new ArrayList<Map<String, Object>>();
+        var mentoredList = new ArrayList<Map<String, Object>>();
+        for (var ms : msList) {
+          String sid = str(ms, "student_id");
+          var su = db.get("users", sid);
+          if (su == null) continue;
+          var meta = details.get("student:" + sid);
+          mentoredList.add(map(
+              "student_id", sid,
+              "display_name", su.get("display_name"),
+              "lab_id", ms.get("lab_id"),
+              "degree", meta.get("degree"),
+              "enrollment_year", meta.get("enrollment_year")));
+          var cards = governance.activeAndCompletedProgressCards(sid);
+          allProgress.add(map(
+              "student_id", sid,
+              "student_name", su.get("display_name"),
+              "cards", cards));
+        }
+        c.put("mentored_students", mentoredList);
+        c.put("all_students_research_progress", allProgress);
+      } else {
+        c.put("student_research_progress", governance.activeAndCompletedProgressCards(actor));
+      }
+    }
     db.insert(
         "context_snapshots",
         map(
@@ -964,6 +998,13 @@ public class InternalAgentService {
             "expires_at",
             Instant.now().plusSeconds(604800).toString()));
     return response;
+  }
+
+  public Map<String, Object> verifyActiveRun(String runId, String leaseToken, int attempt) {
+    var r = access.found(db.lock("agent_runs", runId));
+    scope(r);
+    lease(r, attempt, leaseToken, false);
+    return r;
   }
 
   public static Set<String> terms(String query) {

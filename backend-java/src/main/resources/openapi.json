@@ -54506,6 +54506,14 @@
                 "intent"
               ]
             }
+          },
+          "skill_cards": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           }
         },
         "additionalProperties": false,

@@ -34,6 +34,8 @@ public class ApiController {
   final ResearchFollowupService followups;
   final Environment env;
   final TransactionTemplate tx;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  GovernanceService governance;
 
   public ApiController(
       Repository db,
@@ -168,6 +170,14 @@ public class ApiController {
               }
               if (relative.startsWith("/files/") && relative.endsWith("/download")) {
                 var f = files.file(actor, relative.split("/")[2]);
+                if (governance != null) {
+                  var pRows = db.query("papers", "WHERE file_id=? AND revoked_at IS NULL", f.get("id"));
+                  if (!pRows.isEmpty()) {
+                    var p = pRows.get(0);
+                    governance.logResourceEventQuietly(
+                        actor, str(p, "lab_id"), "paper", str(p, "id"), str(p, "title"), "download");
+                  }
+                }
                 return new Download(
                     files.storage.get(str(f, "object_key")), str(f, "mime"), str(f, "id"));
               }

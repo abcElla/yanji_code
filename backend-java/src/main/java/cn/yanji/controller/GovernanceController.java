@@ -85,7 +85,22 @@ public class GovernanceController {
       @RequestParam(value = "category", required = false) String category) {
     return ok(
         tx.execute(
-            s -> governance.listExemplars(identity.actor(auth), labId, keyword, category)));
+            s -> {
+              String actor = identity.actor(auth);
+              var res = governance.listExemplars(actor, labId, keyword, category);
+              var items = cn.yanji.core.Data.list(res.get("items"));
+              if (!items.isEmpty() && keyword != null && !keyword.isBlank()) {
+                var first = cn.yanji.core.Data.obj(items.get(0));
+                governance.logResourceEventQuietly(
+                    actor,
+                    cn.yanji.core.Data.str(first, "lab_id"),
+                    "exemplar",
+                    cn.yanji.core.Data.str(first, "id"),
+                    cn.yanji.core.Data.str(first, "title"),
+                    "view");
+              }
+              return res;
+            }));
   }
 
   @PostMapping("/exemplars")
@@ -104,19 +119,48 @@ public class GovernanceController {
     return ok(tx.execute(s -> governance.mentorWeeklyBrief(identity.actor(auth))));
   }
 
-  /** 导师专属：标记学生实验室迟到（默认当前时间，可自选时间） */
+  /** 导师专属：标记学生实验室迟到（默认当前时间，可自选时间，当天幂等） */
   @PostMapping("/tardiness")
   public ResponseEntity<?> markTardiness(
       @RequestHeader("Authorization") String auth, @RequestBody Map<String, Object> body) {
     return ok(tx.execute(s -> governance.markTardiness(identity.actor(auth), body)));
   }
 
-  /** 迟到记录查询与统计（导师看全组并可按学生筛选；学生只看本人记录） */
+  /** 导师专属：按记录 ID 取消误标的迟到记录 */
+  @DeleteMapping("/tardiness/{id}")
+  public ResponseEntity<?> cancelTardiness(
+      @RequestHeader("Authorization") String auth, @PathVariable String id) {
+    return ok(tx.execute(s -> governance.cancelTardiness(identity.actor(auth), id)));
+  }
+
+  /** 导师专属：按学生 ID 取消当天（或指定日期）的迟到标记 */
+  @DeleteMapping("/tardiness/student/{studentId}")
+  public ResponseEntity<?> cancelTodayTardiness(
+      @RequestHeader("Authorization") String auth,
+      @PathVariable String studentId,
+      @RequestParam(value = "date", required = false) String date) {
+    return ok(tx.execute(s -> governance.cancelTodayTardiness(identity.actor(auth), studentId, date)));
+  }
+
+  /** 迟到记录查询与统计（支持按学生、学历、年级、起止日期筛选） */
   @GetMapping("/tardiness")
   public ResponseEntity<?> listTardiness(
       @RequestHeader("Authorization") String auth,
-      @RequestParam(value = "student_id", required = false) String studentId) {
-    return ok(tx.execute(s -> governance.listTardiness(identity.actor(auth), studentId)));
+      @RequestParam(value = "student_id", required = false) String studentId,
+      @RequestParam(value = "degree", required = false) String degree,
+      @RequestParam(value = "enrollment_year", required = false) String enrollmentYear,
+      @RequestParam(value = "start_date", required = false) String startDate,
+      @RequestParam(value = "end_date", required = false) String endDate) {
+    return ok(
+        tx.execute(
+            s ->
+                governance.listTardiness(
+                    identity.actor(auth),
+                    studentId,
+                    degree,
+                    enrollmentYear,
+                    startDate,
+                    endDate)));
   }
 
   /** 学生上传 Word (.docx) 周报（JSON base64 方式，Web 与移动端统一通用） */
@@ -194,5 +238,88 @@ public class GovernanceController {
       @PathVariable String reportId,
       @RequestBody Map<String, Object> body) {
     return ok(tx.execute(s -> governance.replyWordReport(identity.actor(auth), reportId, body)));
+  }
+
+  /** 查询单条 Word 周报详情 */
+  @GetMapping("/word-reports/{reportId}")
+  public ResponseEntity<?> getWordReport(
+      @RequestHeader("Authorization") String auth, @PathVariable String reportId) {
+    return ok(tx.execute(s -> governance.getWordReport(identity.actor(auth), reportId)));
+  }
+
+  /** 获取当前登录用户的学籍（本科生/研究生、年级）与实验室/导师信息 */
+  @GetMapping("/me/profile")
+  public ResponseEntity<?> getMyProfile(@RequestHeader("Authorization") String auth) {
+    return ok(tx.execute(s -> governance.getMyProfile(identity.actor(auth))));
+  }
+
+  /** 学生自助更新学籍（本科生/研究生、年级） */
+  @PutMapping("/me/profile")
+  public ResponseEntity<?> updateMyProfile(
+      @RequestHeader("Authorization") String auth, @RequestBody Map<String, Object> body) {
+    return ok(tx.execute(s -> governance.updateMyProfile(identity.actor(auth), body)));
+  }
+
+  /** 查询科研进度阶段卡片流 */
+  @GetMapping("/progress-cards")
+  public ResponseEntity<?> listProgressCards(
+      @RequestHeader("Authorization") String auth,
+      @RequestParam(value = "student_id", required = false) String studentId) {
+    return ok(tx.execute(s -> governance.listProgressCards(identity.actor(auth), studentId)));
+  }
+
+  /** 学生新建科研进度阶段卡片 */
+  @PostMapping("/progress-cards")
+  public ResponseEntity<?> createProgressCard(
+      @RequestHeader("Authorization") String auth, @RequestBody Map<String, Object> body) {
+    return ok(tx.execute(s -> governance.createProgressCard(identity.actor(auth), body)));
+  }
+
+  /** 学生更新科研进度阶段卡片（标题、计划内容、状态自动推进） */
+  @PatchMapping("/progress-cards/{cardId}")
+  public ResponseEntity<?> updateProgressCard(
+      @RequestHeader("Authorization") String auth,
+      @PathVariable String cardId,
+      @RequestBody Map<String, Object> body) {
+    return ok(tx.execute(s -> governance.updateProgressCard(identity.actor(auth), cardId, body)));
+  }
+
+  /** 学生删除科研进度阶段卡片 */
+  @DeleteMapping("/progress-cards/{cardId}")
+  public ResponseEntity<?> deleteProgressCard(
+      @RequestHeader("Authorization") String auth, @PathVariable String cardId) {
+    return ok(tx.execute(s -> governance.deleteProgressCard(identity.actor(auth), cardId)));
+  }
+
+  /** 导师为学生科研进度阶段卡片填写建议 */
+  @PostMapping("/progress-cards/{cardId}/suggest")
+  public ResponseEntity<?> suggestProgressCard(
+      @RequestHeader("Authorization") String auth,
+      @PathVariable String cardId,
+      @RequestBody Map<String, Object> body) {
+    return ok(tx.execute(s -> governance.suggestProgressCard(identity.actor(auth), cardId, body)));
+  }
+
+  /** 学生采纳导师建议并解锁其他卡片编辑 */
+  @PostMapping("/progress-cards/{cardId}/adopt")
+  public ResponseEntity<?> adoptProgressCard(
+      @RequestHeader("Authorization") String auth, @PathVariable String cardId) {
+    return ok(tx.execute(s -> governance.adoptProgressCard(identity.actor(auth), cardId)));
+  }
+
+  /** 记录学生查看/下载实验室资料与经验事件 */
+  @PostMapping("/resource-events")
+  public ResponseEntity<?> logResourceEvent(
+      @RequestHeader("Authorization") String auth, @RequestBody Map<String, Object> body) {
+    return ok(
+        tx.execute(
+            s ->
+                governance.logResourceEvent(
+                    identity.actor(auth),
+                    cn.yanji.core.Data.str(body, "lab_id"),
+                    cn.yanji.core.Data.str(body, "resource_type"),
+                    cn.yanji.core.Data.str(body, "resource_id"),
+                    cn.yanji.core.Data.str(body, "resource_title"),
+                    cn.yanji.core.Data.str(body, "action"))));
   }
 }
