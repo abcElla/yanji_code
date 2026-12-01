@@ -17,7 +17,7 @@ class AiActionPanel extends ConsumerStatefulWidget {
       this.paperId,
       this.reportId,
       this.question,
-      this.description = '结合已保存的任务、记录和材料分析。建议需要你核对后确认。',
+      this.description = '',
       this.enabled = true,
       this.compact = false,
       this.action = '开始分析',
@@ -35,24 +35,6 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
   Map<String, dynamic>? run;
   bool busy = false;
   String progress = '';
-  void showResult() {
-    showDialog(
-        context: context,
-        builder: (c) => Dialog(
-            child: SizedBox(
-                width: 900,
-                height: 720,
-                child: Column(children: [
-                  Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(
-                          tooltip: '关闭',
-                          onPressed: () => Navigator.pop(c),
-                          icon: const Icon(Icons.close))),
-                  Expanded(child: AgentRunScreen(runId: runId)),
-                ]))));
-  }
-
   int epoch = 0;
   @override
   void dispose() {
@@ -62,8 +44,14 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
 
   String? scope() {
     final session = ref.read(sessionProvider).valueOrNull;
-    return collaborationScope(
-        session, ref.read(roleProvider), ref.read(selectedStudentProvider));
+    var student = ref.read(selectedStudentProvider);
+    if (student == null &&
+        widget.kind == 'risk_brief' &&
+        (widget.question ?? '').contains('全组')) {
+      final rows = ref.read(studentsProvider).valueOrNull ?? [];
+      if (rows.isNotEmpty) student = rows.first['id']?.toString();
+    }
+    return collaborationScope(session, ref.read(roleProvider), student);
   }
 
   void clear() {
@@ -125,6 +113,7 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
           'input': widget.kind == 'risk_brief'
               ? {
                   'horizon_days': 7,
+                  if (widget.question != null) 'question': widget.question,
                   if (widget.reportId != null) 'report_id': widget.reportId
                 }
               : widget.kind == 'weekly_report'
@@ -158,22 +147,31 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
         if (!valid()) return;
         await verifyReadableRunSources(api, latest['result']);
         final events = await api.runEvents(runId!);
+        final streamed = events
+            .map((event) =>
+                event['delta'] ??
+                event['text'] ??
+                (event['step'] == 'text_delta' ? event['message'] : '') ??
+                '')
+            .join();
         if (!valid()) return;
         setState(() {
           run = latest;
-          progress = events.isEmpty
-              ? runStatusLabel(latest['status'])
-              : events
-                  .map((e) =>
-                      '${eventStepLabel(e['step'] ?? e['type'])} · ${eventStatusLabel(e['status'])}')
-                  .join('\n');
+          progress = streamed.isNotEmpty
+              ? streamed
+              : events.isEmpty
+                  ? runStatusLabel(latest['status'])
+                  : events
+                      .map((e) =>
+                          '${eventStepLabel(e['step'] ?? e['type'])} · ${eventStatusLabel(e['status'])}')
+                      .join('\n');
           if (!['queued', 'running'].contains(latest['status'])) {
             final result = latest['result'];
             if (result is Map) {
               progress = result['outcome'] == 'insufficient_evidence' ||
                       result['outcome'] == 'needs_input'
                   ? '材料不足，请补充后重新分析'
-                  : (result['summary']?.toString() ?? '分析完成，点击查看结果');
+                  : (result['summary']?.toString() ?? '分析完成');
             }
           }
         });
@@ -215,52 +213,73 @@ class _AiActionPanelState extends ConsumerState<AiActionPanel> {
     ref.watch(sessionProvider);
     ref.watch(selectedStudentProvider);
     ref.watch(roleProvider);
+    if (widget.kind == 'risk_brief') ref.watch(studentsProvider);
     final result = run?['result'] is Map
         ? Map<String, dynamic>.from(run!['result'])
         : null;
     final enabled = widget.enabled && scope() != null && !busy;
-    return Container(
-        height: widget.compact ? 200 : 220,
-        width: widget.compact ? 320 : double.infinity,
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        constraints: BoxConstraints(
+            maxWidth: result != null || busy || error != null
+                ? double.infinity
+                : 360),
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
             color: ResearchDesign.accentSoft,
-            borderRadius: ResearchDesign.radius,
-            border: Border.all(color: ResearchDesign.border)),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(widget.title,
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            FilledButton(
-                onPressed: enabled ? () => launch() : null,
-                child: Text(busy
-                    ? '正在分析…'
-                    : runId == null
-                        ? widget.action
-                        : '重新分析')),
-            if (result != null)
-              TextButton(onPressed: showResult, child: const Text('查看结果')),
-          ]),
-          const SizedBox(height: 8),
-          Expanded(
-              child: SingleChildScrollView(
-                  child: Text(
-                      error ??
-                          (progress.isNotEmpty ? progress : widget.description),
-                      style: TextStyle(
-                          color: error != null
-                              ? ResearchDesign.red
-                              : ResearchDesign.muted)))),
-          SizedBox(
-              height: 4,
-              child: busy
-                  ? const LinearProgressIndicator()
-                  : const SizedBox.shrink()),
-          const SizedBox(height: 8),
-        ]));
+            borderRadius: ResearchDesign.radius),
+        child: Material(
+            color: Colors.transparent,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(widget.title,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  if (!busy)
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton(
+                            onPressed: enabled ? () => launch() : null,
+                            child: Text(error != null
+                                ? '重试'
+                                : runId == null
+                                    ? widget.action
+                                    : '重新分析'))),
+                  if (busy) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(progress.isEmpty ? '正在分析…' : progress,
+                        style: const TextStyle(height: 1.6)),
+                  ],
+                  if (error != null)
+                    Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(error!,
+                            style: const TextStyle(color: ResearchDesign.red))),
+                  if (result != null && !busy) ...[
+                    const SizedBox(height: 12),
+                    if (result['outcome'] == 'insufficient_evidence' ||
+                        result['outcome'] == 'needs_input')
+                      const Text('材料不足，请补充后重新分析'),
+                    AgentInlineAnswer(result),
+                    Material(
+                        color: Colors.transparent,
+                        child: ExpansionTile(
+                            title: const Text('查看建议与操作'),
+                            children: [
+                              SizedBox(
+                                  height: 640,
+                                  child: AgentRunScreen(
+                                      key: ValueKey(runId), runId: runId)),
+                            ])),
+                  ],
+                ])),
+      ),
+    );
   }
 }

@@ -535,27 +535,43 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
             ],
           ),
           const SizedBox(height: 12),
-          Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.start,
-              children: [
-                if (!isMentor)
-                  FilledButton.icon(
-                    key: const ValueKey('upload-word-report-btn'),
-                    onPressed: uploading ? null : _uploadWordReport,
-                    icon: uploading
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.upload_file, size: 17),
-                    label: Text(uploading ? '提取中…' : '上传 Word'),
-                  ),
-                ...widget.actions,
-              ]),
+          if (!isMentor)
+            LayoutBuilder(builder: (context, constraints) {
+              final manual = Row(children: [
+                Expanded(
+                    child: FilledButton.icon(
+                  key: const ValueKey('upload-word-report-btn'),
+                  onPressed: uploading ? null : _uploadWordReport,
+                  icon: uploading
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.upload_file, size: 17),
+                  label: Text(uploading ? '提取中…' : '上传 Word'),
+                )),
+                if (widget.actions.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Expanded(child: widget.actions.first)
+                ],
+              ]);
+              final ai = widget.actions.length > 1
+                  ? widget.actions.last
+                  : const SizedBox.shrink();
+              return constraints.maxWidth >= 700
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                          Expanded(child: manual),
+                          const SizedBox(width: 16),
+                          Expanded(child: ai)
+                        ])
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [manual, const SizedBox(height: 12), ai]);
+            }),
           const SizedBox(height: 12),
           asyncData.when(
             data: (data) {
@@ -640,108 +656,118 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
                       ),
                     ),
                   for (final it in items)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFAF9FE),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: ResearchDesign.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    ExpansionTile(
+                        title: Text(
+                            '${it['student_name'] ?? ''} · ${it['file_name'] ?? '周报'}'),
+                        trailing: _WordStatusBadge(
+                            it['status']?.toString() ?? 'submitted'),
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  isMentor
-                                      ? '${it['student_name']} · ${it['file_name']}'
-                                      : '${it['file_name']}（${it['week_label']}）',
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFAF9FE),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: ResearchDesign.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        isMentor
+                                            ? '${it['student_name']} · ${it['file_name']}'
+                                            : '${it['file_name']}（${it['week_label']}）',
+                                        style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                    _WordStatusBadge(it['status']?.toString() ??
+                                        'submitted'),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '本周进展：${it['extracted_done'] ?? ''}',
                                   style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700),
+                                      fontSize: 13, height: 1.45),
                                 ),
-                              ),
-                              _WordStatusBadge(
-                                  it['status']?.toString() ?? 'submitted'),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '本周进展：${it['extracted_done'] ?? ''}',
-                            style: const TextStyle(fontSize: 13, height: 1.45),
-                          ),
-                          if ((it['extracted_issues']?.toString() ?? '')
-                              .isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 3),
-                              child: Text(
-                                '问题/卡点：${it['extracted_issues']}',
-                                style: const TextStyle(
-                                    fontSize: 13,
-                                    color: ResearchDesign.muted,
-                                    height: 1.4),
-                              ),
-                            ),
-                          if ((it['extracted_next']?.toString() ?? '')
-                              .isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 3),
-                              child: Text(
-                                '下周计划：${it['extracted_next']}',
-                                style: const TextStyle(
-                                    fontSize: 13,
-                                    color: ResearchDesign.muted,
-                                    height: 1.4),
-                              ),
-                            ),
-                          if ((it['mentor_reply']?.toString().trim() ?? '')
-                              .isNotEmpty)
-                            Container(
-                              width: double.infinity,
-                              margin: const EdgeInsets.only(top: 8),
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color:
-                                    ResearchDesign.teal.withValues(alpha: 0.08),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '导师回复（${it['replied_by_name'] ?? '导师'}）：${it['mentor_reply']}',
-                                style: const TextStyle(
-                                    fontSize: 13,
-                                    color: ResearchDesign.teal,
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: () => _openWordFile(it),
-                                icon: const Icon(Icons.open_in_new, size: 15),
-                                label: const Text('打开 Word 原件'),
-                              ),
-                              if (isMentor)
-                                FilledButton.tonalIcon(
-                                  onPressed: () => _replyReport(it),
-                                  icon: const Icon(Icons.reply, size: 16),
-                                  label: Text((it['mentor_reply']
-                                              ?.toString()
-                                              .trim()
-                                              .isNotEmpty ??
-                                          false)
-                                      ? '修改回复'
-                                      : '直接回复'),
+                                if ((it['extracted_issues']?.toString() ?? '')
+                                    .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Text(
+                                      '问题/卡点：${it['extracted_issues']}',
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          color: ResearchDesign.muted,
+                                          height: 1.4),
+                                    ),
+                                  ),
+                                if ((it['extracted_next']?.toString() ?? '')
+                                    .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Text(
+                                      '下周计划：${it['extracted_next']}',
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          color: ResearchDesign.muted,
+                                          height: 1.4),
+                                    ),
+                                  ),
+                                if ((it['mentor_reply']?.toString().trim() ??
+                                        '')
+                                    .isNotEmpty)
+                                  Container(
+                                    width: double.infinity,
+                                    margin: const EdgeInsets.only(top: 8),
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: ResearchDesign.teal
+                                          .withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '导师回复（${it['replied_by_name'] ?? '导师'}）：${it['mentor_reply']}',
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          color: ResearchDesign.teal,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: () => _openWordFile(it),
+                                      icon: const Icon(Icons.open_in_new,
+                                          size: 15),
+                                      label: const Text('打开 Word 原件'),
+                                    ),
+                                    if (isMentor)
+                                      FilledButton.tonalIcon(
+                                        onPressed: () => _replyReport(it),
+                                        icon: const Icon(Icons.reply, size: 16),
+                                        label: Text((it['mentor_reply']
+                                                    ?.toString()
+                                                    .trim()
+                                                    .isNotEmpty ??
+                                                false)
+                                            ? '修改回复'
+                                            : '直接回复'),
+                                      ),
+                                  ],
                                 ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                              ],
+                            ),
+                          )
+                        ]),
                 ],
               );
             },

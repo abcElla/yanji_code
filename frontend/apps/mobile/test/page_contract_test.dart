@@ -84,6 +84,8 @@ void main() {
       (tester) async {
     final api = ApiClient('http://localhost');
     api.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if(r.path == '/tasks/task') { resolveData(r,h,{'id':'task','mentor_feedback':'请补充单位换算过程'}); return; }
+      if(r.path == '/experiments') { resolveData(r,h,{'experiments':[]}); return; }
       expect(r.path, '/tasks/task/events');
       h.resolve(Response(requestOptions: r, statusCode: 200, data: {
         'code': 0,
@@ -115,7 +117,7 @@ void main() {
     ], child: const MaterialApp(home: TaskDetailScreen())));
     await tester.pumpAndSettle();
     expect(find.text('学校实际电价尚未确认'), findsOneWidget);
-    expect(find.text('调整安排'), findsOneWidget);
+    expect(find.text('导师建议'), findsOneWidget);
     expect(find.text('请补充单位换算过程'), findsOneWidget);
     expect(find.text('遇到困难'), findsWidgets);
   });
@@ -240,7 +242,7 @@ void main() {
           })),
     ], child: const MaterialApp(home: TaskDetailScreen())));
     await tester.pumpAndSettle();
-    expect(find.text('完成个人任务'), findsOneWidget);
+    expect(find.text('标记完成'), findsOneWidget);
   });
 
   for (final creator in ['mentor-real', null]) {
@@ -405,11 +407,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(
             find.text('提交周报'),
-            role == UserRole.student && status == 'draft'
+            role == UserRole.student && ['draft','changes_requested'].contains(status)
                 ? findsOneWidget
                 : findsNothing);
         expect(
-            find.text('发布反馈'),
+            find.text('保存'),
             role == UserRole.mentor && status == 'submitted'
                 ? findsOneWidget
                 : findsNothing);

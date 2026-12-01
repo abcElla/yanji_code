@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:yanji_mobile/src/app.dart';
 import 'package:yanji_mobile/src/data.dart';
+import 'package:yanji_mobile/src/server_settings.dart';
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -28,38 +29,20 @@ void main() {
     expect(container.read(sessionProvider).valueOrNull, isNull);
   });
 
-  testWidgets('login lets users save a server and restores it after restart',
+  testWidgets('login uses configured server without a settings entry',
       (tester) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     await tester.pumpWidget(UncontrolledProviderScope(
         container: container, child: const YanjiApp()));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('服务器设置'));
-    await tester.tap(find.text('服务器设置'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('server-address')),
-        'http://192.168.1.69:8000/');
-    await tester.tap(find.text('保存地址'));
-    await tester.pumpAndSettle();
-    expect(container.read(apiClientProvider).dio.options.baseUrl,
-        'http://192.168.1.69:8000/api/v1');
-    expect(await SessionController.storage.read(key: 'api_base_url'),
-        'http://192.168.1.69:8000');
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-    final restarted = ProviderContainer();
-    addTearDown(restarted.dispose);
-    await restarted.read(sessionProvider.notifier).restore();
-    expect(restarted.read(apiClientProvider).dio.options.baseUrl,
-        'http://192.168.1.69:8000/api/v1');
+    expect(find.text('服务器设置'), findsNothing);
+    expect(find.text('欢迎回到研迹'), findsOneWidget);
   });
 
   testWidgets('invalid server cannot replace saved address', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: YanjiApp()));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('服务器设置'));
-    await tester.tap(find.text('服务器设置'));
+    await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: ServerSettingsDialog())));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('server-address')), 'file:///private');
@@ -67,7 +50,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('请输入完整的 HTTP 或 HTTPS 地址'), findsOneWidget);
     expect(await SessionController.storage.read(key: 'api_base_url'), isNull);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
   });
 }

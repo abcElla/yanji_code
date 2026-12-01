@@ -64,6 +64,14 @@ void main() {
       if (r.method == 'POST') {
         creates++;
         resolveData(r, h, {'run_id': 'saved-id', 'status': 'queued'});
+      } else if (r.path == '/agent-runs/saved-id') {
+        finished = true;
+        resolveData(r, h, {
+          'status': 'succeeded',
+          'result': {'summary': '处理完成', 'claims': []}
+        });
+      } else if (r.path.endsWith('/events')) {
+        resolveData(r, h, {'events': []});
       } else if (r.path == '/agent-runs') {
         resolveData(r, h, {
           'runs': [
@@ -100,8 +108,8 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
         container: container, child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
-    await tapText(tester, '分析下一步');
-    await tapText(tester, '完成后返回');
+    await tapText(tester, '开始分析');
+    expect(router.routeInformationProvider.value.uri.path, '/assistant');
     await tester.scrollUntilVisible(find.text('最近运行'), 200,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
@@ -166,7 +174,7 @@ void main() {
     expect(requests, 0);
     expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '分析下一步'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '开始分析'))
             .onPressed,
         isNull);
     expect(find.text('加入实验室并完成绑定后，可使用科研下一步。'), findsOneWidget);
@@ -185,7 +193,7 @@ void main() {
     await mountPage(tester, container, const ResearchAssistantScreen());
     expect(find.text('生成阶段任务建议'), findsNothing);
     await tester.enterText(find.byType(TextField), '   ');
-    await tapText(tester, '分析下一步');
+    await tapText(tester, '开始分析');
     expect(creates, 0);
     expect(find.textContaining('请输入科研问题'), findsOneWidget);
     expect(find.textContaining('Invalid argument'), findsNothing);
@@ -201,7 +209,7 @@ void main() {
     await mountPage(tester, container, const ResearchAssistantScreen());
     expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '分析下一步'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '开始分析'))
             .onPressed,
         isNull);
     expect(
@@ -214,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '分析下一步'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '开始分析'))
             .onPressed,
         isNotNull);
     expect(
@@ -257,20 +265,16 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
         container: container, child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('分析下一步'));
-    await tester.tap(find.text('分析下一步'));
+    await tester.ensureVisible(find.text('开始分析'));
+    await tester.tap(find.text('开始分析'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(creates, 1);
     expect(request!.headers['Idempotency-Key'], isNotEmpty);
     expect(request!.data['subject'], {'student_id': 'student-real'});
-    expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '分析下一步'))
-            .onPressed,
-        isNull);
+    expect(find.widgetWithText(FilledButton, '开始分析'), findsNothing);
     resolveData(request!, pending!, {'run_id': 'saved-id', 'status': 'queued'});
     await tester.pumpAndSettle();
-    expect(find.text('恢复 saved-id'), findsOneWidget);
+    expect(find.text('恢复 saved-id'), findsNothing);
     expect(creates, 1);
   });
   testWidgets('failed creation preserves user question', (tester) async {
@@ -288,7 +292,7 @@ void main() {
     addTearDown(container.dispose);
     await mountPage(tester, container, const ResearchAssistantScreen());
     await tester.enterText(find.byType(TextField), '保留这个科研问题');
-    await tapText(tester, '分析下一步');
+    await tapText(tester, '开始分析');
     expect(find.text('保留这个科研问题'), findsOneWidget);
     expect(find.textContaining('服务暂不可用'), findsOneWidget);
   });

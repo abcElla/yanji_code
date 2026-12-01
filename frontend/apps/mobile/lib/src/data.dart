@@ -377,7 +377,7 @@ class SessionController extends StateNotifier<AsyncValue<Session?>> {
     state = const AsyncLoading();
     try {
       final savedAddress = await storage.read(key: 'api_base_url');
-      if (savedAddress != null) {
+      if (savedAddress != null && _envApiBaseUrl.isEmpty) {
         ref.read(serverAddressProvider.notifier).state = savedAddress;
       }
       await initialize();

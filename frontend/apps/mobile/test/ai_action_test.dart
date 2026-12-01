@@ -117,7 +117,7 @@ void main() {
       expect(
           writes.single.data['input'],
           mentor
-              ? {'horizon_days': 7, 'report_id': 'report-real'}
+              ? {'horizon_days': 7, 'report_id': 'report-real', 'question': '核对材料'}
               : {'question': '核对材料'});
       expect(router.routeInformationProvider.value.uri.path, '/');
       expect(find.text('材料不足，请补充后重新分析'), findsOneWidget);

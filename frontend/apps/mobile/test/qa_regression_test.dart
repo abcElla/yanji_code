@@ -128,13 +128,10 @@ void main() {
       reportProvider.overrideWith((ref, id) async => report),
     ], child: const MaterialApp(home: WeeklyReportScreen())));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('修改条目'), findsWidgets);
-    await tester.tap(find.byTooltip('修改条目').first);
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        '错误结论');
-    await tester.enterText(find.byType(TextField), '核对后的结论');
-    await tester.tap(find.text('确认'));
+    expect(find.byType(TextField), findsNWidgets(4));
+    await tester.enterText(find.byType(TextField).first, '核对后的结论');
+    await tester.ensureVisible(find.text('保存草稿'));
+    await tester.tap(find.text('保存草稿'));
     await tester.pumpAndSettle();
     expect(saved!['expected_version'], 3);
     expect(saved!['issues'], report['issues']);

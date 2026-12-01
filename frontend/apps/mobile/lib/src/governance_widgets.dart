@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'data.dart';
+import 'ai_action.dart';
 import 'design_system.dart';
 import 'models.dart';
 
@@ -68,7 +69,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                           TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      '组会前 1 分钟看清卡点与待拍板事项',
+                      '学生数量与本周进展',
                       style:
                           TextStyle(fontSize: 13, color: ResearchDesign.muted),
                     ),
@@ -93,11 +94,15 @@ class MentorLabRadarCard extends ConsumerWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Text(
+                      '学生 ${ref.watch(studentsProvider).valueOrNull?.length ?? 0} 人',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
                         child: _RadarPill(
-                          label: '需疏通',
+                          label: '需要帮助',
                           count: '${summary['red'] ?? 0}',
                           color: ResearchDesign.red,
                         ),
@@ -105,7 +110,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: _RadarPill(
-                          label: '待拍板',
+                          label: '待确认',
                           count: '${summary['amber'] ?? 0}',
                           color: ResearchDesign.orange,
                         ),
@@ -123,7 +128,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                   if (agenda.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     const Text(
-                      '本周组会重点议程',
+                      '本周需关注',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -194,28 +199,12 @@ class MentorLabRadarCard extends ConsumerWidget {
                       ),
                   ],
                   const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      FilledButton.tonalIcon(
-                        key: const ValueKey('open-mentor-weekly-brief'),
-                        onPressed: () => showMentorWeeklyBriefSheet(context),
-                        icon: const Icon(Icons.summarize_outlined, size: 17),
-                        label: const Text('本周全组简报'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => showLabExemplarsSheet(context),
-                        icon: const Icon(Icons.auto_stories_outlined, size: 17),
-                        label: const Text('实验室知识库'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => context.push('/guidance'),
-                        icon: const Icon(Icons.school_outlined, size: 17),
-                        label: const Text('导师科研指导'),
-                      ),
-                    ],
-                  ),
+                  const AiActionPanel(
+                      title: '本周全组简报',
+                      kind: 'risk_brief',
+                      action: '生成简报',
+                      description: '',
+                      question: '请汇总本周所指导学生的任务和周报，简短总结进展、困难及需要导师处理的事项。'),
                 ],
               );
             },

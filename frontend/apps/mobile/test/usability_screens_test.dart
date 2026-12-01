@@ -11,7 +11,7 @@ import 'improvement_support.dart';
 
 void main() {
   testWidgets(
-      'unfinished dependencies disable submission and identify each task',
+      'legacy dependencies no longer block or clutter task submission',
       (tester) async {
     final task = ResearchTask.fromJson({
       'id': 'task',
@@ -38,13 +38,13 @@ void main() {
     await mountPage(tester, container, const TaskDetailScreen());
     final submit =
         tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交验收'));
-    expect(submit.onPressed, isNull, reason: '依赖未完成时不可提交');
-    expect(find.text('确认学校电价'), findsOneWidget);
-    expect(find.text('测量台灯功率'), findsOneWidget);
+    expect(submit.onPressed, isNotNull);
+    expect(find.text('确认学校电价'), findsNothing);
+    expect(find.text('测量台灯功率'), findsNothing);
     expect(find.text('打开前置任务'), findsNothing);
     expect(tester.getTopLeft(find.text('完成要求')).dy,
         lessThan(tester.getTopLeft(find.text('提交验收')).dy));
-    expect(find.text('分析下一步'), findsOneWidget);
+    expect(find.text('开始分析'), findsOneWidget);
   });
 
   testWidgets(
@@ -63,50 +63,15 @@ void main() {
     expect(find.text('上传 Word'), findsOneWidget);
     expect(find.text('在线填写'), findsOneWidget);
     expect(tester.getTopLeft(find.text('在线填写')).dy,
-        lessThan(tester.getTopLeft(find.text('生成周报草稿')).dy));
+        lessThanOrEqualTo(tester.getTopLeft(find.text('生成周报草稿')).dy));
   });
-  testWidgets(
-      'mentor library changes scope with the chosen student and can browse all',
-      (tester) async {
-    final container = ProviderContainer(overrides: [
-      sessionProvider.overrideWith((ref) => TestSession(ref, mentor: true)),
-      roleProvider.overrideWith((ref) => UserRole.mentor),
-      selectedStudentProvider.overrideWith((ref) => 'li'),
-      studentsProvider.overrideWith((ref) async => [
-            {'id': 'li', 'display_name': '李同学'},
-            {'id': 'zhang', 'display_name': '张同学'},
-          ]),
-      papersProvider.overrideWith((ref) async => [
-            {
-              'id': 'p1',
-              'title': '台灯论文',
-              'owner_id': 'zhang',
-              'ingest_status': 'ready'
-            },
-            {
-              'id': 'p2',
-              'title': '电价文献',
-              'owner_id': 'li',
-              'ingest_status': 'ready'
-            },
-          ]),
-    ]);
+  testWidgets('library remains shared when mentor switches students',(tester)async {
+    final container=ProviderContainer(overrides:[sessionProvider.overrideWith((ref)=>TestSession(ref,mentor:true)),roleProvider.overrideWith((ref)=>UserRole.mentor),selectedStudentProvider.overrideWith((ref)=>'li'),papersProvider.overrideWith((ref)async=>[{'id':'p1','title':'台灯论文','owner_id':'zhang','owner_name':'张同学'},{'id':'p2','title':'电价文献','owner_id':'li','owner_name':'李同学'}])]);
     addTearDown(container.dispose);
-    await mountPage(tester, container, const Scaffold(body: LibraryScreen()));
-    expect(find.text('李同学的资料与阅读笔记'), findsOneWidget);
-    expect(find.text('电价文献'), findsOneWidget);
-    expect(find.text('台灯论文'), findsNothing);
-    container.read(selectedStudentProvider.notifier).state = 'zhang';
-    await tester.pumpAndSettle();
-    expect(find.text('张同学的资料与阅读笔记'), findsOneWidget);
-    expect(find.text('台灯论文'), findsOneWidget);
-    expect(find.text('电价文献'), findsNothing);
-    await tapText(tester, '全组资料');
-    expect(container.read(selectedStudentProvider), isNull);
-    expect(find.text('台灯论文'), findsOneWidget);
-    expect(find.text('电价文献'), findsOneWidget);
-    expect(find.text('上传者：张同学'), findsOneWidget);
-    expect(find.text('上传者：李同学'), findsOneWidget);
+    await mountPage(tester,container,const Scaffold(body:LibraryScreen()));
+    expect(find.text('台灯论文'),findsOneWidget);expect(find.text('电价文献'),findsOneWidget);
+    container.read(selectedStudentProvider.notifier).state='zhang';await tester.pumpAndSettle();
+    expect(find.text('台灯论文'),findsOneWidget);expect(find.text('电价文献'),findsOneWidget);
   });
   testWidgets(
       'completing a prerequisite refreshes already opened dependent task',
@@ -148,7 +113,7 @@ void main() {
         .runAsync(() => container.read(taskProvider('dependent').future));
     expect(original!.blockingReason, isNotNull);
     await mountPage(tester, container, const TaskDetailScreen());
-    await tapText(tester, '验收通过');
+    await tapText(tester, '标记完成');
     final refreshed = await tester
         .runAsync(() => container.read(taskProvider('dependent').future));
     expect(refreshed!.blockingReason, isNull);
@@ -170,7 +135,7 @@ void main() {
     ]);
     addTearDown(container.dispose);
     await mountPage(tester, container, const WeeklyReportScreen());
-    expect(find.text('添加条目'), findsNWidgets(4));
+    expect(find.byType(TextField), findsNWidgets(4));
     expect(tester.getTopLeft(find.text('提交周报')).dy,
         lessThan(tester.getTopLeft(find.text('生成本周草稿')).dy));
   });

@@ -152,7 +152,6 @@ class _StageEditorState extends ConsumerState<StageEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final guidance = ref.watch(guidanceProvider).valueOrNull ?? [];
     return Scaffold(
         appBar: AppBar(title: const Text('添加培养阶段')),
         body: Form(
@@ -197,22 +196,6 @@ class _StageEditorState extends ConsumerState<StageEditor> {
                       ? '设置截止日期（可选）'
                       : '截止日期：${dueDate!.year}-${dueDate!.month.toString().padLeft(2, '0')}-${dueDate!.day.toString().padLeft(2, '0')}')),
               const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                  initialValue: guidanceId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: '使用哪份科研指导'),
-                  items: [
-                    for (final r in guidance)
-                      DropdownMenuItem(
-                          value: r['id'].toString(),
-                          child: Text(r['title'].toString(),
-                              overflow: TextOverflow.ellipsis))
-                  ],
-                  onChanged:
-                      busy ? null : (v) => setState(() => guidanceId = v)),
-              const SizedBox(height: 12),
-              const Text('选择科研指导后，AI 会结合其中的要求提出任务建议。',
-                  style: TextStyle(height: 1.6, color: ResearchDesign.muted)),
               if (error != null)
                 Text(error!, style: const TextStyle(color: Colors.red)),
               const SizedBox(height: 24),
@@ -431,11 +414,6 @@ class _StageDetailPageState extends ConsumerState<StageDetailPage> {
                     const Center(child: CircularProgressIndicator()),
                   if (error != null) Text(error!),
                   if (data != null) ...[
-                    if (mentor && stage['status'] == 'active')
-                      OutlinedButton.icon(
-                          onPressed: saving ? null : setGuidance,
-                          icon: const Icon(Icons.menu_book_outlined),
-                          label: const Text('设置科研指导')),
                     AiActionPanel(
                         title: mentor ? 'AI 阶段任务建议' : 'AI 阶段下一步',
                         kind: mentor ? 'stage_plan' : 'research_qa',

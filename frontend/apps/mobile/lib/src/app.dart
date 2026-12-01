@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,11 +11,9 @@ import 'models.dart';
 import 'screens.dart';
 import 'registration.dart';
 import 'research_assistant.dart';
-import 'guidance_page.dart';
+import 'research_followups.dart'
+    show AiMentorScreen, ResearchFollowupDetailScreen;
 import 'progress_page.dart';
-import 'theses.dart';
-import 'paper_reader.dart';
-import 'research_followups.dart';
 import 'experiment_route.dart';
 
 const _accent = ResearchDesign.accent;
@@ -60,26 +59,12 @@ final routerProvider = Provider<GoRouter>((ref) {
                   taskId: state.uri.queryParameters['task_id'],
                   search: state.uri.queryParameters['search'] ?? '')),
           GoRoute(
-              path: '/papers/:id',
-              builder: (context, state) =>
-                  PaperReaderScreen(paperId: state.pathParameters['id']!)),
-          GoRoute(
-              path: '/theses',
-              builder: (context, state) => const ThesesScreen()),
-          GoRoute(
-              path: '/theses/:id',
-              builder: (context, state) =>
-                  ThesisDetailScreen(thesisId: state.pathParameters['id']!)),
-          GoRoute(
               path: '/progress',
               builder: (context, state) => const ProgressPage()),
           GoRoute(
               path: '/research-followups/:id',
               builder: (context, state) => ResearchFollowupDetailScreen(
                   id: state.pathParameters['id']!)),
-          GoRoute(
-              path: '/guidance',
-              builder: (context, state) => const GuidancePage()),
           GoRoute(
               path: '/overview',
               builder: (context, state) => const OverviewScreen()),
@@ -173,7 +158,14 @@ class YanjiApp extends ConsumerWidget {
               textScaler: TextScaler.linear(
                   media.textScaler.scale(1) * (desktop ? 1.15 : 1))),
           child: Theme(
-              data: ResearchDesign.theme(desktop: desktop), child: child!),
+              data: ResearchDesign.theme(desktop: desktop).copyWith(
+                  pageTransitionsTheme: kIsWeb
+                      ? PageTransitionsTheme(builders: {
+                          for (final platform in TargetPlatform.values)
+                            platform: const _InstantPageTransitions(),
+                        })
+                      : null),
+              child: child!),
         );
       },
       routerConfig: ref.watch(routerProvider),
@@ -273,19 +265,19 @@ class AppShell extends ConsumerWidget {
                         Expanded(
                             child:
                                 ListView(padding: EdgeInsets.zero, children: [
-                          for (var i = 0; i < 4; i++) navigation(i),
+                          for (var i = 0; i < 4; i++) ...[
+                            navigation(i),
+                            if (i == 1 &&
+                                mentor &&
+                                location.startsWith('/work'))
+                              const MentorStudentTree(),
+                          ],
                           const Divider(height: 32),
                           ListTile(
                               leading: const Icon(LucideIcons.flag, size: 20),
                               title: const Text('科研进度'),
                               selected: location == '/progress',
                               onTap: () => context.go('/progress')),
-                          ListTile(
-                              leading:
-                                  const Icon(LucideIcons.fileText, size: 20),
-                              title: const Text('论文档案'),
-                              selected: location.startsWith('/theses'),
-                              onTap: () => context.go('/theses')),
                         ])),
                         const Divider(height: 24),
                         ListTile(
@@ -338,3 +330,202 @@ Color statusColor(TaskStatus status) => switch (status) {
       TaskStatus.submitted => const Color(0xFFBE7A12),
       _ => _accent,
     };
+
+class _InstantPageTransitions extends PageTransitionsBuilder {
+  const _InstantPageTransitions();
+  @override
+  Widget buildTransitions<T>(
+          PageRoute<T> route,
+          BuildContext context,
+          Animation<double> animation,
+          Animation<double> secondaryAnimation,
+          Widget child) =>
+      child;
+}
+
+String studentDegree(Map<String, dynamic> student) {
+  final value =
+      (student['degree'] ?? student['education_level'] ?? '').toString();
+  return switch (value) {
+    'undergraduate' || 'bachelor' || '本科' || '本科生' => '本科生',
+    'master' || '硕士' || '硕士生' => '硕士生',
+    _ => '未设置学历',
+  };
+}
+
+String studentCohort(Map<String, dynamic> student) {
+  final value =
+      (student['enrollment_year'] ?? student['grade'] ?? '').toString();
+  if (value.isEmpty) return '未设置年级';
+  return value.endsWith('级')
+      ? value
+      : '${value.length == 4 ? value.substring(2) : value}级';
+}
+
+class MentorStudentTree extends ConsumerWidget {
+  const MentorStudentTree({super.key});
+  Future<void> editStudent(
+      BuildContext context, WidgetRef ref, Map<String, dynamic> student) async {
+    var degree = studentDegree(student) == '硕士生' ? 'master' : 'undergraduate';
+    var year = (student['enrollment_year'] ?? '').toString();
+    final form = GlobalKey<FormState>();
+    var saving = false;
+    String? error;
+    final saved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+                  title: Text('${student['display_name'] ?? '学生'}的分组'),
+                  content: SizedBox(
+                      width: 360,
+                      child: Form(
+                          key: form,
+                          child:
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                            DropdownButtonFormField<String>(
+                                initialValue: degree,
+                                decoration:
+                                    const InputDecoration(labelText: '学历'),
+                                items: const [
+                                  DropdownMenuItem(
+                                      value: 'undergraduate',
+                                      child: Text('本科生')),
+                                  DropdownMenuItem(
+                                      value: 'master', child: Text('硕士生'))
+                                ],
+                                onChanged: saving ? null : (v) => degree = v!),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                                initialValue: year,
+                                onChanged: (value) => year = value,
+                                enabled: !saving,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                    labelText: '入学年份', hintText: '例如 2024'),
+                                validator: (value) {
+                                  final n = int.tryParse(value ?? '');
+                                  return n == null ||
+                                          n < 1900 ||
+                                          n > DateTime.now().year + 1
+                                      ? '请输入有效的四位入学年份'
+                                      : null;
+                                }),
+                            if (error != null)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: Text(error!,
+                                      style: const TextStyle(
+                                          color: ResearchDesign.red))),
+                            if (saving) const LinearProgressIndicator(),
+                          ]))),
+                  actions: [
+                    TextButton(
+                        onPressed: saving
+                            ? null
+                            : () => Navigator.pop(dialogContext, false),
+                        child: const Text('取消')),
+                    FilledButton(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                if (!form.currentState!.validate()) return;
+                                update(() {
+                                  saving = true;
+                                  error = null;
+                                });
+                                try {
+                                  await ref.read(apiClientProvider).write(
+                                      '/students/${student['id']}/profile',
+                                      {
+                                        'degree': degree,
+                                        'enrollment_year': int.parse(year)
+                                      },
+                                      method: 'PATCH');
+                                  if (dialogContext.mounted) {
+                                    Navigator.pop(dialogContext, true);
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    update(() {
+                                      saving = false;
+                                      error = e.toString();
+                                    });
+                                  }
+                                }
+                              },
+                        child: const Text('保存'))
+                  ],
+                )));
+    if (saved == true) ref.invalidate(studentsProvider);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final students = ref.watch(studentsProvider);
+    final selected = ref.watch(selectedStudentProvider);
+    return students.when(
+      loading: () => const LinearProgressIndicator(),
+      error: (_, __) => TextButton(
+          onPressed: () => ref.invalidate(studentsProvider),
+          child: const Text('重新加载学生')),
+      data: (rows) {
+        if (rows.isEmpty) {
+          return const Padding(
+              padding: EdgeInsets.all(12), child: Text('暂无学生'));
+        }
+        final degrees = ['本科生', '硕士生', '未设置学历']
+            .where((d) => rows.any((s) => studentDegree(s) == d));
+        return Column(children: [
+          for (final degree in degrees)
+            ExpansionTile(
+              key: PageStorageKey('degree-$degree'),
+              initiallyExpanded: true,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+              title: Text(degree, style: const TextStyle(fontSize: 14)),
+              children: [
+                for (final year
+                    in rows
+                        .where((s) => studentDegree(s) == degree)
+                        .map(studentCohort)
+                        .toSet()
+                        .toList()
+                      ..sort())
+                  ExpansionTile(
+                    key: PageStorageKey('$degree-$year'),
+                    initiallyExpanded: true,
+                    tilePadding: const EdgeInsets.only(left: 24, right: 8),
+                    title: Text(year, style: const TextStyle(fontSize: 13)),
+                    children: [
+                      for (final student in rows.where((s) =>
+                          studentDegree(s) == degree &&
+                          studentCohort(s) == year))
+                        ListTile(
+                          dense: true,
+                          contentPadding:
+                              const EdgeInsets.only(left: 36, right: 8),
+                          selected: selected == student['id'],
+                          selectedColor: ResearchDesign.accent,
+                          title: Text((student['display_name'] ??
+                                  student['name'] ??
+                                  '学生')
+                              .toString()),
+                          trailing: IconButton(
+                              icon: const Icon(Icons.edit_outlined, size: 16),
+                              tooltip: '修改学历和年级',
+                              onPressed: () =>
+                                  editStudent(context, ref, student)),
+                          onTap: () {
+                            ref.read(selectedStudentProvider.notifier).state =
+                                student['id'].toString();
+                            context.go('/work');
+                          },
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+        ]);
+      },
+    );
+  }
+}

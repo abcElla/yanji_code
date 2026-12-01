@@ -1,3 +1,4 @@
+import 'package:yanji_mobile/src/design_system.dart';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -8,7 +9,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yanji_mobile/src/app.dart';
 import 'package:yanji_mobile/src/data.dart';
-import 'package:yanji_mobile/src/design_system.dart';
 import 'package:yanji_mobile/src/file_transfer.dart';
 import 'package:yanji_mobile/src/models.dart';
 import 'package:yanji_mobile/src/research_followups.dart';
@@ -98,15 +98,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('撰写方法与局限'), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-sidebar')), findsOneWidget);
-    final panel = find.widgetWithText(ResearchPanel, '任务要求');
+    final panel = find.widgetWithText(ResearchPanel, '任务');
     expect(tester.getSize(panel).width, greaterThan(1200));
     expect(tester.getTopLeft(find.byKey(const ValueKey('sidebar-account'))).dy,
         greaterThan(950));
-    await tester.tap(find.text('整理数据来源与研究范围'));
-    await tester.pumpAndSettle();
-    expect(
-        container.read(routerProvider).routeInformationProvider.value.uri.path,
-        '/tasks/source');
+    expect(find.text('整理数据来源与研究范围'), findsNothing);
     expect(find.byType(TaskDetailScreen), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-sidebar')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -134,8 +130,8 @@ void main() {
     await tester.tap(find.text('保存困难说明'));
     await tester.pumpAndSettle();
     expect(find.text('一起解决这项困难'), findsOneWidget);
-    await tester.ensureVisible(find.text('分析下一步'));
-    await tester.tap(find.text('分析下一步'));
+    await tester.ensureVisible(find.text('开始分析'));
+    await tester.tap(find.text('开始分析'));
     await tester.pumpAndSettle();
     expect(request?['subject']['task_id'], 'writing');
     expect(request?['input']['question'], contains('不知道第一步该收集什么数据'));
@@ -167,7 +163,7 @@ void main() {
         container.read(routerProvider).routeInformationProvider.value.uri.path,
         '/tasks/writing');
     expect(find.byType(TaskDetailScreen), findsOneWidget);
-    expect(tester.getSize(find.widgetWithText(ResearchPanel, '任务要求')).width,
+    expect(tester.getSize(find.widgetWithText(ResearchPanel, '任务')).width,
         greaterThan(1200));
     expect(find.byKey(const ValueKey('workspace-sidebar')), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
@@ -179,40 +175,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('revision selector and analysis share a desktop toolbar',
+  testWidgets(
+      'removed thesis workflow is not reachable through desktop routing',
       (tester) async {
-    final api = tasksApi();
-    api.dio.interceptors.insert(0, InterceptorsWrapper(onRequest: (r, h) {
-      if (r.path == '/theses/thesis') {
-        resolveData(r, h, {
-          'id': 'thesis',
-          'title': '排队等待研究',
-          'student_id': 'student-real',
-          'revisions': [
-            {
-              'id': 'rev',
-              'revision_number': 2,
-              'paper_id': 'paper',
-              'ingest_status': 'ready',
-              'feedback': []
-            }
-          ]
-        });
-      } else {
-        h.next(r);
-      }
-    }));
-    final container = await mount(tester, api);
+    final container = await mount(tester, tasksApi());
     container.read(routerProvider).go('/theses/thesis');
     await tester.pumpAndSettle();
-    final selector = tester.getRect(find.byKey(const ValueKey('current-rev')));
-    final action = tester.getRect(find.ancestor(
-        of: find.text('分析这版稿件'),
-        matching: find.byWidgetPredicate((w) => w is FilledButton)));
-    expect(action.left, greaterThan(selector.right));
-    expect(action.right, lessThanOrEqualTo(1600));
-    expect(find.byType(ResearchHero), findsNothing);
-    expect(find.byType(ThesisDetailScreen), findsOneWidget);
+    expect(find.byType(ThesisDetailScreen), findsNothing);
+    expect(find.text('暂时无法打开页面'), findsOneWidget);
+    expect(find.text('返回总览'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

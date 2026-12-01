@@ -20,10 +20,9 @@ import 'agent_result_cards.dart';
 import 'governance_widgets.dart';
 import 'lab_management_widgets.dart';
 import 'experiment_editor.dart';
+import 'workflow_forms.dart';
 import 'ai_action.dart';
-import 'theses.dart' show ingestLabel;
 import 'research_followups.dart';
-import 'server_settings.dart';
 
 const _pagePadding = EdgeInsets.fromLTRB(20, 16, 20, 28);
 String _text(dynamic value) => value?.toString() ?? '';
@@ -121,6 +120,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final username = TextEditingController();
   final password = TextEditingController();
   bool loading = false;
+  String? ingestStatus;
   String? error;
   @override
   void dispose() {
@@ -226,21 +226,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       },
                                 child: const Text('注册账号'),
                               ),
-                              TextButton.icon(
-                                onPressed: loading || session.isLoading
-                                    ? null
-                                    : () => showDialog<void>(
-                                          context: context,
-                                          barrierDismissible: false,
-                                          builder: (_) =>
-                                              const ServerSettingsDialog(),
-                                        ),
-                                icon: const Icon(Icons.dns_outlined),
-                                label: const Text('服务器设置'),
-                              ),
-                              Text(ref.watch(serverAddressProvider),
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.bodySmall),
                             ]))))));
   }
 }
@@ -396,112 +381,113 @@ class OverviewScreen extends ConsumerWidget {
                     icon: const Icon(LucideIcons.bell, size: 21)),
               ]),
               const SizedBox(height: 18),
-              Container(
-                key: const ValueKey('overview-brand'),
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                    color: ResearchDesign.accent,
-                    borderRadius: ResearchDesign.radius),
-                child: dashboard.when(
-                  data: (d) {
-                    final c =
-                        d['counters'] is Map ? d['counters'] as Map : const {};
-                    return Row(children: [
-                      Expanded(
-                          child: _HeroMetric(
-                              mentor ? '学生' : '任务',
-                              _counter(c,
-                                  mentor ? 'students_total' : 'tasks_total'))),
-                      const SizedBox(width: 16),
-                      Expanded(
-                          child: _HeroMetric(
-                              mentor ? '任务' : '已完成',
-                              _counter(c,
-                                  mentor ? 'tasks_total' : 'tasks_completed'))),
-                      const SizedBox(width: 16),
-                      Expanded(
-                          child:
-                              _HeroMetric('已逾期', _counter(c, 'tasks_overdue'))),
-                    ]);
-                  },
-                  loading: () => const LinearProgressIndicator(
-                      color: Colors.white70, backgroundColor: Colors.white24),
-                  error: (e, _) => const Text('概况加载失败，下拉重试',
-                      style: TextStyle(color: Colors.white70)),
+              if (!mentor)
+                Container(
+                  key: const ValueKey('overview-brand'),
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                      color: ResearchDesign.accent,
+                      borderRadius: ResearchDesign.radius),
+                  child: dashboard.when(
+                    data: (d) {
+                      final c = d['counters'] is Map
+                          ? d['counters'] as Map
+                          : const {};
+                      return Row(children: [
+                        Expanded(
+                            child: _HeroMetric(
+                                mentor ? '学生' : '任务',
+                                _counter(
+                                    c,
+                                    mentor
+                                        ? 'students_total'
+                                        : 'tasks_total'))),
+                        const SizedBox(width: 16),
+                        Expanded(
+                            child: _HeroMetric(
+                                mentor ? '任务' : '已完成',
+                                _counter(
+                                    c,
+                                    mentor
+                                        ? 'tasks_total'
+                                        : 'tasks_completed'))),
+                        const SizedBox(width: 16),
+                        Expanded(
+                            child: _HeroMetric(
+                                '已逾期', _counter(c, 'tasks_overdue'))),
+                      ]);
+                    },
+                    loading: () => const LinearProgressIndicator(
+                        color: Colors.white70, backgroundColor: Colors.white24),
+                    error: (e, _) => const Text('概况加载失败，下拉重试',
+                        style: TextStyle(color: Colors.white70)),
+                  ),
                 ),
-              ),
               const SizedBox(height: 14),
               if (enabled) ...[
                 if (mentor) const MentorLabRadarCard(),
                 if (mentor) const LabTardinessCard(),
-                const ResearchStudentSelector(),
-                const ResearchPlanPanel(compact: true),
+                if (!mentor) const ResearchStudentSelector(),
+                if (!mentor) const ResearchPlanPanel(compact: true),
                 const SizedBox(height: 14),
-                Builder(builder: (context) {
-                  final counters = dashboard.valueOrNull?['counters'] is Map
-                      ? dashboard.valueOrNull!['counters'] as Map
-                      : const {};
-                  final archiveCount = counters['theses_total'];
-                  final reportCount = counters['reports_submitted'] ??
-                      counters['weekly_reports_submitted'];
-                  final readyCount = counters['papers_ready'] is num
-                      ? counters['papers_ready']
-                      : papers.valueOrNull
-                          ?.where((p) => p['ingest_status'] == 'ready')
-                          .length;
-                  return ResearchColumns(minWidth: 150, children: [
-                    OverviewEntry(
-                        key: const ValueKey('overview-theses'),
-                        title: '论文档案',
-                        value:
-                            archiveCount is num ? '$archiveCount 份档案' : '查看档案',
-                        icon: LucideIcons.fileText,
-                        color: ResearchDesign.accent,
-                        onTap: () => context.push('/theses')),
-                    OverviewEntry(
-                        key: const ValueKey('overview-reports'),
-                        title: '周报记录',
-                        value: reportCount is num
-                            ? '$reportCount 份已提交'
-                            : dashboard.isLoading
-                                ? '加载中'
-                                : '查看周报',
-                        icon: LucideIcons.notebookPen,
-                        color: ResearchDesign.blue,
-                        onTap: () => context.go('/work?tab=reports')),
-                    OverviewEntry(
-                        key: const ValueKey('overview-progress'),
-                        title: '科研进度',
-                        value: '查看阶段',
-                        icon: LucideIcons.flag,
-                        color: ResearchDesign.orange,
-                        onTap: () => context.push('/progress')),
-                    OverviewEntry(
-                        key: const ValueKey('overview-library'),
-                        title: '资料文献',
-                        value: readyCount != null
-                            ? '$readyCount 篇已就绪'
-                            : papers.isLoading
-                                ? '加载中'
-                                : '查看资料',
-                        icon: LucideIcons.bookOpen,
-                        color: ResearchDesign.teal,
-                        onTap: () => context.go('/library'))
-                  ]);
-                }),
+                if (!mentor)
+                  Builder(builder: (context) {
+                    final counters = dashboard.valueOrNull?['counters'] is Map
+                        ? dashboard.valueOrNull!['counters'] as Map
+                        : const {};
+                    final reportCount = counters['reports_submitted'] ??
+                        counters['weekly_reports_submitted'];
+                    final readyCount = counters['papers_ready'] is num
+                        ? counters['papers_ready']
+                        : papers.valueOrNull
+                            ?.where((p) => p['ingest_status'] == 'ready')
+                            .length;
+                    return ResearchColumns(minWidth: 150, children: [
+                      OverviewEntry(
+                          key: const ValueKey('overview-reports'),
+                          title: '周报记录',
+                          value: reportCount is num
+                              ? '$reportCount 份已提交'
+                              : dashboard.isLoading
+                                  ? '加载中'
+                                  : '查看周报',
+                          icon: LucideIcons.notebookPen,
+                          color: ResearchDesign.blue,
+                          onTap: () => context.go('/work?tab=reports')),
+                      OverviewEntry(
+                          key: const ValueKey('overview-progress'),
+                          title: '科研进度',
+                          value: '查看阶段',
+                          icon: LucideIcons.flag,
+                          color: ResearchDesign.orange,
+                          onTap: () => context.push('/progress')),
+                      OverviewEntry(
+                          key: const ValueKey('overview-library'),
+                          title: '资料文献',
+                          value: readyCount != null
+                              ? '$readyCount 篇已就绪'
+                              : papers.isLoading
+                                  ? '加载中'
+                                  : '查看资料',
+                          icon: LucideIcons.bookOpen,
+                          color: ResearchDesign.teal,
+                          onTap: () => context.go('/library'))
+                    ]);
+                  }),
                 const SizedBox(height: 14),
                 if (!mentor) const LabTardinessCard(),
-                Row(children: [
-                  Expanded(
-                      child: Text(mentor ? '学生培养状态' : '当前科研任务',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w700))),
-                  TextButton(
-                      onPressed: () => context.go('/work'),
-                      child: Text(mentor ? '查看工作' : '全部任务'))
-                ]),
-                if (mentor) const StudentList() else const TaskList(limit: 3),
-                if (dashboard.valueOrNull != null)
+                if (!mentor)
+                  Row(children: [
+                    Expanded(
+                        child: Text(mentor ? '学生培养状态' : '当前科研任务',
+                            style: const TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700))),
+                    TextButton(
+                        onPressed: () => context.go('/work'),
+                        child: Text(mentor ? '查看工作' : '全部任务'))
+                  ]),
+                if (!mentor) const TaskList(limit: 3),
+                if (!mentor && dashboard.valueOrNull != null)
                   for (final risk in readableRisks(dashboard.valueOrNull!))
                     Card(
                         child: ListTile(
@@ -524,29 +510,23 @@ class OverviewScreen extends ConsumerWidget {
                                       }
                                     }))),
                 const SizedBox(height: 12),
-                if (mentor)
-                  const AiActionPanel(
-                      title: '风险简报',
-                      kind: 'risk_brief',
-                      description: '',
-                      action: '生成风险简报'),
                 if (!mentor)
                   const AiActionPanel(
                       title: '本周周报',
                       kind: 'weekly_report',
                       description: '',
                       action: '生成本周周报'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  TextButton.icon(
-                      onPressed: () => context.push('/assistant'),
-                      icon: const Icon(LucideIcons.messageCircle, size: 18),
-                      label: const Text('科研下一步')),
-                  TextButton.icon(
-                      onPressed: () => context.push('/agent-runs'),
-                      icon: const Icon(Icons.history, size: 18),
-                      label: const Text('运行历史'))
-                ]),
-                if (mentor) const MentorApplicationsCard(),
+                if (!mentor)
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    TextButton.icon(
+                        onPressed: () => context.push('/assistant'),
+                        icon: const Icon(LucideIcons.messageCircle, size: 18),
+                        label: const Text('科研下一步')),
+                    TextButton.icon(
+                        onPressed: () => context.push('/agent-runs'),
+                        icon: const Icon(Icons.history, size: 18),
+                        label: const Text('运行历史'))
+                  ]),
               ] else ...[
                 const SizedBox(height: 12),
                 const MentorConnectionCard()
@@ -737,25 +717,13 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
             children: [
               const SectionHeader('任务与周报'),
               const SizedBox(height: 18),
-              if (mentor)
-                RemoteView(
-                    value: ref.watch(studentsProvider),
-                    retry: () => ref.invalidate(studentsProvider),
-                    builder: (rows) => DropdownButton<String>(
-                        isExpanded: true,
-                        value: rows.any((s) =>
-                                s['id'] == ref.watch(selectedStudentProvider))
-                            ? ref.watch(selectedStudentProvider)
-                            : null,
-                        hint: const Text('选择学生'),
-                        items: rows
-                            .map((s) => DropdownMenuItem(
-                                value: _text(s['id']),
-                                child: Text(_text(s['display_name']))))
-                            .toList(),
-                        onChanged: (id) => ref
-                            .read(selectedStudentProvider.notifier)
-                            .state = id)),
+              if (mentor && MediaQuery.sizeOf(context).width < 840) const ResearchStudentSelector(),
+              if (mentor && MediaQuery.sizeOf(context).width >= 840)
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                        '当前学生：${ref.watch(studentsProvider).valueOrNull?.where((s) => s['id'] == ref.watch(selectedStudentProvider)).map((s) => s['display_name']).firstOrNull ?? '请从左侧选择学生'}',
+                        style: const TextStyle(fontWeight: FontWeight.w600))),
               SegmentedButton<int>(segments: const [
                 ButtonSegment(value: 0, label: Text('任务')),
                 ButtonSegment(value: 1, label: Text('周报'))
@@ -782,39 +750,19 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                     title: mentor ? 'AI 调整安排' : 'AI 下一步',
                     kind: mentor ? 'risk_brief' : 'research_qa',
                     question: '对照我的任务和当前阶段目标，哪些任务需要优先完成？缺少什么材料？请说明依据。',
-                    description: mentor
-                        ? '分析未来 7 天的风险，调整建议由导师确认后生效。'
-                        : '结合当前任务与实验进展，帮你排好下一步优先级。',
+                    description: '',
                     action: '分析任务安排',
                     compact: true),
-                const TaskList(compact: true),
                 if (!mentor)
-                  OutlinedButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => perform(context, () async {
-                                final title = await askText(context, '新建个人任务');
-                                if (title == null) return;
-                                setState(() => busy = true);
-                                try {
-                                  await ref
-                                      .read(apiClientProvider)
-                                      .write('/tasks', {
-                                    'student_id': ref
-                                        .read(sessionProvider)
-                                        .valueOrNull!
-                                        .id,
-                                    'title': title,
-                                    'type': 'other'
-                                  });
-                                  ref.invalidate(tasksProvider);
-                                  ref.invalidate(dashboardProvider);
-                                } finally {
-                                  if (mounted) setState(() => busy = false);
-                                }
-                              }),
-                      icon: const Icon(Icons.add),
-                      label: const Text('新建个人任务'))
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const PersonalTaskForm())),
+                          icon: const Icon(Icons.add),
+                          label: const Text('新建个人任务'))),
+                const TaskList(compact: true),
               ],
               if (tab == 1) ...[
                 WordReportHubCard(actions: [
@@ -836,20 +784,25 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                                             .read(
                                                 selectedReportProvider.notifier)
                                             .state = _text(r['id']);
-                                        if (context.mounted) { context.push('/report'); }
+                                        if (context.mounted) {
+                                          context.push('/report');
+                                        }
                                       } finally {
-                                        if (mounted) { setState(() => busy = false); }
+                                        if (mounted) {
+                                          setState(() => busy = false);
+                                        }
                                       }
                                     }),
                             child: const Text('在线填写'))),
-                  AiActionPanel(
-                      title: mentor ? 'AI 周报风险分析' : 'AI 生成周报',
-                      compact: true,
-                      kind: mentor ? 'risk_brief' : 'weekly_report',
-                      description: mentor
-                          ? '结合这位学生的任务和周报梳理需要指导的问题。'
-                          : '汇总本周已确认的实验与进展，核对后生成周报草稿。',
-                      action: mentor ? '分析本周风险' : '生成周报草稿'),
+                  if (!mentor)
+                    AiActionPanel(
+                        title: 'AI 生成周报',
+                        compact: true,
+                        kind: mentor ? 'risk_brief' : 'weekly_report',
+                        description: mentor
+                            ? '结合这位学生的任务和周报梳理需要指导的问题。'
+                            : '汇总本周已确认的实验与进展，核对后生成周报草稿。',
+                        action: mentor ? '分析本周风险' : '生成周报草稿'),
                 ]),
                 const Text('在线周报',
                     style:
@@ -889,52 +842,83 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  static const categories = ['求职经验', '导师经验', '文献学习', '论文写作'];
+  String search = '', category = '全部';
   bool busy = false;
-  String search = '';
   Future<void> upload() async {
-    final memberships = ref.read(sessionProvider).valueOrNull!.memberships;
-    if (memberships.isEmpty) throw const ApiFailure('需要先加入实验室才能导入文献');
-    final selection = await FilePicker.pickFiles(
+    final session = ref.read(sessionProvider).valueOrNull!;
+    bool sameUser() => mounted && ref.read(sessionProvider).valueOrNull?.authorizationKey == session.authorizationKey;
+    if (session.memberships.isEmpty) throw const ApiFailure('请先加入实验室');
+    final picked = await FilePicker.pickFiles(
         type: FileType.custom,
-        withData: kIsWeb,
-        allowedExtensions: ['pdf', 'docx']);
-    if (selection == null || !mounted) return;
-    final file = selection.files.single;
-    if (kIsWeb ? file.bytes == null : file.path == null) {
-      throw const ApiFailure('无法读取选中的文件');
-    }
+        allowedExtensions: ['pdf', 'docx'],
+        withData: kIsWeb);
+    if (picked == null || !mounted || !sameUser()) return;
+    final file = picked.files.single;
+    if (file.size > 20 * 1024 * 1024) throw const ApiFailure('文件不能超过20 MiB');
+    final title = TextEditingController(text: file.name);
+    String selectedCategory = category == '全部' ? '文献学习' : category;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, setLocal) => AlertDialog(
+                    title: const Text('上传资料'),
+                    content: SizedBox(
+                        width: 480,
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          TextField(
+                              controller: title,
+                              decoration:
+                                  const InputDecoration(labelText: '资料名称')),
+                          const SizedBox(height: 16),
+                          DropdownButtonFormField<String>(
+                              initialValue: selectedCategory,
+                              decoration:
+                                  const InputDecoration(labelText: '分类'),
+                              items: categories
+                                  .map((v) => DropdownMenuItem(
+                                      value: v, child: Text(v)))
+                                  .toList(),
+                              onChanged: (v) =>
+                                  setLocal(() => selectedCategory = v!)),
+                          const SizedBox(height: 12),
+                          Text(file.name),
+                        ])),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(c, false),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(c, true),
+                          child: const Text('上传'))
+                    ])));
+    final name = title.text.trim();
+    title.dispose();
+    if (confirmed != true || !sameUser()) return;
+    if (name.isEmpty) throw const ApiFailure('请输入资料名称');
     setState(() => busy = true);
     try {
       final api = ref.read(apiClientProvider);
-      if (file.size > 20 * 1024 * 1024) {
-        throw const ApiFailure('PDF/DOCX 文件不能超过 20 MiB');
-      }
-      final digest = await pickedFileDigest(file);
-      final identity =
-          '${api.dio.options.baseUrl}:${api.userScope}:${memberships.first['lab_id']}:$digest';
-      final slot = 'upload_${Uri.encodeComponent(identity)}';
-      const storage = SessionController.storage;
-      final uploadId = await storage.read(key: slot) ?? const Uuid().v4();
-      await storage.write(key: slot, value: uploadId);
+      final uploadId = const Uuid().v4();
+      final multipart = await pickedMultipart(file);
+      if (!sameUser()) return;
       final uploaded = await api.request('POST', '/files',
           key: uploadId,
           body: FormData.fromMap({
-            'file': await pickedMultipart(file),
+            'file': multipart,
             'purpose': 'paper',
-            'lab_id': memberships.first['lab_id'],
+            'lab_id': session.memberships.first['lab_id'],
             'client_upload_id': uploadId
           }));
-      final fileId = uploaded['file_id'];
-      try {
-        await api.write('/papers',
-            {'file_id': fileId, 'title': file.name, 'visibility': 'private'});
-      } on ApiFailure catch (e) {
-        if (e.code != 'PAPER_EXISTS') rethrow;
-        final papers = await api.list('/papers');
-        if (!papers.any((paper) => paper['file_id'] == fileId)) rethrow;
-      }
-      await storage.delete(key: slot);
-      ref.invalidate(papersProvider);
+      if (!sameUser()) return;
+      await api.write('/papers', {
+        'file_id': uploaded['file_id'],
+        'title': name,
+        'visibility': 'lab',
+        'category': selectedCategory
+      });
+      if (sameUser()) ref.invalidate(papersProvider);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -943,204 +927,172 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     if (ref.watch(sessionProvider).valueOrNull?.collaborationEnabled != true) {
-      return ListView(
-          padding: _pagePadding, children: const [MentorConnectionCard()]);
+      return ListView(padding: _pagePadding, children: const [MentorConnectionCard()]);
     }
+    final session = ref.watch(sessionProvider).valueOrNull!;
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
-    final selected = ref.watch(selectedStudentProvider);
-    final students = ref.watch(studentsProvider).valueOrNull ?? [];
-    final ownerNames = {
-      for (final student in students)
-        student['id'].toString(): _text(student['display_name']),
-      if (ref.watch(sessionProvider).valueOrNull != null)
-        ref.watch(sessionProvider).valueOrNull!.id:
-            ref.watch(sessionProvider).valueOrNull!.name,
-    };
-    final selectedName = ownerNames[selected];
-    final canViewNotes = !mentor ||
-        (ref
-                .watch(studentsProvider)
-                .valueOrNull
-                ?.any((s) => s['id'] == selected) ==
-            true);
     return RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(papersProvider);
           await ref.read(papersProvider.future);
         },
-        child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: _pagePadding,
-            children: [
-              Row(children: [
-                Expanded(
-                    child: Text('资料',
-                        style: Theme.of(context).textTheme.headlineSmall)),
-                FilledButton.icon(
-                    onPressed: busy ||
-                            ref
-                                    .watch(sessionProvider)
-                                    .valueOrNull
-                                    ?.collaborationEnabled !=
-                                true
-                        ? null
-                        : () => perform(context, upload),
-                    icon: const Icon(Icons.upload_file),
-                    label: Text(busy ? '上传中' : '导入'))
-              ]),
-              const SizedBox(height: 18),
-              if (mentor) ...[
-                Row(children: [
-                  Expanded(
-                      child: Text(
-                          selectedName != null
-                              ? '$selectedName的资料与阅读笔记'
-                              : '全组资料，选择学生后查看其阅读笔记。',
-                          style: const TextStyle(color: ResearchDesign.muted))),
-                  TextButton(
-                      onPressed: selected == null
-                          ? null
-                          : () => ref
-                              .read(selectedStudentProvider.notifier)
-                              .state = null,
-                      child: const Text('全组资料')),
-                ]),
-                const SizedBox(height: 8),
-                RemoteView(
-                    value: ref.watch(studentsProvider),
-                    retry: () => ref.invalidate(studentsProvider),
-                    builder: (rows) => rows.isEmpty
-                        ? const ResearchEmpty('暂无已绑定学生，请先完成师生绑定。')
-                        : DropdownButtonFormField<String>(
-                            key: ValueKey(selected),
-                            initialValue: rows.any((s) => s['id'] == selected)
-                                ? selected
-                                : null,
-                            isExpanded: true,
-                            decoration:
-                                const InputDecoration(labelText: '选择学生'),
-                            items: rows
-                                .map((s) => DropdownMenuItem(
-                                    value: s['id'].toString(),
-                                    child: Text(_text(s['display_name']))))
-                                .toList(),
-                            onChanged: (id) => ref
-                                .read(selectedStudentProvider.notifier)
-                                .state = id)),
-                const SizedBox(height: 16),
-              ],
-              TextField(
-                  onChanged: (v) => setState(() => search = v),
-                  decoration: const InputDecoration(
-                      hintText: '搜索文献', prefixIcon: Icon(Icons.search))),
-              Card(
-                  child: ListTile(
-                      leading: const ResearchIcon(Icons.article_outlined,
-                          color: ResearchDesign.blue),
-                      title: const Text('论文档案'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/theses'))),
-              const SizedBox(height: 18),
-              RemoteView(
-                  value: ref.watch(libraryPapersProvider),
-                  retry: () => ref.invalidate(papersProvider),
-                  builder: (rows) {
-                    final filtered = rows
-                        .where((p) => _text(p['title'])
+        child: ListView(padding: _pagePadding, children: [
+          Row(children: [
+            Expanded(
+                child: Text('资料',
+                    style: Theme.of(context).textTheme.headlineSmall)),
+            FilledButton.icon(
+                onPressed: busy ? null : () => perform(context, upload),
+                icon: const Icon(Icons.upload_file),
+                label: Text(busy ? '上传中' : '上传资料'))
+          ]),
+          const SizedBox(height: 16),
+          Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ['全部', ...categories]
+                  .map((v) => ChoiceChip(
+                      label: Text(v),
+                      selected: category == v,
+                      onSelected: (_) => setState(() => category = v)))
+                  .toList()),
+          const SizedBox(height: 16),
+          TextField(
+              onChanged: (v) => setState(() => search = v),
+              decoration: const InputDecoration(
+                  hintText: '搜索资料名称或上传者', prefixIcon: Icon(Icons.search))),
+          const SizedBox(height: 16),
+          RemoteView(
+              value: ref.watch(papersProvider),
+              retry: () => ref.invalidate(papersProvider),
+              builder: (rows) {
+                final filtered = rows
+                    .where((p) =>
+                        (category == '全部' ||
+                            (p['category'] ?? '文献学习') == category) &&
+                        ('${p['title']} ${p['owner_name'] ?? ''}')
                             .toLowerCase()
-                            .contains(search.toLowerCase()))
-                        .toList();
-                    return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (filtered.isEmpty) _empty('暂无匹配的资料'),
-                          ...filtered.map((p) => Card(
-                              child: Padding(
-                                  padding: const EdgeInsets.all(18),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              const ResearchIcon(
-                                                  Icons.menu_book_outlined,
-                                                  color: ResearchDesign.teal),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                  child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                    Text(_text(p['title']),
-                                                        style: const TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            height: 1.4)),
-                                                    if (mentor)
-                                                      Padding(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .only(top: 5),
-                                                          child: Text(
-                                                              '上传者：${ownerNames[p['owner_id']] ?? p['owner_name'] ?? '实验室成员'}',
-                                                              style: const TextStyle(
-                                                                  fontSize: 13,
-                                                                  color: ResearchDesign
-                                                                      .muted))),
-                                                    const SizedBox(height: 5),
-                                                    Text(
-                                                        ingestLabel(
-                                                            p['ingest_status']),
-                                                        style: TextStyle(
-                                                            fontSize: 13,
-                                                            color: p['ingest_status'] ==
-                                                                    'ready'
-                                                                ? ResearchDesign
-                                                                    .teal
-                                                                : p['ingest_status'] ==
-                                                                        'failed'
-                                                                    ? ResearchDesign
-                                                                        .red
-                                                                    : ResearchDesign
-                                                                        .orange)),
-                                                  ])),
-                                            ]),
-                                        const SizedBox(height: 10),
-                                        Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              Align(
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  child: OutlinedButton.icon(
-                                                      onPressed: canViewNotes
-                                                          ? () => context.push(
-                                                              '/papers/${Uri.encodeComponent(p['id'].toString())}')
-                                                          : null,
-                                                      icon: const Icon(
-                                                          Icons.edit_note),
-                                                      label:
-                                                          const Text('查看笔记'))),
-                                              AiActionPanel(
-                                                  title: '文献解读',
-                                                  kind: 'paper_guide',
-                                                  paperId: p['id'].toString(),
-                                                  compact: true,
-                                                  enabled: p['ingest_status'] ==
-                                                          'ready' &&
-                                                      canViewNotes,
-                                                  description: '',
-                                                  action: 'AI 导读'),
-                                            ])
-                                      ]))))
-                        ]);
-                  }),
-            ]));
+                            .contains(search.trim().toLowerCase()))
+                    .toList();
+                return Card(
+                    child: Column(children: [
+                  if (filtered.isEmpty)
+                    const Padding(
+                        padding: EdgeInsets.all(24), child: Text('暂无匹配的资料')),
+                  ...filtered.map((p) => _SharedResourceRow(
+                      key: ValueKey(p['id']),
+                      paper: p,
+                      canDelete: p['owner_id'] == session.id || (mentor && (ref.watch(studentsProvider).valueOrNull?.any((student) => student['id'] == p['owner_id']) ?? false))))
+                ]));
+              }),
+        ]));
+  }
+}
+
+class _SharedResourceRow extends ConsumerStatefulWidget {
+  const _SharedResourceRow(
+      {super.key, required this.paper, required this.canDelete});
+  final Map<String, dynamic> paper;
+  final bool canDelete;
+  @override
+  ConsumerState<_SharedResourceRow> createState() => _SharedResourceRowState();
+}
+
+class _SharedResourceRowState extends ConsumerState<_SharedResourceRow> {
+  String? content, error;
+  bool loading = false;
+  String? ingestStatus;
+  Future<void> load() async {
+    if ((content?.isNotEmpty ?? false) || loading) return;
+    setState(() { loading = true; error = null; });
+    try {
+      final detail = await ref
+          .read(apiClientProvider)
+          .get('/papers/${widget.paper['id']}');
+      if (mounted) setState(() { content = _text(detail['content']); ingestStatus = detail['ingest_status']?.toString(); });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> download() async {
+    final api = ref.read(apiClientProvider);
+    final r = await api.dio.get<List<int>>(
+        '/files/${widget.paper['file_id']}/download',
+        options: Options(responseType: ResponseType.bytes));
+    final mime = r.headers.value('content-type') ?? 'application/octet-stream';
+    final ext = mime.contains('pdf') ? '.pdf' : '.docx';
+    final name = _text(widget.paper['title']);
+    await saveDownloadedFile(
+        r.data!, name.endsWith(ext) ? name : '$name$ext', mime);
+  }
+
+  Future<void> remove() async {
+    final yes = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: const Text('删除资料？'),
+                content: Text(_text(widget.paper['title'])),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('取消')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('删除'))
+                ]));
+    if (yes != true) return;
+    await ref.read(apiClientProvider).request(
+        'DELETE', '/papers/${widget.paper['id']}',
+        body: {'expected_version': widget.paper['version']});
+    ref.invalidate(papersProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.paper;
+    return ExpansionTile(
+        title: Text(_text(p['title'])),
+        subtitle:
+            Text('${p['owner_name'] ?? '上传者'} · ${p['category'] ?? '文献学习'}'),
+        onExpansionChanged: (open) {
+          if (open) load();
+        },
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (loading) const LinearProgressIndicator(),
+          if (error != null)
+            TextButton(
+                onPressed: () => perform(context, load),
+                child: const Text('加载失败，重试')),
+          if (content != null)
+            Align(
+                alignment: Alignment.centerLeft,
+                child: SelectableText(
+                    content!.isEmpty ? '资料正在解析，稍后重新展开查看。' : content!)),
+          const SizedBox(height: 12),
+          Row(children: [
+            TextButton.icon(
+                onPressed: () => perform(context, download),
+                icon: const Icon(Icons.download),
+                label: const Text('下载')),
+            if (widget.canDelete)
+              TextButton.icon(
+                  onPressed: () => perform(context, remove),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('删除'))
+          ]),
+          AiActionPanel(
+              title: 'AI摘要',
+              kind: 'paper_guide',
+              paperId: _text(p['id']),
+              action: 'AI摘要',
+              description: '',
+              question: '请用一段通俗易懂的中文概括这份资料主要讲了什么，不要使用复杂术语。',
+              enabled: (ingestStatus ?? p['ingest_status']) == 'ready'),
+        ]);
   }
 }
 
@@ -1171,13 +1123,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         const MentorConnectionCard(),
       if (session != null && ref.watch(roleProvider) == UserRole.mentor)
         const MentorApplicationsCard(),
-      if (session != null && ref.watch(roleProvider) == UserRole.mentor)
-        Card(
-            child: ListTile(
-                leading: const Icon(Icons.school_outlined),
-                title: const Text('科研指导'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/guidance'))),
       if (session != null &&
           session.roles.contains('student') &&
           session.roles.contains('mentor'))
@@ -1190,13 +1135,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             },
             title: const Text('导师视图')),
       const SizedBox(height: 18),
-      Card(
-          child: ListTile(
-              leading: const ResearchIcon(Icons.article_outlined,
-                  color: ResearchDesign.blue),
-              title: const Text('论文档案'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/theses'))),
       OutlinedButton(
           onPressed: busy
               ? null
@@ -1269,7 +1207,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   }
 
   Future<void> submitForReview(ResearchTask task) async {
-    if (busy || task.blockingReason?.trim().isNotEmpty == true) return;
+    if (busy) return;
     if (task.stageId == null) return transition(task, 'submitted');
     setState(() => busy = true);
     try {
@@ -1348,7 +1286,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
         : [
             for (final event in ref.watch(taskEventsProvider(id)).valueOrNull ??
                 <Map<String, dynamic>>[])
-              if (event['to_status'] == 'blocked' && event['comment'] != null)
+              if (event['to_status'] == 'blocked' && event['from_status'] != 'blocked' && event['comment'] != null)
                 event,
           ]
       ..sort((a, b) => (b['created_at']?.toString() ?? '')
@@ -1359,7 +1297,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
             : difficultyEvents.first['comment'].toString());
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
     return Scaffold(
-        appBar: AppBar(title: const Text('任务记录')),
+        appBar: AppBar(title: const Text('任务详情')),
         body: id == null
             ? _empty('请先选择任务')
             : SingleChildScrollView(
@@ -1371,94 +1309,20 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     builder: (task) => Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              ResearchPanel(
-                                  title: task.title,
-                                  icon: task.type == '实验'
-                                      ? Icons.science_outlined
-                                      : Icons.task_alt,
-                                  color: task.type == '实验'
-                                      ? ResearchDesign.blue
-                                      : ResearchDesign.accent,
-                                  child: Wrap(
-                                      spacing: 10,
-                                      runSpacing: 8,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        StatusPill(task.status),
-                                        Text('${task.type} · ${task.dueLabel}')
-                                      ])),
-                              ResearchPanel(
-                                  title: '任务要求',
-                                  icon: LucideIcons.flag,
-                                  child: ResearchColumns(children: [
-                                    Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Text('任务目标',
-                                              style: TextStyle(
-                                                  fontWeight: FontWeight.w600)),
-                                          const SizedBox(height: 8),
-                                          Text(task.description.isEmpty
-                                              ? '暂未填写目标，可向导师确认要求。'
-                                              : isSystemRecord(task.description)
-                                                  ? '请按照任务标题完成工作，并保存过程与结果。'
-                                                  : researchCopy(
-                                                      task.description)),
-                                        ]),
-                                    Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Text('完成要求',
-                                              style: TextStyle(
-                                                  fontWeight: FontWeight.w600)),
-                                          const SizedBox(height: 8),
-                                          if (task.criteria.isEmpty)
-                                            const Text('暂未填写完成要求，请向导师确认。'),
-                                          for (final item in task.criteria)
-                                            Padding(
-                                                padding: const EdgeInsets.only(
-                                                    bottom: 8),
-                                                child: Text(
-                                                    '• ${researchCopy(item)}')),
-                                        ]),
-                                  ])),
-                              if (task.dependencyIds.isNotEmpty ||
-                                  task.blockingReason?.trim().isNotEmpty ==
-                                      true)
-                                ResearchPanel(
-                                  title: '前置任务',
-                                  icon: Icons.account_tree_outlined,
-                                  color: ResearchDesign.orange,
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (task.blockingReason
-                                                ?.trim()
-                                                .isNotEmpty ==
-                                            true)
-                                          Text(task.blockingReason!),
-                                        for (final dependencyId
-                                            in task.dependencyIds)
-                                          _TaskDependencyLink(
-                                              taskId: dependencyId),
-                                      ]),
-                                ),
-                              if (!widget.updateMaterials)
-                                ResearchPanel(
-                                    title: '任务记录',
-                                    icon: LucideIcons.notebookPen,
-                                    child: ExperimentEditorScreen(
-                                        key: ValueKey(task.id),
-                                        taskId: task.id,
-                                        stageId: task.stageId,
-                                        studentId: mentor
-                                            ? ref.watch(selectedStudentProvider)
-                                            : null,
-                                        embedded: true)),
+                              TaskContentForm(
+                                  task: task,
+                                  difficulty: difficulty,
+                                  recordEditor: widget.updateMaterials
+                                      ? const SizedBox.shrink()
+                                      : ExperimentEditorScreen(
+                                          key: ValueKey(task.id),
+                                          taskId: task.id,
+                                          stageId: task.stageId,
+                                          studentId: mentor
+                                              ? ref.watch(
+                                                  selectedStudentProvider)
+                                              : null,
+                                          embedded: true)),
                               Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 16),
@@ -1480,7 +1344,9 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                                                 returnOnSave:
                                                                     true)));
                                                 if (saved == true &&
-                                                    context.mounted) { Navigator.pop(context, true); }
+                                                    context.mounted) {
+                                                  Navigator.pop(context, true);
+                                                }
                                               },
                                               child: const Text('修改或添加材料')),
                                         if (!mentor &&
@@ -1503,11 +1369,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                             task.status ==
                                                 TaskStatus.inProgress)
                                           FilledButton(
-                                              onPressed: busy ||
-                                                      task.blockingReason
-                                                              ?.trim()
-                                                              .isNotEmpty ==
-                                                          true
+                                              onPressed: busy
                                                   ? null
                                                   : () => perform(
                                                       context,
@@ -1530,30 +1392,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                               icon: const Icon(
                                                   Icons.help_outline),
                                               label: const Text('遇到困难')),
-                                        if (!mentor &&
-                                            task.stageId == null &&
-                                            task.createdBy != null &&
-                                            task.createdBy ==
-                                                ref
-                                                    .watch(sessionProvider)
-                                                    .valueOrNull
-                                                    ?.id &&
-                                            [
-                                              TaskStatus.inProgress,
-                                              TaskStatus.blocked,
-                                              TaskStatus.submitted
-                                            ].contains(task.status))
-                                          FilledButton(
-                                            onPressed: busy
-                                                ? null
-                                                : () => perform(
-                                                    context,
-                                                    () => transition(
-                                                        task, 'completed')),
-                                            child: const Text('完成个人任务'),
-                                          ),
-                                        if (mentor &&
-                                            task.status == TaskStatus.submitted)
+                                        if (task.status != TaskStatus.completed)
                                           FilledButton(
                                               onPressed: busy
                                                   ? null
@@ -1561,7 +1400,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                                       context,
                                                       () => transition(
                                                           task, 'completed')),
-                                              child: const Text('验收通过')),
+                                              child: const Text('标记完成')),
                                         if (mentor &&
                                             task.status == TaskStatus.submitted)
                                           OutlinedButton.icon(
@@ -1575,111 +1414,19 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                               icon: const Icon(Icons.edit_note),
                                               label: const Text('退回补充')),
                                       ])),
-                              RemoteView(
-                                value: ref.watch(taskEventsProvider(id)),
-                                retry: () =>
-                                    ref.invalidate(taskEventsProvider(id)),
-                                builder: (events) {
-                                  final comments = events
-                                      .where((e) =>
-                                          (e['comment']?.toString().trim() ??
-                                                  '')
-                                              .isNotEmpty &&
-                                          !isSystemRecord(
-                                              e['comment'].toString()))
-                                      .toList();
-                                  if (comments.isEmpty) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return ResearchPanel(
-                                    title: '任务沟通记录',
-                                    icon: Icons.forum_outlined,
-                                    color: ResearchDesign.teal,
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          for (final event in comments)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  bottom: 12),
-                                              child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                        event['from_status'] ==
-                                                                event[
-                                                                    'to_status']
-                                                            ? '调整安排'
-                                                            : switch (event[
-                                                                'to_status']) {
-                                                                'blocked' =>
-                                                                  '遇到困难',
-                                                                'in_progress' =>
-                                                                  event['from_status'] ==
-                                                                          'submitted'
-                                                                      ? '导师退回补充'
-                                                                      : '开始或恢复任务',
-                                                                'completed' =>
-                                                                  '任务完成',
-                                                                'submitted' =>
-                                                                  '提交验收',
-                                                                _ => '任务更新',
-                                                              },
-                                                        style: const TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            color:
-                                                                ResearchDesign
-                                                                    .teal)),
-                                                    const SizedBox(height: 4),
-                                                    Text(researchCopy(
-                                                        event['comment']
-                                                            .toString())),
-                                                  ]),
-                                            ),
-                                        ]),
-                                  );
-                                },
-                              ),
-                              AiActionPanel(
-                                  title: task.status == TaskStatus.blocked
-                                      ? '一起解决这项困难'
-                                      : 'AI 分析下一步',
-                                  kind: mentor ? 'risk_brief' : 'research_qa',
-                                  taskId: task.id,
-                                  stageId: task.stageId,
-                                  question:
-                                      '任务：${task.title}。目标：${task.description}。困难：$difficulty。请结合已保存的任务记录给出下一步建议。',
-                                  description: '',
-                                  action: '分析下一步'),
+                              if (!mentor)
+                                AiActionPanel(
+                                    title: task.status == TaskStatus.blocked
+                                        ? '一起解决这项困难'
+                                        : 'AI 分析下一步',
+                                    kind: mentor ? 'risk_brief' : 'research_qa',
+                                    taskId: task.id,
+                                    stageId: task.stageId,
+                                    question:
+                                        '任务：${task.title}。目标：${task.description}。困难：$difficulty。请结合已保存的任务记录给出下一步建议。',
+                                    description: '',
+                                    action: '开始分析'),
                             ]))));
-  }
-}
-
-class _TaskDependencyLink extends ConsumerWidget {
-  const _TaskDependencyLink({required this.taskId});
-  final String taskId;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ref.watch(taskProvider(taskId)).when(
-          data: (task) => TextButton.icon(
-            onPressed: () => context.push('/tasks/$taskId'),
-            icon: const Icon(Icons.arrow_forward),
-            label: Row(children: [
-              Expanded(child: Text(task.title)),
-              const SizedBox(width: 8),
-              StatusPill(task.status),
-            ]),
-          ),
-          loading: () => const ListTile(title: Text('正在加载前置任务…')),
-          error: (_, __) => TextButton.icon(
-            onPressed: () => ref.invalidate(taskProvider(taskId)),
-            icon: const Icon(Icons.refresh),
-            label: const Text('前置任务加载失败，重试'),
-          ),
-        );
   }
 }
 
@@ -1690,44 +1437,9 @@ class WeeklyReportScreen extends ConsumerStatefulWidget {
 }
 
 class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
-  bool busy = false;
-  Future<void> write(String id, Map<String, dynamic> body, String action,
-      {String method = 'POST'}) async {
-    setState(() => busy = true);
-    try {
-      await ref
-          .read(apiClientProvider)
-          .write('/weekly-reports/$id$action', body, method: method);
-      ref.invalidate(reportProvider(id));
-      ref.invalidate(reportsProvider);
-      ref.invalidate(dashboardProvider);
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final id = ref.watch(selectedReportProvider);
-    final mentor = ref.watch(roleProvider) == UserRole.mentor;
-    const sections = {
-      'done_items': '本周完成工作',
-      'issues': '遇到的问题',
-      'next_plan': '下周计划',
-      'help_needed': '需要导师帮助'
-    };
-    const icons = {
-      'done_items': Icons.task_alt,
-      'issues': Icons.help_outline,
-      'next_plan': Icons.edit_calendar_outlined,
-      'help_needed': Icons.chat_bubble_outline
-    };
-    const colors = {
-      'done_items': ResearchDesign.blue,
-      'issues': ResearchDesign.orange,
-      'next_plan': ResearchDesign.teal,
-      'help_needed': ResearchDesign.accent
-    };
     return Scaffold(
         appBar: AppBar(title: const Text('周报')),
         body: id == null
@@ -1737,226 +1449,8 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                 child: RemoteView(
                     value: ref.watch(reportProvider(id)),
                     retry: () => ref.invalidate(reportProvider(id)),
-                    builder: (r) {
-                      final editable = !mentor &&
-                          ['draft', 'changes_requested'].contains(r['status']);
-                      return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ResearchPanel(
-                                title: '${r['week_start']} 周报',
-                                icon: Icons.description_outlined,
-                                color: ResearchDesign.blue,
-                                child: Text('状态：${const {
-                                      'draft': '草稿',
-                                      'submitted': '待导师审阅',
-                                      'reviewed': '已阅',
-                                      'changes_requested': '需要修改'
-                                    }[r['status']] ?? '待处理'}')),
-                            for (final section in sections.entries)
-                              ResearchPanel(
-                                  title: section.value,
-                                  icon: icons[section.key]!,
-                                  color: colors[section.key]!,
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (objectRows(r[section.key]).isEmpty)
-                                          Text(
-                                              editable
-                                                  ? '还没有填写，点击下方添加内容。'
-                                                  : '暂无内容',
-                                              style: const TextStyle(
-                                                  color: ResearchDesign.muted)),
-                                        for (final item
-                                            in objectRows(r[section.key])) ...[
-                                          Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(
-                                                  child: Padding(
-                                                      padding: const EdgeInsets
-                                                          .symmetric(
-                                                          vertical: 8),
-                                                      child: Text(_text(
-                                                          item['text'])))),
-                                              if (editable)
-                                                IconButton(
-                                                    tooltip: '修改条目',
-                                                    icon: const Icon(
-                                                        Icons.edit_outlined,
-                                                        size: 20),
-                                                    onPressed: busy
-                                                        ? null
-                                                        : () => perform(context,
-                                                                () async {
-                                                              final text = await askText(
-                                                                  context,
-                                                                  '修改${section.value}',
-                                                                  initial: _text(
-                                                                      item[
-                                                                          'text']),
-                                                                  lines: 3);
-                                                              if (text !=
-                                                                      null &&
-                                                                  ref.read(
-                                                                          selectedReportProvider) ==
-                                                                      id) {
-                                                                await write(
-                                                                    id,
-                                                                    reportItemPatch(
-                                                                        r,
-                                                                        section
-                                                                            .key,
-                                                                        text,
-                                                                        itemId: _text(item[
-                                                                            'id'])),
-                                                                    '',
-                                                                    method:
-                                                                        'PATCH');
-                                                              }
-                                                            }))
-                                            ],
-                                          ),
-                                          SourceReferences(item['source_refs']),
-                                        ],
-                                        if (editable)
-                                          Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: TextButton.icon(
-                                                  icon: const Icon(Icons.add,
-                                                      size: 18),
-                                                  label: const Text('添加条目'),
-                                                  onPressed: busy
-                                                      ? null
-                                                      : () => perform(context,
-                                                              () async {
-                                                            final text =
-                                                                await askText(
-                                                                    context,
-                                                                    '添加${section.value}',
-                                                                    lines: 3);
-                                                            if (text != null &&
-                                                                ref.read(
-                                                                        selectedReportProvider) ==
-                                                                    id) {
-                                                              await write(
-                                                                  id,
-                                                                  reportItemPatch(
-                                                                      r,
-                                                                      section
-                                                                          .key,
-                                                                      text),
-                                                                  '',
-                                                                  method:
-                                                                      'PATCH');
-                                                            }
-                                                          }))),
-                                      ])),
-                            if (!mentor && r['status'] == 'changes_requested')
-                              const ResearchEmpty('周报已退回，请先修改并保存条目，再提交。',
-                                  icon: Icons.edit_note),
-                            if (!mentor && r['status'] == 'draft')
-                              FilledButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () => perform(
-                                          context,
-                                          () => write(
-                                              id,
-                                              {
-                                                'expected_version': r['version']
-                                              },
-                                              '/submit')),
-                                  child: const Text('提交周报')),
-                            if (objectRows(r['reviews']).isNotEmpty)
-                              ResearchPanel(
-                                  title: '导师意见',
-                                  icon: Icons.chat_bubble_outline,
-                                  color: ResearchDesign.teal,
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        for (final review
-                                            in objectRows(r['reviews']))
-                                          ListTile(
-                                              contentPadding: EdgeInsets.zero,
-                                              title:
-                                                  Text(_text(review['body'])),
-                                              subtitle: Text(const {
-                                                    'reviewed': '导师已阅',
-                                                    'changes_requested': '请补充修改'
-                                                  }[review['decision']] ??
-                                                  '导师反馈'))
-                                      ])),
-                            if (mentor && r['status'] == 'submitted')
-                              ResearchPanel(
-                                  title: '审阅这份周报',
-                                  icon: Icons.fact_check_outlined,
-                                  color: ResearchDesign.orange,
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        for (final decision in const {
-                                          'reviewed': '发布反馈',
-                                          'changes_requested': '要求修改'
-                                        }.entries)
-                                          OutlinedButton(
-                                              onPressed: busy
-                                                  ? null
-                                                  : () => perform(context,
-                                                          () async {
-                                                        final body = await askText(
-                                                            context,
-                                                            decision.value,
-                                                            initial: r['review_draft']
-                                                                    is Map
-                                                                ? (r['review_draft']
-                                                                            [
-                                                                            'body']
-                                                                        ?.toString() ??
-                                                                    '')
-                                                                : '',
-                                                            lines: 4);
-                                                        if (body != null &&
-                                                            ref.read(
-                                                                    selectedReportProvider) ==
-                                                                id) {
-                                                          await write(
-                                                              id,
-                                                              {
-                                                                'expected_version':
-                                                                    r['version'],
-                                                                'report_revision':
-                                                                    r['revision'],
-                                                                'decision':
-                                                                    decision
-                                                                        .key,
-                                                                'body': body
-                                                              },
-                                                              '/reviews');
-                                                        }
-                                                      }),
-                                              child: Text(decision.value))
-                                      ])),
-                            if (busy) const LinearProgressIndicator(),
-                            AiActionPanel(
-                                title: mentor ? 'AI 反馈建议' : 'AI 周报草稿',
-                                kind: mentor ? 'risk_brief' : 'weekly_report',
-                                reportId: id,
-                                enabled: !mentor ||
-                                    ['submitted', 'changes_requested']
-                                        .contains(r['status']),
-                                description: mentor
-                                    ? '结合学生的真实任务和周报分析风险，具体反馈由你确认发布。'
-                                    : '根据本周已确认记录生成草稿。',
-                                action: mentor ? '分析指导重点' : '生成本周草稿'),
-                          ]);
-                    })));
+                    builder: (r) =>
+                        WeeklyReportForm(key: ValueKey(id), report: r))));
   }
 }
 

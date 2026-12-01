@@ -9,7 +9,7 @@ import 'improvement_support.dart';
 
 void main() {
   testWidgets(
-      'weekly report has compact colored sections and keeps source evidence',
+      'weekly report groups fields in one card and keeps source evidence',
       (tester) async {
     final api = ApiClient('http://localhost');
     api.dio.interceptors.add(InterceptorsWrapper(
@@ -50,7 +50,7 @@ void main() {
         child: MaterialApp(
             theme: ResearchDesign.theme(), home: const WeeklyReportScreen())));
     await tester.pumpAndSettle();
-    expect(find.byType(ResearchPanel), findsAtLeastNWidgets(5));
+    expect(find.byType(ResearchPanel), findsOneWidget);
     expect(find.text('查看原文依据'), findsOneWidget);
     final card = find
         .ancestor(of: find.text('实测数据结果'), matching: find.byType(Card))

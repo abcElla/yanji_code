@@ -6,7 +6,7 @@ import 'models.dart';
 import 'agent_result_cards.dart';
 import 'design_system.dart';
 
-const assistantDefaultQuestion = '对照当前阶段目标和已有材料，哪些证据还不足？建议下一步做什么？';
+const assistantDefaultQuestion = '结合任务、周报和导师意见，建议下一步做什么？';
 
 Map<String, dynamic> assistantRequest(
     {required UserRole role,
@@ -49,6 +49,8 @@ class _ResearchAssistantScreenState
   late final TextEditingController question;
   String? stageId, paperId, error;
   bool busy = false;
+  Map<String, dynamic>? answer;
+  String progress = '';
   int historyRevision = 0;
   int epoch = 0;
   @override
@@ -81,6 +83,8 @@ class _ResearchAssistantScreenState
     setState(() {
       busy = true;
       error = null;
+      answer = null;
+      progress = '';
     });
     try {
       final body = assistantRequest(
@@ -103,10 +107,32 @@ class _ResearchAssistantScreenState
           (created['run_id'] as String).isEmpty) {
         throw const ApiFailure('运行响应缺少 run_id');
       }
-      setState(() => historyRevision++);
-      await context
-          .push('/agent?run_id=${Uri.encodeQueryComponent(created['run_id'])}');
-      if (mounted && epoch == current) setState(() => historyRevision++);
+      final api = ref.read(apiClientProvider);
+      while (mounted && epoch == current) {
+        final run = await api.get('/agent-runs/${created['run_id']}');
+        final events = await api.runEvents(created['run_id']);
+        if (!mounted || epoch != current) return;
+        await verifyReadableRunSources(api, run['result']);
+        if (!mounted || epoch != current) return;
+        setState(() {
+          progress = events
+              .map((e) =>
+                  e['delta'] ??
+                  e['text'] ??
+                  (e['step'] == 'text_delta' ? e['message'] : '') ??
+                  '')
+              .join();
+          if (run['result'] is Map) {
+            answer = Map<String, dynamic>.from(run['result']);
+          }
+        });
+        if (!['queued', 'running'].contains(run['status'])) {
+          if (run['status'] == 'failed') throw const ApiFailure('分析失败，请重试');
+          setState(() => historyRevision++);
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
     } catch (e) {
       if (mounted && epoch == current) {
         setState(() =>
@@ -126,6 +152,8 @@ class _ResearchAssistantScreenState
         epoch++;
         setState(() {
           busy = false;
+          answer = null;
+          progress = '';
           error = null;
           stageId = null;
           paperId = null;
@@ -140,6 +168,8 @@ class _ResearchAssistantScreenState
           stageId = null;
           paperId = null;
           busy = false;
+          answer = null;
+          progress = '';
           error = null;
           question.text = assistantDefaultQuestion;
         });
@@ -152,6 +182,8 @@ class _ResearchAssistantScreenState
           stageId = null;
           paperId = null;
           busy = false;
+          answer = null;
+          progress = '';
           error = null;
           question.text = assistantDefaultQuestion;
         });
@@ -171,7 +203,7 @@ class _ResearchAssistantScreenState
         : <Map<String, dynamic>>[];
     final names = students.where((s) => s['id'] == studentId);
     return Scaffold(
-        appBar: AppBar(title: const Text('AI 科研导师'), actions: [
+        appBar: AppBar(title: const Text('AI助教'), actions: [
           IconButton(
               tooltip: '运行历史',
               onPressed: enabled && studentId != null && !busy
@@ -190,7 +222,7 @@ class _ResearchAssistantScreenState
               icon: Icons.auto_awesome,
               child: Text(paperId != null
                   ? '结合这版稿件与导师反馈回答问题。'
-                  : (mentor ? '查询这位学生的任务、周报、实验和论文进展。' : '结合任务、实验记录和导师意见分析。'))),
+                  : (mentor ? '查看学生的任务和周报进展。' : '结合任务、实验记录和导师意见分析。'))),
           if (!enabled) const Text('加入实验室并完成绑定后，可使用科研下一步。'),
           if (mentor && studentId == null) const Text('请先从总览或工作页面选择学生。'),
           if (studentId != null)
@@ -207,7 +239,7 @@ class _ResearchAssistantScreenState
               children: [
                 for (final prompt in const [
                   '帮我核对这位学生上周遗留任务完成了哪些，还有哪些卡点？',
-                  '这位学生目前的论文写到哪一步了，导师上一轮意见都改完了吗？',
+                  '这位学生落实导师意见了吗？还有哪些工作需要跟进？',
                   '汇总这位学生本周实际完成的实验与任务进展，列出组会需要拍板的事。',
                 ])
                   ActionChip(
@@ -270,22 +302,24 @@ class _ResearchAssistantScreenState
           if (error != null)
             Text(error!, style: const TextStyle(color: Colors.red)),
           if (busy) const LinearProgressIndicator(),
-          FilledButton(
-              onPressed: busy || !enabled || studentId == null
-                  ? null
-                  : () {
-                      if (stageId != validStage) stageId = validStage;
-                      create(false);
-                    },
-              child: const Text('分析下一步')),
-          if (mentor)
+          if (!busy)
+            FilledButton(
+                onPressed: busy || !enabled || studentId == null
+                    ? null
+                    : () {
+                        if (stageId != validStage) stageId = validStage;
+                        create(false);
+                      },
+                child: const Text('开始分析')),
+          if (mentor && !busy)
             OutlinedButton(
                 onPressed:
                     busy || !enabled || studentId == null || validStage == null
                         ? null
                         : () => create(true),
                 child: const Text('生成阶段任务建议')),
-          const Text('采纳前不会改动原有记录，确认后才写入。'),
+          if (busy && progress.isNotEmpty) SelectableText(progress),
+          if (answer != null) AgentInlineAnswer(answer!),
           if (enabled && studentId != null) ...[
             const SizedBox(height: 24),
             const Text('最近运行',

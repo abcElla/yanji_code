@@ -38,8 +38,10 @@ void main() {
     expect(tester.getSize(card).width, 320);
     expect(
         tester.getSize(card).height, lessThan(tester.view.physicalSize.height));
-    expect(find.text('查看笔记'), findsOneWidget);
-    expect(find.text('AI 导读'), findsOneWidget);
+    expect(find.text('查看笔记'), findsNothing);
+    await tester.tap(find.text('短标题'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI摘要'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
   test(

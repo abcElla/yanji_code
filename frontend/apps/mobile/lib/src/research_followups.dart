@@ -11,7 +11,6 @@ import 'models.dart';
 import 'design_system.dart';
 import 'agent_insights.dart';
 import 'agent_result_cards.dart';
-import 'governance_widgets.dart';
 
 String readableResearchText(dynamic value) => stripTechnicalIds(
       researchCopy(value?.toString() ?? '')
@@ -319,21 +318,6 @@ class ResearchPlanPanel extends ConsumerWidget {
                       icon: const Icon(Icons.chat_bubble_outline, size: 17),
                       label: const Text('问 AI助教'),
                     ),
-                  PopupMenuButton<String>(
-                    tooltip: '更多计划操作',
-                    icon: const Icon(Icons.more_horiz),
-                    onSelected: (action) {
-                      if (action == 'examples') {
-                        showLabExemplarsSheet(context);
-                      } else {
-                        showMemoryEvolutionSheet(context, followupRows: rows);
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'examples', child: Text('同组典范')),
-                      PopupMenuItem(value: 'memory', child: Text('指导记录')),
-                    ],
-                  ),
                 ],
               ),
             ],
@@ -583,8 +567,8 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
                       ref.watch(roleProvider) == UserRole.mentor
-                          ? '在上方选择要查看的学生，直接问我 TA 的论文进度、上周遗留待办完成情况或本周卡点。'
-                          : '我会结合导师最新方向要求、课题组科研指导与你的实验记录，帮你理清下一步。',
+                          ? '在上方选择要查看的学生，直接问我 TA 的任务、周报和本周遇到的问题。'
+                          : '我会结合共享资料、你的任务和周报，以及导师意见，帮你理清下一步。',
                       style: const TextStyle(
                         color: ResearchDesign.muted,
                         height: 1.7,
@@ -1418,11 +1402,6 @@ class _ResearchFollowupDetailScreenState
                 onPressed: () => context.push('/work'),
                 icon: const Icon(Icons.edit_note),
                 label: const Text('记录与任务'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => context.push('/theses'),
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('论文与导师反馈'),
               ),
             ],
           ),

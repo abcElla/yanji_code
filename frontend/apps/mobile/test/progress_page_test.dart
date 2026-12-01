@@ -31,8 +31,7 @@ void main() {
     expect(writes, 0);
     expect(find.text('请先完成本阶段的任务，再提交验收。'), findsOneWidget);
   });
-  testWidgets(
-      'mentor connects guidance to an existing stage with its current version',
+  testWidgets('mentor stage no longer offers a separate guidance workflow',
       (tester) async {
     final api = ApiClient('http://localhost');
     Map<String, dynamic>? saved;
@@ -62,9 +61,8 @@ void main() {
     final container = testContainer(api, mentor: true);
     addTearDown(container.dispose);
     await mountPage(tester, container, const StageDetailPage(stageId: 'stage'));
-    await tapText(tester, '设置科研指导');
-    await tapText(tester, '开题前检查');
-    expect(saved, {'stage_id': 'stage', 'expected_version': 4});
+    expect(find.text('设置科研指导'), findsNothing);
+    expect(saved, isNull);
   });
   testWidgets('student sees guidance but cannot change stage requirements',
       (tester) async {
@@ -104,7 +102,7 @@ void main() {
     expect(find.text('提交阶段验收'), findsNothing);
   });
   testWidgets(
-      'old guidance write cannot reload a stage after student scope changes',
+      'stage clears when the selected student changes without a guidance workflow',
       (tester) async {
     final api = ApiClient('http://localhost');
     final pending = Completer<void>();
@@ -135,9 +133,7 @@ void main() {
     final container = testContainer(api, mentor: true);
     addTearDown(container.dispose);
     await mountPage(tester, container, const StageDetailPage(stageId: 'stage'));
-    await tapText(tester, '设置科研指导');
-    await tester.tap(find.text('开题指导'));
-    await tester.pumpAndSettle();
+    expect(find.text('设置科研指导'), findsNothing);
     container.read(selectedStudentProvider.notifier).state = 'student-b';
     await tester.pump();
     pending.complete();
