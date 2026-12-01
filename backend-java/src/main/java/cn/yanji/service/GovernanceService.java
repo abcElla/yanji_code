@@ -29,7 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  */
 @org.springframework.stereotype.Service
 public class GovernanceService {
-  private final JdbcTemplate jdbc;
+  private final ExtensionTableRouter jdbc;
   private final Repository db;
   private final Access access;
   private final IdentityService identity;
@@ -37,26 +37,34 @@ public class GovernanceService {
 
   public GovernanceService(
       JdbcTemplate jdbc, Repository db, Access access, IdentityService identity) {
-    this(jdbc, db, access, identity, new CollaborationDetails(jdbc));
+    var router = new ExtensionTableRouter(jdbc);
+    this.jdbc = router;
+    this.db = db;
+    this.access = access;
+    this.identity = identity;
+    this.details = new CollaborationDetails(router);
+    ensureTables();
   }
 
   @org.springframework.beans.factory.annotation.Autowired
   public GovernanceService(
-      JdbcTemplate jdbc,
+      ExtensionTableRouter router,
       Repository db,
       Access access,
       IdentityService identity,
       CollaborationDetails details) {
-    this.jdbc = jdbc;
+    this.jdbc = router;
     this.db = db;
     this.access = access;
     this.identity = identity;
     this.details = details;
+    ensureTables();
   }
 
   @PostConstruct
   public void ensureTables() {
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "research_charters",
         "CREATE TABLE IF NOT EXISTS research_charters ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "
@@ -68,7 +76,8 @@ public class GovernanceService {
             + "version INT NOT NULL DEFAULT 1, "
             + "updated_by VARCHAR(64) NOT NULL, "
             + "updated_at TIMESTAMP NOT NULL)");
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "lab_exemplars",
         "CREATE TABLE IF NOT EXISTS lab_exemplars ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "
@@ -79,7 +88,8 @@ public class GovernanceService {
             + "excerpt TEXT NOT NULL, "
             + "curated_by VARCHAR(64) NOT NULL, "
             + "created_at TIMESTAMP NOT NULL)");
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "lab_tardiness",
         "CREATE TABLE IF NOT EXISTS lab_tardiness ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "
@@ -88,7 +98,8 @@ public class GovernanceService {
             + "occurred_at VARCHAR(40) NOT NULL, "
             + "note TEXT, "
             + "created_at TIMESTAMP NOT NULL)");
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "lab_word_reports",
         "CREATE TABLE IF NOT EXISTS lab_word_reports ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "
@@ -105,7 +116,8 @@ public class GovernanceService {
             + "replied_by VARCHAR(64), "
             + "replied_at TIMESTAMP NULL, "
             + "created_at TIMESTAMP NOT NULL)");
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "research_plan_cards",
         "CREATE TABLE IF NOT EXISTS research_plan_cards ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "
@@ -119,7 +131,8 @@ public class GovernanceService {
             + "suggestion_status VARCHAR(32) NOT NULL DEFAULT 'none', "
             + "created_at TIMESTAMP NOT NULL, "
             + "updated_at TIMESTAMP NOT NULL)");
-    jdbc.execute(
+    jdbc.registerAndResolve(
+        "student_resource_events",
         "CREATE TABLE IF NOT EXISTS student_resource_events ("
             + "id VARCHAR(36) PRIMARY KEY, "
             + "lab_id VARCHAR(64) NOT NULL, "

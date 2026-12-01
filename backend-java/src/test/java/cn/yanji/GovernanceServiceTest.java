@@ -196,5 +196,27 @@ class GovernanceServiceTest {
     governance.adoptProgressCard(s1, cardAId);
     var unlocked = governance.updateProgressCard(s1, cardBId, map("title", "B阶段（已按建议深化）"));
     assertEquals("B阶段（已按建议深化）", obj(list(unlocked.get("items")).get(1)).get("title"));
+
+    // 5. 模拟 MySQL 最小权限账号（无 CREATE TABLE 权限）自动降级本地持久化扩展库不崩溃
+    var deniedJdbc =
+        new org.springframework.jdbc.core.JdbcTemplate() {
+          @Override
+          public List<Map<String, Object>> queryForList(String sql) {
+            throw new org.springframework.jdbc.BadSqlGrammarException(
+                "probe", sql, new java.sql.SQLSyntaxErrorException("Table doesn't exist"));
+          }
+
+          @Override
+          public void execute(String sql) {
+            throw new org.springframework.jdbc.BadSqlGrammarException(
+                "ddl",
+                sql,
+                new java.sql.SQLSyntaxErrorException(
+                    "CREATE command denied to user 'yanji_app'@'localhost'"));
+          }
+        };
+    var fallbackDetails = new cn.yanji.service.CollaborationDetails(deniedJdbc);
+    fallbackDetails.put("student:test-no-create", map("degree", "master", "enrollment_year", 2026));
+    assertEquals("master", fallbackDetails.get("student:test-no-create").get("degree"));
   }
 }
