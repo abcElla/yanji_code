@@ -8,9 +8,15 @@ import 'package:uuid/uuid.dart';
 import 'models.dart';
 
 const _envApiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
-String get apiBaseUrl => _envApiBaseUrl.isNotEmpty
-    ? _envApiBaseUrl
-    : (kIsWeb ? 'http://127.0.0.1:8000' : 'http://10.0.2.2:8000');
+String get apiBaseUrl {
+  if (_envApiBaseUrl.isNotEmpty) {
+    if (kIsWeb && _envApiBaseUrl.contains('10.0.2.2')) {
+      return _envApiBaseUrl.replaceFirst('10.0.2.2', '127.0.0.1');
+    }
+    return _envApiBaseUrl;
+  }
+  return kIsWeb ? 'http://127.0.0.1:8000' : 'http://10.0.2.2:8000';
+}
 final serverAddressProvider = StateProvider<String>((ref) => apiBaseUrl);
 final apiClientProvider = Provider<ApiClient>((ref) {
   final api = ApiClient(ref.watch(serverAddressProvider));
