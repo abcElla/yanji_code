@@ -1680,6 +1680,26 @@ public class GovernanceService {
         "created_at", r.get("created_at").toString());
   }
 
+  public Map<String, Object> deleteWordReport(String actor, String reportId) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_word_reports WHERE id=?", reportId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该周报记录");
+    var r = rows.get(0);
+    String sid = Objects.toString(r.get("student_id"), "");
+    String labId = Objects.toString(r.get("lab_id"), "");
+    if (!eq(actor, sid)) {
+      access.student(actor, sid, labId, true);
+    }
+    String stored = Objects.toString(r.get("stored_path"), "");
+    if (!stored.isBlank()) {
+      try {
+        Files.deleteIfExists(Path.of(stored));
+      } catch (Exception ignored) {
+      }
+    }
+    jdbc.update("DELETE FROM lab_word_reports WHERE id=?", reportId);
+    return map("deleted", true);
+  }
+
   // =========================================================================
   // 学生个人学籍设置（本科生/研究生 + xx级）与绑定导师/实验室详情
   // =========================================================================
@@ -1955,8 +1975,14 @@ public class GovernanceService {
     require(!rows.isEmpty(), 404, "NOT_FOUND", "阶段卡片不存在");
     var card = rows.get(0);
     String sid = Objects.toString(card.get("student_id"), "");
-    require(eq(actor, sid), 403, "FORBIDDEN", "只有学生本人可以删除科研进度卡片");
-    ensureNoUnadoptedSuggestionLock(sid, cardId);
+    String labId = Objects.toString(card.get("lab_id"), "");
+    boolean isOwner = eq(actor, sid);
+    if (!isOwner) {
+      require(access.member(actor, labId, "mentor"), 403, "FORBIDDEN", "无权删除该科研进度卡片");
+      access.student(actor, sid, labId, true);
+    } else {
+      ensureNoUnadoptedSuggestionLock(sid, cardId);
+    }
     jdbc.update("DELETE FROM research_plan_cards WHERE id=?", cardId);
     return listProgressCards(actor, sid);
   }

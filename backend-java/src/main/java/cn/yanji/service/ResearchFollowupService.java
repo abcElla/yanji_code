@@ -60,11 +60,18 @@ public class ResearchFollowupService {
       }
       if(query.get("student_id")!=null) access.lab(actor,str(query,"student_id"),false);
       var items=new ArrayList<Map<String,Object>>();
-      var rows=query.get("student_id")==null
+      boolean mentorWide = query.get("student_id") == null;
+      var rows=mentorWide
           ? db.query("research_followups","WHERE recipient_id=? AND state<>'closed' ORDER BY created_at DESC,id DESC",actor)
           : db.query("research_followups","WHERE recipient_id=? AND student_id=? AND state<>'closed' ORDER BY created_at DESC,id DESC",actor,query.get("student_id"));
       for(var row:rows) {
         if(!access.canStudent(actor,str(row,"student_id"),str(row,"lab_id"),false))continue;
+        if (mentorWide) {
+          boolean hasUserQuestion = list(row.get("changes")).stream()
+              .map(c -> str(obj(c), "question"))
+              .anyMatch(qv -> qv != null && !qv.isBlank());
+          if (!hasUserQuestion) continue;
+        }
         // A revoked source also revokes a plan that contains its contents.
         var run=row.get("run_id")==null?null:db.get("agent_runs",str(row,"run_id"));
         if(row.get("run_id")!=null && !access.runReadable(actor,run))continue;
@@ -194,8 +201,6 @@ public class ResearchFollowupService {
     String lab=str(record,"lab_id");if(student==null||lab==null)return;
     db.lock("users",student);
     var recipients=new LinkedHashSet<String>();recipients.add(skill?str(record,"requested_by"):student);
-    if(!skill)for(var mentor:db.query("mentorships","WHERE student_id=? AND lab_id=? AND active=TRUE",student,lab))
-      recipients.add(str(mentor,"mentor_id"));
     for(String recipient:recipients) {
       if(!access.canStudent(recipient,student,lab,false)||(source!=null&&!access.source(recipient,source)))continue;
       String receipt=UUID.nameUUIDFromBytes((str(event,"id")+":"+recipient).getBytes(StandardCharsets.UTF_8)).toString();

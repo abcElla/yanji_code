@@ -46,6 +46,8 @@ public class StageTaskService {
 
   public Map<String, Object> taskData(Map<String, Object> t) {
     var r = pick(t, TASK);
+    var studentUser = db.get("users", str(t, "student_id"));
+    r.put("student_name", studentUser == null ? "" : studentUser.getOrDefault("display_name", ""));
     r.put("created_by", verifiedCreator(t));
     var deps = List.<String>of();
     var detail=details.get("task:"+t.get("id"));
@@ -57,8 +59,8 @@ public class StageTaskService {
         t.get("due_at") != null && before(t.get("due_at")) && !eq(t.get("status"), "completed"));
     var pending=deps.stream().map(id->db.get("tasks",id)).filter(Objects::nonNull)
         .filter(d->!eq(d.get("status"),"completed")).map(d->str(d,"title")).toList();
-    r.put("blocking_reason", blocked(deps) ? "请先完成前置任务："+String.join("、",pending)+"；培养任务提交后还需导师验收" : null);
-    r.put("can_complete_personal", personal(t));
+    r.put("blocking_reason", blocked(deps) ? "请先完成前置任务："+String.join("、",pending) : null);
+    r.put("can_complete_personal", true);
     return r;
   }
 
@@ -72,7 +74,7 @@ public class StageTaskService {
     var creation =
         db.query(
             "task_events",
-            "WHERE task_id=? AND from_status='' AND to_status='todo'",
+            "WHERE task_id=? AND from_status=''",
             task.get("id"));
     var actors =
         creation.stream().map(e -> str(e, "actor_id")).filter(Objects::nonNull).distinct().toList();
@@ -177,6 +179,8 @@ public class StageTaskService {
                 b.getOrDefault("type", "other"),
                 "due_at",
                 due(b.get("due_at")),
+                "status",
+                "in_progress",
                 "priority",
                 b.getOrDefault("priority", 2),
                 "acceptance_criteria",
@@ -186,7 +190,7 @@ public class StageTaskService {
                 "created_by",
                 actor));
     setDependencies(t, deps);
-    event(actor, t, "", "todo", List.of(), "创建任务");
+    event(actor, t, "", "in_progress", List.of(), "创建任务");
     return taskData(t);
   }
 
@@ -318,9 +322,20 @@ public class StageTaskService {
       var detail=details.get("task:"+id);detail.put("pending_mentor_fields",List.of());details.put("task:"+id,detail);
       db.bump(table,row);return taskData(row);
     }
+    if (!stages && method.equals("DELETE")) {
+      require(
+          eq(actor, student) || access.canStudent(actor, student, lab, true),
+          403,
+          "FORBIDDEN",
+          "无权删除该任务");
+      db.execute("DELETE FROM task_dependencies WHERE task_id=? OR depends_on_task_id=?", id, id);
+      db.execute("DELETE FROM task_events WHERE task_id=?", id);
+      db.execute("DELETE FROM tasks WHERE id=?", id);
+      return map("deleted", true);
+    }
     if (method.equals("PATCH")) {
       require(
-          stages ? !status.equals("accepted") : !status.equals("completed"),
+          !stages || !status.equals("accepted"),
           400,
           "INVALID_STATE",
           "当前状态不可编辑");
@@ -398,45 +413,15 @@ public class StageTaskService {
       db.bump(table, row);
     } else if (!stages && parts[3].equals("transition")) {
       String to = str(b, "to_status");
-      boolean own = eq(actor, student), personal = personal(row);
-      if (own) {
-        require(!status.equals("completed"),400,"INVALID_STATE","任务已完成");
-        require(
-            !(status.equals("submitted") && to.equals("in_progress")),
-            403,
-            "FORBIDDEN",
-            "只有导师可退回已提交任务");
-      } else {
+      boolean own = eq(actor, student);
+      if (!own) {
         access.student(actor, student, lab, true);
-        require(
-            (to.equals("completed") && !status.equals("completed")) || (status.equals("submitted") && to.equals("in_progress")),
-            403,
-            "FORBIDDEN",
-            "导师只能验收或退回已提交任务");
       }
-      Map<String, Set<String>> allowed =
-          Map.of(
-              "todo",
-              Set.of("in_progress", "blocked"),
-              "in_progress",
-              Set.of("blocked", "submitted"),
-              "blocked",
-              Set.of("in_progress", "submitted"),
-              "submitted",
-              Set.of("completed", "in_progress"),
-              "completed",
-              Set.of());
       require(
-          (to.equals("completed") && !status.equals("completed"))
-              || allowed.getOrDefault(status, Set.of()).contains(to),
-          400,
-          "INVALID_STATE",
-          "任务状态不允许此操作");
-      require(
-          true,
-          400,
-          "INVALID_STATE",
-          "依赖任务尚未完成");
+          Set.of("todo", "in_progress", "blocked", "submitted", "completed").contains(to),
+          422,
+          "VALIDATION_ERROR",
+          "任务状态无效");
       access.evidence(actor, lab, b.get("evidence_refs"));
       row.put("status", to);
       db.bump(table, row);

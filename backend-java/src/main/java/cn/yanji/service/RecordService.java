@@ -133,6 +133,8 @@ public class RecordService {
     } else if (table.equals("reading_notes")) {
       out.putAll(pick(rev, "claims", "questions", "source_refs", "confirmed_at"));
     } else {
+      var studentUser = db.get("users", str(r, "student_id"));
+      out.put("student_name", studentUser == null ? "" : studentUser.getOrDefault("display_name", ""));
       out.putAll(obj(rev.get("content")));
       out.put("submitted_at", rev.get("submitted_at"));
       if (reviews)
@@ -254,6 +256,20 @@ public class RecordService {
           "INVALID_PERIOD",
           "week_start 必须是周一");
       content = reportContent(actor, lab, b);
+      var existing =
+          db.one(
+              "weekly_reports",
+              "WHERE student_id=? AND week_start=? ORDER BY updated_at DESC,id DESC",
+              actor,
+              b.get("week_start"));
+      if (existing != null) {
+        existing.putAll(content);
+        existing.put("current_revision", num(existing, "current_revision") + 1);
+        existing.put("status", "draft");
+        db.bump(table, existing);
+        append(table, existing, content);
+        return data(table, existing, null, false);
+      }
     }
     Map<String, Object> values =
         map("lab_id", lab, table.equals("weekly_reports") ? "student_id" : "owner_id", actor);
@@ -435,7 +451,8 @@ public class RecordService {
       return page;
     }
     boolean reviewing = p.length == 4 && p[3].equals("reviews");
-    var r = record(actor, table, p[2], !method.equals("GET") && !reviewing);
+    boolean deletingReport = method.equals("DELETE") && table.equals("weekly_reports");
+    var r = record(actor, table, p[2], !method.equals("GET") && !reviewing && !deletingReport);
     if (method.equals("GET")) {
       var rev = revision(table, r, requested);
       if (table.equals("reading_notes"))
@@ -450,21 +467,24 @@ public class RecordService {
       return detail;
     }
     db.version(r, b);
-    if(method.equals("DELETE") && table.equals("weekly_reports")) {
-      require(eq(actor,r.get("student_id")) && eq(r.get("status"),"draft"),403,"FORBIDDEN","只能删除自己的周报草稿");
-      db.execute("DELETE FROM weekly_report_revisions WHERE report_id=?",r.get("id"));
-      db.execute("DELETE FROM weekly_reports WHERE id=?",r.get("id"));
-      return map("deleted",true);
+    if (deletingReport) {
+      String ownerId = str(r, "student_id");
+      String reportLab = str(r, "lab_id");
+      require(
+          eq(actor, ownerId) || access.canStudent(actor, ownerId, reportLab, true),
+          403,
+          "FORBIDDEN",
+          "无权删除该周报");
+      db.execute("DELETE FROM mentor_reviews WHERE report_id=?", r.get("id"));
+      db.execute("DELETE FROM mentor_review_drafts WHERE report_id=?", r.get("id"));
+      db.execute("DELETE FROM weekly_report_revisions WHERE report_id=?", r.get("id"));
+      db.execute("DELETE FROM weekly_reports WHERE id=?", r.get("id"));
+      return map("deleted", true);
     }
     String lab = str(r, "lab_id");
     if (method.equals("PATCH")) {
       Map<String, Object> content = b;
       if (table.equals("weekly_reports")) {
-        require(
-            Set.of("draft", "changes_requested").contains(str(r, "status")),
-            409,
-            "INVALID_STATE",
-            "当前周报不可编辑");
         content = reportContent(actor, lab, b);
         r.putAll(content);
       }
@@ -477,11 +497,16 @@ public class RecordService {
     } else if (reviewing) {
       access.student(actor, str(r, "student_id"), lab, true);
       require(
-          eq(r.get("status"), "submitted")
+          Set.of("submitted", "reviewed", "changes_requested").contains(str(r, "status"))
               && eq(r.get("current_revision"), b.get("report_revision")),
           409,
           "INVALID_STATE",
           "周报版本或状态不可审阅");
+      require(
+          b.get("body") != null && !b.get("body").toString().trim().isEmpty(),
+          422,
+          "VALIDATION_ERROR",
+          "请先填写导师意见");
       var rev = revision(table, r, null);
       require(rev.get("submitted_at") != null, 409, "INVALID_STATE", "周报修订尚未提交");
       var review =
@@ -502,7 +527,6 @@ public class RecordService {
       db.bump(table, r);
       return map("review", review, "report", data(table, r, null, true));
     } else if (table.equals("weekly_reports")) {
-      require(eq(r.get("status"), "draft"), 409, "INVALID_STATE", "当前周报不可提交");
       reportContent(actor, lab, r);
       var rev = revision(table, r, null);
       rev.put("submitted_at", now());

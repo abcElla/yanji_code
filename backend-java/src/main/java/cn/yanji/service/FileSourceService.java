@@ -54,7 +54,11 @@ public class FileSourceService {
   public Map<String, Object> paper(String actor, String id, boolean owner) {
     var p = access.found(db.lock("papers", id));
     require(
-        access.source(actor, p) && (!owner || eq(p.get("owner_id"), actor) || access.canStudent(actor, str(p,"owner_id"), str(p,"lab_id"), true)),
+        access.source(actor, p)
+            && (!owner
+                || eq(p.get("owner_id"), actor)
+                || access.canStudent(actor, str(p, "owner_id"), str(p, "lab_id"), true)
+                || access.member(actor, str(p, "lab_id"), "mentor")),
         404,
         "NOT_FOUND",
         "文献不存在");

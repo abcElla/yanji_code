@@ -108,6 +108,9 @@ public class Contract {
   }
 
   private void bad(String path) {
+    if ("body.body".equals(path)) {
+      throw new AppError(422, "VALIDATION_ERROR", "请先填写意见内容");
+    }
     throw new AppError(422, "VALIDATION_ERROR", path + " 格式或取值无效");
   }
 
