@@ -558,18 +558,12 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (isMentor) ...[
-                  const ResearchStudentSelector(),
-                  const SizedBox(height: 8),
-                ],
                 for (final row in orderedRows) _ConversationTurn(row),
-                if (orderedRows.isEmpty && !plans.isLoading)
+                if (!isMentor && orderedRows.isEmpty && !plans.isLoading)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Text(
-                      isMentor
-                          ? '点击下方快捷标签填入提示词（确认或修改姓名后再点击发送），也可以直接输入问题。'
-                          : '点击下方快捷标签填入提示词（确认后再点击发送），也可以直接输入你的科研问题。',
+                      '点击下方快捷标签填入提示词（确认后再点击发送），也可以直接输入你的科研问题。',
                       style: const TextStyle(
                         color: ResearchDesign.muted,
                         height: 1.7,
