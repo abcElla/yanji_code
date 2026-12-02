@@ -336,7 +336,7 @@ public class InternalAgentToolsController {
               var ruleRows =
                   db.query(
                       "stage_rule_sets",
-                      "WHERE lab_id=? AND archived_at IS NULL ORDER BY created_at DESC",
+                      "WHERE lab_id=? ORDER BY created_at DESC",
                       labId);
               var guidances = new ArrayList<Map<String, Object>>();
               for (var r : ruleRows.stream().limit(5).toList()) {

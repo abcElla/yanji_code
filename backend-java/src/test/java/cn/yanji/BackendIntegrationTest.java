@@ -30,6 +30,15 @@ import org.springframework.transaction.support.TransactionTemplate;
     })
 @AutoConfigureMockMvc
 class BackendIntegrationTest {
+  @Test
+  void labResourceToolUsesExistingRuleSetColumns() throws Exception {
+    var asked=call("POST","/api/v1/research-followups",studentToken,
+        map("student_id",student,"question","推荐实验室论文"),200,uid());
+    String run=str(obj(asked.get("run")),"id");
+    var lease=internal("/runs/"+run+"/claim",map("worker_id","resource-test"),200,0,null);
+    internal("/agent-tools/"+run+"/lab-resources",null,200,
+        num(lease,"attempt"),str(lease,"lease_token"));
+  }
   @Autowired cn.yanji.service.ResearchExperienceService experiences;
 
   @Test
