@@ -653,27 +653,13 @@ class _ResearchProgressTabViewState
           compact: true,
         );
 
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth >= 760) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 7, child: flowColumn),
-                  const SizedBox(width: 16),
-                  Expanded(flex: 4, child: aiBox),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                flowColumn,
-                const SizedBox(height: 12),
-                aiBox,
-              ],
-            );
-          },
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            flowColumn,
+            const SizedBox(height: 16),
+            aiBox,
+          ],
         );
       },
     );

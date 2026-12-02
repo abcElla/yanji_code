@@ -344,17 +344,46 @@ class AiMentorScreen extends ConsumerStatefulWidget {
 }
 
 class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
+  static const List<(String, String)> _studentPromptTemplates = [
+    ('生成周报', '根据我这一周的任务和科研进展帮我生成周报'),
+    ('分析任务', '根据我上周的周报和任务，帮我生成一下任务'),
+    ('推荐论文', '根据我近期的周报、任务和科研进展，帮我推荐几篇论文'),
+  ];
+  static const List<(String, String)> _mentorPromptTemplates = [
+    ('查看周报', '本周我还有哪些周报没看'),
+    ('学生进度', 'xxx同学的当前科研进度怎么样'),
+    ('本组进度', '实验室这周的科研情况怎么样'),
+    ('考勤', '本月同学的迟到情况怎么样'),
+  ];
+
   final question = TextEditingController();
+  final questionFocus = FocusNode();
   final conversationScroll = ScrollController();
   String conversationSignature = '';
   bool followLatest = true;
   bool sending = false;
   String? error, retryKey, retryQuestion;
   int epoch = 0;
+
+  void _applyPromptTemplate(String prompt) {
+    final selectPlaceholder = prompt.startsWith('xxx');
+    setState(() {
+      error = null;
+      question.value = TextEditingValue(
+        text: prompt,
+        selection: selectPlaceholder
+            ? const TextSelection(baseOffset: 0, extentOffset: 3)
+            : TextSelection.collapsed(offset: prompt.length),
+      );
+    });
+    questionFocus.requestFocus();
+  }
+
   @override
   void dispose() {
     epoch++;
     question.dispose();
+    questionFocus.dispose();
     conversationScroll.dispose();
     super.dispose();
   }
@@ -529,46 +558,18 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (isMentor) const ResearchStudentSelector(),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: (isMentor
-                          ? const [
-                              '这周同学们发的周报有哪些没看？',
-                              '当前选中同学这两周的进度咋样？',
-                              '本月同学的考勤情况咋样？',
-                              '本周实验室全组同学的进展怎么样？',
-                            ]
-                          : const [
-                              '根据我这周的进展帮我生成一个周报',
-                              '请根据导师上周的建议给我生成任务',
-                              '给我方向相近的实验室论文或者案例',
-                              '结合我目前的科研进度下一步怎么做？',
-                            ])
-                      .map(
-                        (q) => ActionChip(
-                          label: Text(q, style: const TextStyle(fontSize: 13)),
-                          onPressed: sending
-                              ? null
-                              : () {
-                                  question.text = q;
-                                  ask();
-                                },
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 8),
+                if (isMentor) ...[
+                  const ResearchStudentSelector(),
+                  const SizedBox(height: 8),
+                ],
                 for (final row in orderedRows) _ConversationTurn(row),
                 if (orderedRows.isEmpty && !plans.isLoading)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Text(
                       isMentor
-                          ? '你可以直接问我：哪些周报没看、某位同学近两周进度如何、本月/半年/今年考勤情况，或查看本周全组进展与简报。'
-                          : '你可以让我根据本周任务进展生成周报、根据导师建议生成任务、推荐方向相近的实验室论文案例，或结合当前科研进度解答问题。',
+                          ? '点击下方快捷标签填入提示词（确认或修改姓名后再点击发送），也可以直接输入问题。'
+                          : '点击下方快捷标签填入提示词（确认后再点击发送），也可以直接输入你的科研问题。',
                       style: const TextStyle(
                         color: ResearchDesign.muted,
                         height: 1.7,
@@ -581,10 +582,31 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
           ),
         ),
         Container(
-          color: Colors.white,
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: ResearchDesign.border)),
+          ),
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final item in (isMentor
+                      ? _mentorPromptTemplates
+                      : _studentPromptTemplates))
+                    _PromptPillButton(
+                      key: ValueKey('ai-prompt-pill-${item.$1}'),
+                      label: item.$1,
+                      active: question.text == item.$2,
+                      enabled: !sending,
+                      onTap: () => _applyPromptTemplate(item.$2),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -598,15 +620,37 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
                 children: [
                   Expanded(
                     child: TextField(
+                      key: const ValueKey('ai-mentor-input'),
                       controller: question,
-                      minLines: 1,
+                      focusNode: questionFocus,
+                      minLines: 2,
                       maxLines: 4,
                       maxLength: 2000,
                       textInputAction: TextInputAction.send,
+                      onChanged: (_) => setState(() {}),
                       onSubmitted: (_) => ask(),
-                      decoration: const InputDecoration(
-                        hintText: '输入指令或科研问题，按回车直接发送…',
+                      decoration: InputDecoration(
+                        hintText: '点击上方按钮填入提示词或直接输入问题，确认后发送…',
                         counterText: '',
+                        filled: true,
+                        fillColor: const Color(0xFFFAFBFD),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(
+                            color: ResearchDesign.accent.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: ResearchDesign.accent,
+                            width: 1.4,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -629,6 +673,54 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PromptPillButton extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _PromptPillButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active
+          ? ResearchDesign.accent.withValues(alpha: 0.16)
+          : ResearchDesign.accentSoft,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active
+                  ? ResearchDesign.accent
+                  : ResearchDesign.accent.withValues(alpha: 0.22),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: enabled ? ResearchDesign.accent : ResearchDesign.muted,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
