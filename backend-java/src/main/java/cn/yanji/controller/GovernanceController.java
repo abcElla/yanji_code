@@ -247,6 +247,13 @@ public class GovernanceController {
     return ok(tx.execute(s -> governance.getWordReport(identity.actor(auth), reportId)));
   }
 
+  /** 学生标记已查看导师对 Word 周报的回复 */
+  @PostMapping("/word-reports/{reportId}/read")
+  public ResponseEntity<?> markWordReportReplyRead(
+      @RequestHeader("Authorization") String auth, @PathVariable String reportId) {
+    return ok(tx.execute(s -> governance.markWordReportReplyRead(identity.actor(auth), reportId)));
+  }
+
   /** 删除单条 Word 周报（学生本人或导师） */
   @DeleteMapping("/word-reports/{reportId}")
   public ResponseEntity<?> deleteWordReport(

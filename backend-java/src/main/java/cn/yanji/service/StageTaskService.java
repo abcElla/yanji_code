@@ -52,6 +52,7 @@ public class StageTaskService {
     var deps = List.<String>of();
     var detail=details.get("task:"+t.get("id"));
     r.put("mentor_feedback",detail.getOrDefault("mentor_feedback",""));
+    r.put("mentor_replied_unread", Boolean.TRUE.equals(detail.get("mentor_replied_unread")));
     r.put("pending_mentor_fields",detail.getOrDefault("pending_mentor_fields",List.of()));
     r.put("dependency_ids", deps);
     r.put(
@@ -279,6 +280,13 @@ public class StageTaskService {
       if (parts.length == 4 && parts[3].equals("events"))
         return page(db.query("task_events", "WHERE task_id=?", id), q, "events", "happened_at");
       if (!stages) {
+        if (eq(actor, student)) {
+          var detail = details.get("task:" + id);
+          if (Boolean.TRUE.equals(detail.get("mentor_replied_unread"))) {
+            detail.put("mentor_replied_unread", false);
+            details.put("task:" + id, detail);
+          }
+        }
         var out = taskData(row);
         var e =
             db.one(
@@ -349,6 +357,7 @@ public class StageTaskService {
             "学生不能修改培养任务期限、标准或依赖");
       var values = new LinkedHashMap<>(b);
       values.remove("expected_version");
+      boolean clearedBlocked = false;
       if(!stages) {
         var detail=details.get("task:"+id);
         if(!eq(actor,student)) {
@@ -357,7 +366,19 @@ public class StageTaskService {
           for(String field:List.of("title","description","acceptance_criteria"))
             if(values.containsKey(field) && !eq(values.get(field),row.get(field)))changed.add(field);
           detail.put("pending_mentor_fields",new ArrayList<>(changed));
-          if(values.containsKey("mentor_feedback"))detail.put("mentor_feedback",values.remove("mentor_feedback"));
+          if(values.containsKey("mentor_feedback")) {
+            String fb = values.remove("mentor_feedback") == null ? "" : b.get("mentor_feedback").toString().trim();
+            detail.put("mentor_feedback", fb);
+            if (!fb.isEmpty()) {
+              detail.put("mentor_replied_unread", true);
+              if (status.equals("blocked")) {
+                row.put("status", "in_progress");
+                clearedBlocked = true;
+              }
+            } else {
+              detail.put("mentor_replied_unread", false);
+            }
+          }
           details.put("task:"+id,detail);
         } else require(!values.containsKey("mentor_feedback"),403,"FORBIDDEN","导师意见仅导师可编辑");
       }
@@ -370,7 +391,13 @@ public class StageTaskService {
       }
       row.putAll(values);
       db.bump(table, row);
-      if (!stages) event(actor, row, status, status, List.of(), "编辑任务");
+      if (!stages) {
+        if (clearedBlocked) {
+          event(actor, row, "blocked", "in_progress", List.of(), "导师已回复建议");
+        } else {
+          event(actor, row, status, str(row, "status"), List.of(), "编辑任务");
+        }
+      }
     } else if (stages && parts[3].equals("submit")) {
       require(eq(actor, student), 403, "FORBIDDEN", "只能提交本人阶段");
       require(status.equals("active"), 400, "INVALID_STATE", "阶段不可重复提交");
@@ -423,6 +450,13 @@ public class StageTaskService {
           "VALIDATION_ERROR",
           "任务状态无效");
       access.evidence(actor, lab, b.get("evidence_refs"));
+      if (to.equals("blocked")) {
+        var detail = details.get("task:" + id);
+        if (Boolean.TRUE.equals(detail.get("mentor_replied_unread"))) {
+          detail.put("mentor_replied_unread", false);
+          details.put("task:" + id, detail);
+        }
+      }
       row.put("status", to);
       db.bump(table, row);
       event(

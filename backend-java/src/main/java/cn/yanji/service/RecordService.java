@@ -11,11 +11,13 @@ import java.util.*;
 public class RecordService {
   final Repository db;
   final Access access;
+  final CollaborationDetails details;
   static final String[] SECTIONS = {"done_items", "issues", "next_plan", "help_needed"};
 
-  public RecordService(Repository db, Access access) {
+  public RecordService(Repository db, Access access, CollaborationDetails details) {
     this.db = db;
     this.access = access;
+    this.details = details;
   }
 
   public String studentLab(String actor) {
@@ -135,14 +137,21 @@ public class RecordService {
     } else {
       var studentUser = db.get("users", str(r, "student_id"));
       out.put("student_name", studentUser == null ? "" : studentUser.getOrDefault("display_name", ""));
+      var meta = details.get("report:" + r.get("id"));
+      out.put("mentor_replied_unread", Boolean.TRUE.equals(meta.get("mentor_replied_unread")));
+      var allReviews =
+          db.query("mentor_reviews", "WHERE report_id=? ORDER BY created_at,id", r.get("id"));
+      String latestFeedback = str(meta, "mentor_feedback");
+      if (latestFeedback == null && !allReviews.isEmpty()) {
+        latestFeedback = str(allReviews.get(allReviews.size() - 1), "body");
+      }
+      out.put("latest_mentor_feedback", latestFeedback == null ? "" : latestFeedback);
       out.putAll(obj(rev.get("content")));
       out.put("submitted_at", rev.get("submitted_at"));
       if (reviews)
         out.put(
             "reviews",
-            db
-                .query("mentor_reviews", "WHERE report_id=? ORDER BY created_at,id", r.get("id"))
-                .stream()
+            allReviews.stream()
                 .filter(v -> n == null || eq(v.get("report_revision"), n))
                 .toList());
     }
@@ -259,7 +268,7 @@ public class RecordService {
       var existing =
           db.one(
               "weekly_reports",
-              "WHERE student_id=? AND week_start=? ORDER BY updated_at DESC,id DESC",
+              "WHERE student_id=? AND week_start=? ORDER BY created_at DESC,id DESC",
               actor,
               b.get("week_start"));
       if (existing != null) {
@@ -460,6 +469,13 @@ public class RecordService {
             access.referencesReadable(actor, rev.get("source_refs")), 404, "NOT_FOUND", "对象不存在");
       if (table.equals("weekly_reports") && !eq(actor, r.get("student_id")))
         require(rev.get("submitted_at") != null, 404, "NOT_FOUND", "周报修订尚未发布");
+      if (table.equals("weekly_reports") && eq(actor, r.get("student_id"))) {
+        var meta = details.get("report:" + r.get("id"));
+        if (Boolean.TRUE.equals(meta.get("mentor_replied_unread"))) {
+          meta.put("mentor_replied_unread", false);
+          details.put("report:" + r.get("id"), meta);
+        }
+      }
       var detail = data(table, r, requested, true);
       if (table.equals("weekly_reports") && !eq(actor, r.get("student_id")))
         detail.put("review_draft", db.one("mentor_review_drafts",
@@ -502,28 +518,32 @@ public class RecordService {
           409,
           "INVALID_STATE",
           "周报版本或状态不可审阅");
-      require(
-          b.get("body") != null && !b.get("body").toString().trim().isEmpty(),
-          422,
-          "VALIDATION_ERROR",
-          "请先填写导师意见");
       var rev = revision(table, r, null);
       require(rev.get("submitted_at") != null, 409, "INVALID_STATE", "周报修订尚未提交");
-      var review =
-          db.insert(
-              "mentor_reviews",
-              map(
-                  "report_id",
-                  r.get("id"),
-                  "report_revision",
-                  b.get("report_revision"),
-                  "mentor_id",
-                  actor,
-                  "decision",
-                  b.get("decision"),
-                  "body",
-                  b.get("body")));
-      r.put("status", b.get("decision"));
+      String bodyText = b.get("body") == null ? "" : b.get("body").toString().trim();
+      String decision = b.get("decision") == null ? "reviewed" : b.get("decision").toString();
+      var meta = details.get("report:" + r.get("id"));
+      meta.put("mentor_feedback", bodyText);
+      meta.put("mentor_replied_unread", !bodyText.isEmpty());
+      details.put("report:" + r.get("id"), meta);
+      Map<String, Object> review = map();
+      if (!bodyText.isEmpty()) {
+        review =
+            db.insert(
+                "mentor_reviews",
+                map(
+                    "report_id",
+                    r.get("id"),
+                    "report_revision",
+                    b.get("report_revision"),
+                    "mentor_id",
+                    actor,
+                    "decision",
+                    decision,
+                    "body",
+                    bodyText));
+      }
+      r.put("status", decision);
       db.bump(table, r);
       return map("review", review, "report", data(table, r, null, true));
     } else if (table.equals("weekly_reports")) {

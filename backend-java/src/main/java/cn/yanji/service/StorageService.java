@@ -40,17 +40,22 @@ public class StorageService {
   }
 
   public void put(String key, byte[] bytes, String mime) {
-    try {
-      if (minio == null) {
-        Path p = path(key);
-        Files.createDirectories(p.getParent());
-        Files.write(p, bytes, StandardOpenOption.CREATE_NEW);
-      } else
+    if (minio != null) {
+      try {
         minio.putObject(
             PutObjectArgs.builder().bucket(bucket).object(key).stream(
                     new ByteArrayInputStream(bytes), bytes.length, -1)
                 .contentType(mime)
                 .build());
+        return;
+      } catch (Exception e) {
+        diagnostic("put-minio-fallback-local", e);
+      }
+    }
+    try {
+      Path p = path(key);
+      Files.createDirectories(p.getParent());
+      Files.write(p, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
     } catch (Exception e) {
       diagnostic("put", e);
       throw new AppError(503, "STORAGE_UNAVAILABLE", "文件存储暂不可用");
@@ -58,12 +63,16 @@ public class StorageService {
   }
 
   public byte[] get(String key) {
-    try {
-      if (minio == null) return Files.readAllBytes(path(key));
+    if (minio != null) {
       try (InputStream in =
           minio.getObject(GetObjectArgs.builder().bucket(bucket).object(key).build())) {
         return in.readNBytes(20 * 1024 * 1024 + 1);
+      } catch (Exception e) {
+        diagnostic("get-minio-fallback-local", e);
       }
+    }
+    try {
+      return Files.readAllBytes(path(key));
     } catch (Exception e) {
       diagnostic("get", e);
       throw new AppError(503, "STORAGE_UNAVAILABLE", "文件暂不可用");

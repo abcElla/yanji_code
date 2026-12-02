@@ -1592,6 +1592,7 @@ public class GovernanceService {
           "extracted_issues", Objects.toString(r.get("extracted_issues"), ""),
           "extracted_next", Objects.toString(r.get("extracted_next"), ""),
           "status", rStatus,
+          "mentor_replied_unread", Boolean.TRUE.equals(details.get("word_report:" + r.get("id")).get("mentor_replied_unread")),
           "mentor_reply", Objects.toString(r.get("mentor_reply"), ""),
           "replied_by_name", r.get("replied_by") == null ? "" : userDisplayName(r.get("replied_by").toString()),
           "replied_at", r.get("replied_at") == null ? "" : r.get("replied_at").toString(),
@@ -1645,12 +1646,24 @@ public class GovernanceService {
         actor,
         ts,
         reportId);
+    details.put("word_report:" + reportId, map("mentor_replied_unread", true));
     return map(
         "id", reportId,
         "status", status,
+        "mentor_replied_unread", true,
         "mentor_reply", reply,
         "replied_by_name", userDisplayName(actor),
         "replied_at", ts.toString());
+  }
+
+  public Map<String, Object> markWordReportReplyRead(String actor, String reportId) {
+    var rows = jdbc.queryForList("SELECT * FROM lab_word_reports WHERE id=?", reportId);
+    require(!rows.isEmpty(), 404, "NOT_FOUND", "未找到该周报记录");
+    var r = rows.get(0);
+    if (eq(actor, Objects.toString(r.get("student_id"), ""))) {
+      details.put("word_report:" + reportId, map("mentor_replied_unread", false));
+    }
+    return map("id", reportId, "mentor_replied_unread", false);
   }
 
   public Map<String, Object> getWordReport(String actor, String reportId) {
@@ -1661,6 +1674,8 @@ public class GovernanceService {
     String labId = Objects.toString(r.get("lab_id"), "");
     if (!eq(actor, sid)) {
       access.student(actor, sid, labId, true);
+    } else {
+      details.put("word_report:" + reportId, map("mentor_replied_unread", false));
     }
     return map(
         "id", r.get("id"),
@@ -1674,6 +1689,7 @@ public class GovernanceService {
         "extracted_issues", Objects.toString(r.get("extracted_issues"), ""),
         "extracted_next", Objects.toString(r.get("extracted_next"), ""),
         "status", Objects.toString(r.get("status"), "submitted"),
+        "mentor_replied_unread", Boolean.TRUE.equals(details.get("word_report:" + reportId).get("mentor_replied_unread")),
         "mentor_reply", Objects.toString(r.get("mentor_reply"), ""),
         "replied_by_name", r.get("replied_by") == null ? "" : userDisplayName(r.get("replied_by").toString()),
         "replied_at", r.get("replied_at") == null ? "" : r.get("replied_at").toString(),
@@ -2014,9 +2030,19 @@ public class GovernanceService {
     var card = rows.get(0);
     String sid = Objects.toString(card.get("student_id"), "");
     require(eq(actor, sid), 403, "FORBIDDEN", "只有学生本人可以采纳导师建议");
+    String desc = Objects.toString(card.get("description"), "").trim();
+    String sug = Objects.toString(card.get("mentor_suggestion"), "").trim();
+    String mergedDesc = desc;
+    if (!sug.isEmpty()) {
+      String line = "导师建议：" + sug;
+      if (!desc.contains(line)) {
+        mergedDesc = desc.isEmpty() ? line : (desc + "\n" + line);
+      }
+    }
     Timestamp ts = Timestamp.from(Instant.now());
     jdbc.update(
-        "UPDATE research_plan_cards SET suggestion_status='adopted', updated_at=? WHERE id=?",
+        "UPDATE research_plan_cards SET description=?, mentor_suggestion='', suggestion_status='none', updated_at=? WHERE id=?",
+        mergedDesc,
         ts,
         cardId);
     return listProgressCards(actor, sid);
