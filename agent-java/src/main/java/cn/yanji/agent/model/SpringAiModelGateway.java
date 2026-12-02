@@ -115,11 +115,17 @@ public final class SpringAiModelGateway implements ModelGateway {
     }
     String progressContextPrompt = buildResearchProgressPrompt(context);
     var activeToolSession = cn.yanji.agent.skills.AgentToolSession.current();
+    String userQuestion = context.at("/input/question").asText("");
+    boolean matchTools =
+        activeToolSession != null
+            && java.util.Set.of("research_followup", "research_qa").contains(kind)
+            && needsSkillTools(activeToolSession.mentorRole(), userQuestion);
     String toolProtocol =
-        (activeToolSession != null
-                && java.util.Set.of("research_followup", "research_qa").contains(kind))
+        matchTools
             ? buildAgentSkillsPrompt(activeToolSession.mentorRole())
-            : "";
+            : (java.util.Set.of("research_followup", "research_qa").contains(kind)
+                ? "\n\n【普通 AI 问答模式】当前问题无需调用业务工具，请结合上方上下文直接、清晰、有条理地用中文回答用户问题。最终仍输出合法 JSON 对象：{\"result\":{\"outcome\":\"ok\",\"summary\":\"清晰自然的中文回复\",\"claims\":[],\"missing_inputs\":[],\"limitations\":[],\"next_steps\":[],\"suggested_skills\":[]},\"proposal_drafts\":[]}。"
+                : "");
     return request(
         content,
         instruction
@@ -131,7 +137,27 @@ public final class SpringAiModelGateway implements ModelGateway {
         kind,
         null,
         advice,
-        context.at("/input/question").asText(""));
+        userQuestion);
+  }
+
+  private static boolean needsSkillTools(boolean mentorRole, String question) {
+    if (question == null || question.isBlank()) return false;
+    String q = question.toLowerCase(java.util.Locale.ROOT);
+    if (mentorRole) {
+      return containsAny(
+          q, "周报", "未看", "未审阅", "审阅", "进度", "进展", "同学", "迟到", "考勤", "出勤", "实验室", "本组", "全组", "课题组",
+          "简报", "科研情况");
+    }
+    return containsAny(
+        q, "周报", "汇报", "生成任务", "新建任务", "创建任务", "生成一下任务", "帮我生成", "推荐论文", "推荐几篇", "论文", "文献", "资料库",
+        "参考资料");
+  }
+
+  private static boolean containsAny(String text, String... keywords) {
+    for (String kw : keywords) {
+      if (text.contains(kw)) return true;
+    }
+    return false;
   }
 
   private static String buildResearchProgressPrompt(ObjectNode context) {
@@ -295,7 +321,8 @@ public final class SpringAiModelGateway implements ModelGateway {
       var toolSession = cn.yanji.agent.skills.AgentToolSession.current();
       boolean useTools =
           toolSession != null
-              && java.util.Set.of("research_followup", "research_qa").contains(kind);
+              && java.util.Set.of("research_followup", "research_qa").contains(kind)
+              && needsSkillTools(toolSession.mentorRole(), userQuestion);
       cn.yanji.agent.skills.AgentSkillTools.BaseSkillSet skillSet = null;
       if (useTools) {
         skillSet =
@@ -320,7 +347,34 @@ public final class SpringAiModelGateway implements ModelGateway {
       ChatResponse response;
       var sink = outputSink.get();
       if (sink == null || useTools) {
-        response = prompt.call().chatResponse();
+        try {
+          response = prompt.call().chatResponse();
+        } catch (RuntimeException toolErr) {
+          if (useTools) {
+            LOG.warn(
+                "tool_call_fallback_to_plain_qa run={} kind={} err={}",
+                org.slf4j.MDC.get("run_id"),
+                kind,
+                toolErr.getClass().getSimpleName());
+            useTools = false;
+            skillSet = null;
+            var fallbackOptions =
+                OpenAiChatOptions.builder()
+                    .maxTokens(maxTokens)
+                    .responseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null))
+                    .build();
+            response =
+                client
+                    .prompt()
+                    .system(instruction)
+                    .user(content)
+                    .options(fallbackOptions)
+                    .call()
+                    .chatResponse();
+          } else {
+            throw toolErr;
+          }
+        }
       } else {
         var summary = new SummaryStream(sink);
         response =
