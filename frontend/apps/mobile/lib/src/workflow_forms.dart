@@ -71,6 +71,15 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
     for (final k in fields.keys) {
       fields[k]!.text = reportSectionText(report[k]);
     }
+    final latest = (report['latest_mentor_feedback'] ?? '').toString().trim();
+    if (latest.isNotEmpty) {
+      reply.text = latest;
+    } else {
+      final revs = objectRows(report['reviews']);
+      if (revs.isNotEmpty) {
+        reply.text = (revs.last['body'] ?? '').toString().trim();
+      }
+    }
   }
 
   void _applyInitialDraftIfPresent() {
@@ -112,12 +121,7 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
   }
 
   Future<void> save({bool submit = false, bool review = false}) async {
-    if (review) {
-      if (reply.text.trim().isEmpty) {
-        workflowNotice(context, '请先填写导师意见');
-        return;
-      }
-    } else if (submit) {
+    if (!review && submit) {
       final allEmpty = fields.values.every((c) => c.text.trim().isEmpty);
       if (allEmpty) {
         workflowNotice(context, '请先填写本周进展或计划后再提交');
@@ -129,16 +133,16 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
     try {
       final api = ref.read(apiClientProvider);
       if (review) {
+        final opinion = reply.text.trim();
         final reviewed = await api.write('/weekly-reports/${report['id']}/reviews', {
           'expected_version': report['version'],
           'report_revision': report['revision'] ?? report['current_revision'],
-          'decision': decision,
-          'body': reply.text.trim(),
+          'decision': 'reviewed',
+          'body': opinion,
         });
         if (reviewed['report'] is Map) {
           _activeReport = Map<String, dynamic>.from(reviewed['report'] as Map);
         }
-        reply.clear();
       } else {
         // 若是从 AI 助教预填或新建进来的记录，后端会自动同周覆盖或创建
         if (report['id'] == null || report['id'].toString().isEmpty) {
@@ -175,7 +179,7 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
         workflowNotice(
             context,
             review
-                ? '导师建议已保存'
+                ? (reply.text.trim().isEmpty ? '已标记为已阅' : '导师建议已保存')
                 : submit
                     ? '周报已保存并提交'
                     : '周报已保存');
@@ -243,20 +247,42 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
               for (final item in objectRows(report[e.key]))
                 SourceReferences(item['source_refs']),
             ],
-            for (final review in objectRows(report['reviews']))
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: ResearchDesign.teal.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '导师建议：${review['body'] ?? ''}',
-                  style: const TextStyle(
-                      color: ResearchDesign.teal, fontWeight: FontWeight.w600),
-                ),
-              ),
+            if (!mentor) ...[
+              if ((report['latest_mentor_feedback'] ?? '')
+                  .toString()
+                  .trim()
+                  .isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ResearchDesign.teal.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '导师意见：${report['latest_mentor_feedback']}',
+                    style: const TextStyle(
+                        color: ResearchDesign.teal,
+                        fontWeight: FontWeight.w600),
+                  ),
+                )
+              else
+                for (final review in objectRows(report['reviews']))
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: ResearchDesign.teal.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '导师意见：${review['body'] ?? ''}',
+                      style: const TextStyle(
+                          color: ResearchDesign.teal,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+            ],
             if (editable) ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -283,13 +309,6 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
             ],
             if (mentor && report['status'] != 'draft') ...[
               formField('导师意见', reply, lines: 3),
-              SegmentedButton<String>(segments: const [
-                ButtonSegment(value: 'reviewed', label: Text('已阅')),
-                ButtonSegment(value: 'changes_requested', label: Text('需要修改'))
-              ], selected: {
-                decision
-              }, onSelectionChanged: (s) => setState(() => decision = s.first)),
-              const SizedBox(height: 12),
               Row(
                 children: [
                   if (report['id'] != null)
@@ -317,12 +336,14 @@ class TaskContentForm extends ConsumerStatefulWidget {
     required this.task,
     required this.difficulty,
     required this.recordEditor,
+    this.onRegisterTaskSaver,
     super.key,
   });
 
   final ResearchTask task;
   final String difficulty;
   final Widget recordEditor;
+  final void Function(Future<void> Function()?)? onRegisterTaskSaver;
 
   @override
   ConsumerState<TaskContentForm> createState() => _TaskContentFormState();
@@ -333,13 +354,19 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
       goal = TextEditingController(),
       criteria = TextEditingController(),
       feedback = TextEditingController();
+  DateTime? dueDate;
   List<String> pending = [];
   bool busy = false, dirty = false;
+
+  String? _formatDate(DateTime? d) => d == null
+      ? null
+      : '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   @override
   void initState() {
     super.initState();
     fill();
+    widget.onRegisterTaskSaver?.call(_saveStudentPlanIfDirty);
     Future.microtask(load);
   }
 
@@ -347,6 +374,34 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
     title.text = widget.task.title;
     goal.text = widget.task.description;
     criteria.text = widget.task.criteria.join('\n');
+    dueDate = widget.task.dueAt != null
+        ? DateTime.tryParse(widget.task.dueAt!)
+        : null;
+  }
+
+  Future<void> _saveStudentPlanIfDirty() async {
+    final mentor = ref.read(roleProvider) == UserRole.mentor;
+    if (mentor || !dirty || widget.task.stageId != null) return;
+    if (title.text.trim().isEmpty) {
+      throw const ApiFailure('任务名称不能为空');
+    }
+    await ref.read(apiClientProvider).write(
+        '/tasks/${widget.task.id}',
+        {
+          'expected_version': widget.task.version,
+          'title': title.text.trim(),
+          'description': goal.text.trim(),
+          'acceptance_criteria': criteria.text
+              .split('\n')
+              .where((s) => s.trim().isNotEmpty)
+              .toList(),
+          'due_at': _formatDate(dueDate),
+        },
+        method: 'PATCH');
+    dirty = false;
+    ref.invalidate(taskProvider(widget.task.id));
+    ref.invalidate(tasksProvider);
+    ref.invalidate(dashboardProvider);
   }
 
   Future<void> load() async {
@@ -383,6 +438,7 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
 
   @override
   void dispose() {
+    widget.onRegisterTaskSaver?.call(null);
     for (final c in [title, goal, criteria, feedback]) {
       c.dispose();
     }
@@ -407,6 +463,7 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
                   .split('\n')
                   .where((s) => s.trim().isNotEmpty)
                   .toList(),
+              'due_at': _formatDate(dueDate),
               'mentor_feedback': feedback.text.trim()
             },
           },
@@ -414,6 +471,7 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
       dirty = false;
       ref.invalidate(taskProvider(widget.task.id));
       ref.invalidate(tasksProvider);
+      ref.invalidate(blockedStudentIdsProvider);
       ref.invalidate(dashboardProvider);
       if (mounted) {
         setState(() => pending = []);
@@ -423,6 +481,22 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
       if (mounted) workflowNotice(context, e.toString());
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _pickDueDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: dueDate ?? now.add(const Duration(days: 7)),
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 5),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        dueDate = picked;
+        dirty = true;
+      });
     }
   }
 
@@ -446,33 +520,65 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
       }
     });
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
+    final canEditPlan = mentor || widget.task.stageId == null;
     Color? changed(String key) =>
         !mentor && pending.contains(key) ? Colors.red.shade700 : null;
+    final statusText = widget.task.mentorRepliedUnread &&
+            widget.task.status != TaskStatus.blocked
+        ? '导师已回复'
+        : (const {
+              TaskStatus.todo: '进行中',
+              TaskStatus.inProgress: '进行中',
+              TaskStatus.blocked: '遇到困难',
+              TaskStatus.submitted: '进行中',
+              TaskStatus.completed: '已完成'
+            }[widget.task.status] ??
+            '进行中');
+    final dueDisplay =
+        dueDate == null ? '未设置截止日期' : '${_formatDate(dueDate)} 截止';
     return ResearchPanel(
         title: '任务',
         icon: Icons.task_alt,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('${const {
-                TaskStatus.todo: '进行中',
-                TaskStatus.inProgress: '进行中',
-                TaskStatus.blocked: '遇到困难',
-                TaskStatus.submitted: '进行中',
-                TaskStatus.completed: '已完成'
-              }[widget.task.status] ?? '进行中'} · ${widget.task.dueLabel}'),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('$statusText · $dueDisplay',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (canEditPlan)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : _pickDueDate,
+                  icon: const Icon(Icons.calendar_today, size: 15),
+                  label: Text(dueDate == null ? '设置截止日期' : '修改截止日期'),
+                ),
+              if (canEditPlan && dueDate != null)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                            dueDate = null;
+                            dirty = true;
+                          }),
+                  child: const Text('清除日期'),
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           formField('任务名称', title,
-              readOnly: !mentor,
+              readOnly: !canEditPlan,
               color: changed('title'),
               onChanged: () => dirty = true),
           formField('任务目标与内容', goal,
               lines: 3,
-              readOnly: !mentor,
+              readOnly: !canEditPlan,
               color: changed('description'),
               onChanged: () => dirty = true),
           formField('完成要求', criteria,
               lines: 2,
-              readOnly: !mentor,
+              readOnly: !canEditPlan,
               color: changed('acceptance_criteria'),
               onChanged: () => dirty = true),
           if (!mentor && pending.isNotEmpty)

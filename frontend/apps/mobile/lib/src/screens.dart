@@ -661,7 +661,8 @@ class TaskList extends ConsumerWidget {
                           ],
                         ),
                         subtitle: Text(rows[i].dueLabel),
-                        trailing: StatusPill(rows[i].status),
+                        trailing: StatusPill(rows[i].status,
+                            mentorReplied: rows[i].mentorRepliedUnread),
                         onTap: () {
                           ref.read(selectedTaskProvider.notifier).state =
                               rows[i];
@@ -905,6 +906,8 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                                 final studentName =
                                     (r['student_name'] ?? '').toString().trim();
                                 final isUnread = r['status'] == 'submitted';
+                                final mentorRepliedUnread =
+                                    !mentor && r['mentor_replied_unread'] == true;
                                 return Card(
                                     child: ListTile(
                                         title: Row(
@@ -942,21 +945,56 @@ class _WorkScreenState extends ConsumerState<WorkScreen> {
                                             ),
                                           ],
                                         ),
-                                        subtitle: Text(const {
-                                              'draft': '草稿',
-                                              'submitted': '未读 · 待导师审阅',
-                                              'reviewed': '已阅',
-                                              'changes_requested': '需要修改'
-                                            }[r['status']] ??
-                                            '待处理',
-                                            style: isUnread
+                                        subtitle: Text(
+                                            mentorRepliedUnread
+                                                ? '导师已回复'
+                                                : (const {
+                                                      'draft': '草稿',
+                                                      'submitted': '未读 · 待导师审阅',
+                                                      'reviewed': '已阅',
+                                                      'changes_requested': '需要修改'
+                                                    }[r['status']] ??
+                                                    '待处理'),
+                                            style: mentorRepliedUnread
                                                 ? const TextStyle(
-                                                    color:
-                                                        ResearchDesign.danger,
-                                                    fontWeight: FontWeight.w600)
-                                                : null),
-                                        trailing:
+                                                    color: Color(0xFFBE7A12),
+                                                    fontWeight: FontWeight.w700)
+                                                : isUnread
+                                                    ? const TextStyle(
+                                                        color: ResearchDesign
+                                                            .danger,
+                                                        fontWeight:
+                                                            FontWeight.w600)
+                                                    : null),
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (mentorRepliedUnread) ...[
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFBE7A12)
+                                                      .withValues(alpha: 0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: const Text(
+                                                  '导师已回复',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFFBE7A12),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
                                             const Icon(Icons.chevron_right),
+                                          ],
+                                        ),
                                         onTap: () {
                                           final rid = _text(r['id']);
                                           ref
@@ -1330,6 +1368,8 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
   bool busy = false;
   String? savedDifficulty;
   Future<void> Function()? _saveRecordFn;
+  Future<void> Function()? _saveTaskPlanFn;
+  String? _markedReadTaskId;
 
   Future<void> deleteTask(BuildContext context, ResearchTask task) async {
     final ok = await showDialog<bool>(
@@ -1509,12 +1549,23 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     value: ref.watch(taskProvider(id)),
                     skipLoadingOnRefresh: false,
                     retry: () => ref.invalidate(taskProvider(id)),
-                    builder: (task) => Column(
+                    builder: (task) {
+                      if (!mentor && _markedReadTaskId != task.id) {
+                        _markedReadTaskId = task.id;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          ref.invalidate(tasksProvider);
+                          ref.invalidate(dashboardProvider);
+                        });
+                      }
+                      return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               TaskContentForm(
                                   task: task,
                                   difficulty: difficulty,
+                                  onRegisterTaskSaver: (fn) =>
+                                      _saveTaskPlanFn = fn,
                                   recordEditor: widget.updateMaterials
                                       ? const SizedBox.shrink()
                                       : ExperimentEditorScreen(
@@ -1596,13 +1647,21 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                                 ? null
                                                 : () => perform(context,
                                                         () async {
+                                                      if (_saveTaskPlanFn !=
+                                                          null) {
+                                                        await _saveTaskPlanFn!();
+                                                      }
                                                       if (_saveRecordFn !=
                                                           null) {
                                                         await _saveRecordFn!();
                                                       }
                                                       if (task.status ==
                                                           TaskStatus.todo) {
-                                                        await transition(task,
+                                                        final latest = await ref
+                                                            .read(taskProvider(
+                                                                    task.id)
+                                                                .future);
+                                                        await transition(latest,
                                                             'in_progress');
                                                       } else {
                                                         ref.invalidate(
@@ -1652,12 +1711,20 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                                     ? null
                                                     : () => perform(context,
                                                             () async {
+                                                          if (_saveTaskPlanFn !=
+                                                              null) {
+                                                            await _saveTaskPlanFn!();
+                                                          }
                                                           if (_saveRecordFn !=
                                                               null) {
                                                             await _saveRecordFn!();
                                                           }
+                                                          final latest = await ref
+                                                              .read(taskProvider(
+                                                                      task.id)
+                                                                  .future);
                                                           await transition(
-                                                              task,
+                                                              latest,
                                                               'completed');
                                                           if (context.mounted) {
                                                             showNotice(context,
@@ -1686,7 +1753,8 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                         '任务：${task.title}。目标：${task.description}。困难：$difficulty。请结合已保存的任务记录简明扼要给出接下来怎么做的建议。',
                                     description: '',
                                     action: '开始分析'),
-                            ]))));
+                            ]);
+                    })));
   }
 }
 
@@ -1698,9 +1766,12 @@ class WeeklyReportScreen extends ConsumerStatefulWidget {
 }
 
 class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
+  String? _markedReadReportId;
+
   @override
   Widget build(BuildContext context) {
     final id = widget.reportId ?? ref.watch(selectedReportProvider);
+    final mentor = ref.watch(roleProvider) == UserRole.mentor;
     return Scaffold(
         appBar: AppBar(
           leading: buildBackLeading(context, '/work?tab=reports'),
@@ -1713,8 +1784,16 @@ class _WeeklyReportScreenState extends ConsumerState<WeeklyReportScreen> {
                 child: RemoteView(
                     value: ref.watch(reportProvider(id)),
                     retry: () => ref.invalidate(reportProvider(id)),
-                    builder: (r) =>
-                        WeeklyReportForm(key: ValueKey(id), report: r))));
+                    builder: (r) {
+                      if (!mentor && _markedReadReportId != id) {
+                        _markedReadReportId = id;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          ref.invalidate(reportsProvider);
+                        });
+                      }
+                      return WeeklyReportForm(key: ValueKey(id), report: r);
+                    })));
   }
 }
 

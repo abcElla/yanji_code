@@ -724,7 +724,7 @@ class _RunningTurnProgress extends ConsumerStatefulWidget {
 
 class _RunningTurnProgressState extends ConsumerState<_RunningTurnProgress> {
   Timer? _timer;
-  String _hint = '正在调度 Agent 工具并整理回答…';
+  String _hint = '正在思考并整理回答…';
 
   @override
   void initState() {
@@ -865,12 +865,34 @@ class _ConversationTurn extends ConsumerWidget {
                       const SizedBox(height: 12),
                       MiniTaskDagCard(steps: nextSteps),
                     ],
-                  ] else if (run?['status'] == 'failed')
+                  ] else if (run?['status'] == 'failed' ||
+                      run?['status'] == 'cancelled' ||
+                      _isStaleRun(row, run)) ...[
                     Text(
-                      failedAdviceMessage(run?['error']),
+                      run?['status'] == 'cancelled'
+                          ? '本次问答已取消，点击下方按钮可重新生成。'
+                          : _isStaleRun(row, run) && run?['status'] != 'failed'
+                              ? '本次回答响应超时，点击下方按钮即可重新提问生成。'
+                              : failedAdviceMessage(run?['error']),
                       style: const TextStyle(color: ResearchDesign.red),
-                    )
-                  else
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          try {
+                            await ref.read(apiClientProvider).write(
+                                '/research-followups/${row['id']}/retry',
+                                {'expected_version': row['version']});
+                            refreshResearchPlans(ref);
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('重新生成回答'),
+                      ),
+                    ),
+                  ] else
                     _RunningTurnProgress(runId: run?['id']?.toString()),
                 ],
               ),
@@ -880,6 +902,22 @@ class _ConversationTurn extends ConsumerWidget {
       ),
     );
   }
+}
+
+bool _isStaleRun(Map<String, dynamic> row, Map? run) {
+  final status = run?['status']?.toString();
+  if (status == 'succeeded' || status == 'failed' || status == 'cancelled') {
+    return false;
+  }
+  final ts = (run?['updated_at'] ??
+          run?['created_at'] ??
+          row['updated_at'] ??
+          row['created_at'])
+      ?.toString();
+  if (ts == null || ts.isEmpty) return false;
+  final parsed = DateTime.tryParse(ts);
+  if (parsed == null) return false;
+  return DateTime.now().toUtc().difference(parsed.toUtc()).inSeconds > 120;
 }
 
 String failedAdviceMessage(dynamic error) {

@@ -131,18 +131,22 @@ class SectionHeader extends StatelessWidget {
 }
 
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {super.key});
+  const StatusPill(this.status, {this.mentorReplied = false, super.key});
   final TaskStatus status;
+  final bool mentorReplied;
 
   @override
   Widget build(BuildContext context) {
-    final color = statusColor(status);
+    final showReplied = mentorReplied && status != TaskStatus.blocked;
+    final color = showReplied ? const Color(0xFFBE7A12) : statusColor(status);
+    final text = showReplied ? '导师已回复' : statusLabel(status);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-          color: color.withValues(alpha: .10),
+          color: color.withValues(alpha: .12),
+          border: showReplied ? Border.all(color: color.withValues(alpha: .45)) : null,
           borderRadius: BorderRadius.circular(6)),
-      child: Text(statusLabel(status),
+      child: Text(text,
           style: TextStyle(
               color: color, fontSize: 13, fontWeight: FontWeight.w700)),
     );
@@ -185,7 +189,8 @@ class TaskCard extends StatelessWidget {
                         style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700))),
                 const SizedBox(width: 12),
-                StatusPill(task.status),
+                StatusPill(task.status,
+                    mentorReplied: task.mentorRepliedUnread),
               ]),
               const SizedBox(height: 10),
               if (task.description.isNotEmpty) ...[

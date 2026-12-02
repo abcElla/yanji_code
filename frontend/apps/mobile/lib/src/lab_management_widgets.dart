@@ -857,6 +857,16 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
     final isMentor = ref.watch(roleProvider) == UserRole.mentor;
     final it = widget.item;
     final hasReply = (it['mentor_reply']?.toString().trim() ?? '').isNotEmpty;
+    final replyUnread = !isMentor && it['mentor_replied_unread'] == true;
+
+    Future<void> markReplyRead() async {
+      if (!replyUnread) return;
+      try {
+        await ref.read(apiClientProvider).post(
+            '/governance/word-reports/${it['id']}/read', const {});
+        ref.invalidate(wordReportsProvider);
+      } catch (_) {}
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -864,7 +874,10 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ResearchDesign.border),
+        border: Border.all(
+            color: replyUnread
+                ? const Color(0xFFBE7A12).withValues(alpha: 0.5)
+                : ResearchDesign.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -880,7 +893,29 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
                       fontSize: 15, fontWeight: FontWeight.w700),
                 ),
               ),
-              _WordStatusBadge(it['status']?.toString() ?? 'submitted'),
+              if (replyUnread)
+                InkWell(
+                  onTap: markReplyRead,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFBE7A12).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      '导师已回复',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFBE7A12),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                _WordStatusBadge(it['status']?.toString() ?? 'submitted'),
             ],
           ),
           const SizedBox(height: 8),

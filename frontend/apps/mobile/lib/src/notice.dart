@@ -37,20 +37,23 @@ void showNotice(BuildContext context, String message) {
         if (entry.mounted) entry.remove();
         if (_activeNoticeEntry == entry) _activeNoticeEntry = null;
       },
-      child: Positioned.fill(
-        child: IgnorePointer(
-          ignoring: false,
-          child: Center(
+      child: Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
               child: Material(
                 elevation: 14,
-                shadowColor: Colors.black.withValues(alpha: 0.18),
+                shadowColor: Colors.black.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(14),
                 color: bg,
                 child: Container(
-                  constraints: const BoxConstraints(minWidth: 220, maxWidth: 420),
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  constraints: const BoxConstraints(minWidth: 220, maxWidth: 460),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: border, width: 1.2),

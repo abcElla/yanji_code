@@ -214,7 +214,7 @@ class _ResearchProgressTabViewState
           .post('/governance/progress-cards/${card['id']}/adopt', const {});
       ref.invalidate(progressCardsProvider);
       if (mounted) {
-        showNotice(context, '已采纳导师建议，卡片编辑已解锁');
+        showNotice(context, '已采纳导师建议，已并入阶段内容中，可直接点击卡片编辑');
       }
     } catch (e) {
       if (mounted) {

@@ -10,6 +10,8 @@ class ResearchTask {
     required this.status,
     required this.dueLabel,
     required this.description,
+    this.dueAt,
+    this.mentorRepliedUnread = false,
     this.blockingReason,
     this.dependencyIds = const [],
     this.criteria = const [],
@@ -29,6 +31,8 @@ class ResearchTask {
   final String type;
   final TaskStatus status;
   final String dueLabel;
+  final String? dueAt;
+  final bool mentorRepliedUnread;
   final String description;
   final String? blockingReason;
   final List<String> dependencyIds;
@@ -57,9 +61,11 @@ class ResearchTask {
               'completed': TaskStatus.completed
             }[json['status']] ??
             TaskStatus.unsupported,
+        dueAt: json['due_at']?.toString().split('T').first,
         dueLabel: json['due_at'] == null
             ? '未设置截止日期'
             : '${json['due_at'].toString().split('T').first} 截止',
+        mentorRepliedUnread: json['mentor_replied_unread'] == true,
         description: json['description'] as String? ?? '',
         blockingReason: json['blocking_reason'] as String?,
         dependencyIds: List<String>.from(json['dependency_ids'] ?? []),
