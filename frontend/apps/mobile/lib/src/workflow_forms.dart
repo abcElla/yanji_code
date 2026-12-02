@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'data.dart';
 import 'design_system.dart';
 import 'models.dart';
+import 'notice.dart';
 import 'agent_result_cards.dart' show objectRows, SourceReferences;
 
 /// 通用安全返回助手：优先 pop 回到上一个界面，若为深链接直开无历史栈则退回 fallback 路由
@@ -112,8 +113,8 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
 
   Future<void> save({bool submit = false, bool review = false}) async {
     if (review) {
-      if (decision == 'changes_requested' && reply.text.trim().isEmpty) {
-        workflowNotice(context, '需要修改时请填写具体的修改建议');
+      if (reply.text.trim().isEmpty) {
+        workflowNotice(context, '请先填写导师意见');
         return;
       }
     } else if (submit) {
@@ -128,14 +129,18 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
     try {
       final api = ref.read(apiClientProvider);
       if (review) {
-        await api.write('/weekly-reports/${report['id']}/reviews', {
+        final reviewed = await api.write('/weekly-reports/${report['id']}/reviews', {
           'expected_version': report['version'],
-          'report_revision': report['revision'],
+          'report_revision': report['revision'] ?? report['current_revision'],
           'decision': decision,
           'body': reply.text.trim(),
         });
+        if (reviewed['report'] is Map) {
+          _activeReport = Map<String, dynamic>.from(reviewed['report'] as Map);
+        }
+        reply.clear();
       } else {
-        // 若是从 AI 助教预填进来的未创建记录，先创建或定位本周草稿
+        // 若是从 AI 助教预填或新建进来的记录，后端会自动同周覆盖或创建
         if (report['id'] == null || report['id'].toString().isEmpty) {
           final weekStart =
               (report['week_start'] ?? currentWeek()).toString();
@@ -150,13 +155,14 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
             reportFormPatch(
                 report, {for (final e in fields.entries) e.key: e.value.text}),
             method: 'PATCH');
-        final version = saved['version'] ??
+        _activeReport = Map<String, dynamic>.from(saved);
+        final version = _activeReport['version'] ??
             (await api.get('/weekly-reports/${report['id']}'))['version'];
         _activeReport['version'] = version;
         if (submit) {
-          await api.write('/weekly-reports/${report['id']}/submit',
+          final submitted = await api.write('/weekly-reports/${report['id']}/submit',
               {'expected_version': version});
-          _activeReport['status'] = 'submitted';
+          _activeReport = Map<String, dynamic>.from(submitted);
         }
       }
       dirty = false;
@@ -188,7 +194,7 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
     }
     final confirmed = await showDialog<bool>(
         context: context,
-        builder: (c) => AlertDialog(title: const Text('删除这份周报草稿？'), actions: [
+        builder: (c) => AlertDialog(title: const Text('确认删除这份周报？'), actions: [
               TextButton(
                   onPressed: () => Navigator.pop(c, false),
                   child: const Text('取消')),
@@ -205,7 +211,10 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
       ref.read(selectedReportProvider.notifier).state = null;
       ref.invalidate(reportsProvider);
       ref.invalidate(dashboardProvider);
-      if (mounted) safePopOrGo(context, '/work?tab=reports');
+      if (mounted) {
+        workflowNotice(context, '周报已删除');
+        safePopOrGo(context, '/work?tab=reports');
+      }
     } catch (e) {
       if (mounted) workflowNotice(context, e.toString());
     } finally {
@@ -216,12 +225,15 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
   @override
   Widget build(BuildContext context) {
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
-    final editable = !mentor &&
-        ['draft', 'changes_requested', null, ''].contains(report['status']);
+    final editable = !mentor;
     final weekTitle = report['week_start'] ?? currentWeek();
+    final studentName = (report['student_name'] ?? '').toString().trim();
+    final panelTitle = mentor && studentName.isNotEmpty
+        ? '$studentName · $weekTitle 周报'
+        : '$weekTitle 周报';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ResearchPanel(
-          title: '$weekTitle 周报',
+          title: panelTitle,
           icon: Icons.description_outlined,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -249,11 +261,13 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  if (report['id'] != null && report['status'] == 'draft')
+                  if (report['id'] != null)
                     TextButton.icon(
+                        style: TextButton.styleFrom(
+                            foregroundColor: ResearchDesign.danger),
                         onPressed: busy ? null : deleteDraft,
                         icon: const Icon(Icons.delete_outline),
-                        label: const Text('删除草稿')),
+                        label: const Text('删除周报')),
                   const Spacer(),
                   OutlinedButton(
                       key: const ValueKey('report-save-btn'),
@@ -267,7 +281,7 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
                 ],
               ),
             ],
-            if (mentor && report['status'] == 'submitted') ...[
+            if (mentor && report['status'] != 'draft') ...[
               formField('导师意见', reply, lines: 3),
               SegmentedButton<String>(segments: const [
                 ButtonSegment(value: 'reviewed', label: Text('已阅')),
@@ -276,11 +290,20 @@ class _WeeklyReportFormState extends ConsumerState<WeeklyReportForm> {
                 decision
               }, onSelectionChanged: (s) => setState(() => decision = s.first)),
               const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                    onPressed: busy ? null : () => save(review: true),
-                    child: const Text('保存建议')),
+              Row(
+                children: [
+                  if (report['id'] != null)
+                    TextButton.icon(
+                        style: TextButton.styleFrom(
+                            foregroundColor: ResearchDesign.danger),
+                        onPressed: busy ? null : deleteDraft,
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('删除周报')),
+                  const Spacer(),
+                  FilledButton(
+                      onPressed: busy ? null : () => save(review: true),
+                      child: const Text('保存建议')),
+                ],
               ),
             ],
             if (busy) const LinearProgressIndicator(),
@@ -431,12 +454,12 @@ class _TaskContentFormState extends ConsumerState<TaskContentForm> {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('${const {
-                TaskStatus.todo: '待开始',
+                TaskStatus.todo: '进行中',
                 TaskStatus.inProgress: '进行中',
                 TaskStatus.blocked: '遇到困难',
-                TaskStatus.submitted: '待验收',
+                TaskStatus.submitted: '进行中',
                 TaskStatus.completed: '已完成'
-              }[widget.task.status] ?? ''} · ${widget.task.dueLabel}'),
+              }[widget.task.status] ?? '进行中'} · ${widget.task.dueLabel}'),
           const SizedBox(height: 16),
           formField('任务名称', title,
               readOnly: !mentor,
@@ -754,8 +777,7 @@ class _PersonalTaskFormState extends ConsumerState<PersonalTaskForm> {
 }
 
 void workflowNotice(BuildContext context, String message) =>
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showNotice(context, message);
 Widget formField(String label, TextEditingController controller,
         {int lines = 1,
         bool readOnly = false,

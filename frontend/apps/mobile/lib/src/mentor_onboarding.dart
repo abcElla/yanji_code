@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'data.dart';
+import 'notice.dart';
 
 class MentorConnectionCard extends ConsumerStatefulWidget {
   const MentorConnectionCard({super.key});
@@ -401,8 +402,7 @@ class _MentorApplicationsCardState
       ref.invalidate(studentsProvider);
       ref.invalidate(dashboardProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(approve ? '已同意，学生已加入实验室' : '已拒绝申请')));
+        showNotice(context, approve ? '已同意，学生已加入实验室' : '已拒绝申请');
       }
     } catch (e) {
       ref.invalidate(pendingMentorApplicationsProvider);

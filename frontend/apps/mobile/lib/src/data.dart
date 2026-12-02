@@ -509,14 +509,29 @@ final studentsProvider =
   }
   return ref.watch(apiClientProvider).list('/students');
 });
+final mentorStudentTreeExpandedProvider = StateProvider<bool>((ref) => true);
+
+final blockedStudentIdsProvider = FutureProvider<Set<String>>((ref) async {
+  final session = ref.watch(sessionProvider).valueOrNull;
+  if (session?.collaborationEnabled != true ||
+      ref.watch(roleProvider) != UserRole.mentor) {
+    return const {};
+  }
+  ref.watch(tasksProvider);
+  final rows = await ref
+      .watch(apiClientProvider)
+      .list('/tasks', query: const {'status': 'blocked'});
+  return rows
+      .map((r) => r['student_id']?.toString() ?? '')
+      .where((id) => id.isNotEmpty)
+      .toSet();
+});
+
 final tasksProvider = FutureProvider<List<ResearchTask>>((ref) async {
   if (ref.watch(sessionProvider).valueOrNull?.collaborationEnabled != true) {
     return [];
   }
   final selected = ref.watch(selectedStudentProvider);
-  if (ref.watch(roleProvider) == UserRole.mentor && selected == null) {
-    return [];
-  }
   final rows = await ref
       .watch(apiClientProvider)
       .list('/tasks', query: {if (selected != null) 'student_id': selected});
@@ -542,9 +557,6 @@ final reportsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
     return [];
   }
   final selected = ref.watch(selectedStudentProvider);
-  if (ref.watch(roleProvider) == UserRole.mentor && selected == null) {
-    return [];
-  }
   return ref.watch(apiClientProvider).list('/weekly-reports', query: {
     if (selected != null) 'student_id': selected,
   });

@@ -8,6 +8,7 @@ import 'design_system.dart';
 import 'lab_management_widgets.dart';
 import 'models.dart';
 import 'workflow_forms.dart';
+import 'notice.dart';
 
 final progressCardsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
@@ -41,11 +42,7 @@ class _ResearchProgressTabViewState
   bool _submitting = false;
 
   void _showLockedTip() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('请先点击下方阶段卡片中的「采纳」确认导师建议后，再编辑或新增其他卡片'),
-      ),
-    );
+    showNotice(context, '请先点击下方阶段卡片中的「采纳」确认导师建议后，再编辑或新增其他卡片');
   }
 
   Future<void> _openStudentCardDialog({Map<String, dynamic>? existing}) async {
@@ -160,8 +157,7 @@ class _ResearchProgressTabViewState
         ref.invalidate(progressCardsProvider);
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$e')));
+          showNotice(context, '$e');
         }
       } finally {
         if (mounted) setState(() => _submitting = false);
@@ -177,8 +173,7 @@ class _ResearchProgressTabViewState
         ref.invalidate(progressCardsProvider);
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$e')));
+          showNotice(context, '$e');
         }
       } finally {
         if (mounted) setState(() => _submitting = false);
@@ -203,8 +198,7 @@ class _ResearchProgressTabViewState
       ref.invalidate(progressCardsProvider);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+        showNotice(context, '$e');
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -220,14 +214,11 @@ class _ResearchProgressTabViewState
           .post('/governance/progress-cards/${card['id']}/adopt', const {});
       ref.invalidate(progressCardsProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已采纳导师建议，卡片编辑已解锁')),
-        );
+        showNotice(context, '已采纳导师建议，卡片编辑已解锁');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+        showNotice(context, '$e');
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -284,14 +275,11 @@ class _ResearchProgressTabViewState
         );
         ref.invalidate(progressCardsProvider);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('导师建议已发送给学生')),
-          );
+          showNotice(context, '导师建议已发送给学生');
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$e')));
+          showNotice(context, '$e');
         }
       } finally {
         if (mounted) setState(() => _submitting = false);
@@ -550,13 +538,54 @@ class _ResearchProgressTabViewState
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(child: cardBox),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   OutlinedButton(
                     key: ValueKey('mentor-suggest-$cid'),
                     onPressed: _submitting
                         ? null
                         : () => _openMentorSuggestDialog(card),
                     child: const Text('建议'),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: '删除阶段',
+                    icon: const Icon(Icons.delete_outline,
+                        color: ResearchDesign.danger, size: 20),
+                    onPressed: _submitting
+                        ? null
+                        : () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('删除科研阶段？'),
+                                content: Text(
+                                    '确定删除「${card['title'] ?? ''}」吗？删除后不可恢复。'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('删除'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok != true || !mounted) return;
+                            setState(() => _submitting = true);
+                            try {
+                              await ref.read(apiClientProvider).write(
+                                  '/governance/progress-cards/$cid', const {},
+                                  method: 'DELETE');
+                              ref.invalidate(progressCardsProvider);
+                              if (context.mounted) showNotice(context, '阶段已删除');
+                            } catch (e) {
+                              if (context.mounted) showNotice(context, '$e');
+                            } finally {
+                              if (mounted) setState(() => _submitting = false);
+                            }
+                          },
                   ),
                 ],
               );
@@ -692,9 +721,7 @@ class _DraftWeeklyReportScreenState
     try {
       final list = await ref.read(apiClientProvider).list('/weekly-reports');
       final match = list
-          .where((r) =>
-              r['week_start']?.toString() == targetWeek &&
-              ['draft', 'changes_requested'].contains(r['status']))
+          .where((r) => r['week_start']?.toString() == targetWeek)
           .firstOrNull;
       if (match != null) {
         final detail = await ref

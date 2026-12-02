@@ -7,6 +7,7 @@ import 'data.dart';
 import 'design_system.dart';
 import 'file_transfer.dart';
 import 'workflow_forms.dart';
+import 'notice.dart';
 
 /// 渲染 Agent Skills 产出的全部富交互卡片（位于聊天框回复正文的上方）
 class AgentSkillCardsSection extends ConsumerWidget {
@@ -238,15 +239,11 @@ class _RecommendedPapersCardState
         });
       } catch (_) {}
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已下载《$paperTitle》')),
-        );
+        showNotice(context, '已下载《$paperTitle》');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('下载失败：$e')),
-        );
+        showNotice(context, '下载失败：$e');
       }
     } finally {
       if (mounted) setState(() => _downloading.remove(fileId));
@@ -775,8 +772,7 @@ class _LabWeeklyProgressCardState
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('获取简报失败：$e')));
+        showNotice(context, '获取简报失败：$e');
       }
     } finally {
       if (mounted) setState(() => _loadingBrief = false);

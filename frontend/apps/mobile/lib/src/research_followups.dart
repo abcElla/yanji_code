@@ -54,9 +54,18 @@ bool researchPlanUpdating(List<Map<String, dynamic>> rows) => rows.any(
               ['queued', 'running'].contains((r['run'] as Map)['status'])),
     );
 
+String? _followupScope(
+    Session? session, UserRole role, String? selectedStudent) {
+  if (session == null || !session.collaborationEnabled) return null;
+  if (role == UserRole.mentor) {
+    return '${session.authorizationKey}|mentor|ALL';
+  }
+  return collaborationScope(session, role, selectedStudent);
+}
+
 final researchFollowupsForScopeProvider = FutureProvider.autoDispose
     .family<List<Map<String, dynamic>>, String>((ref, scope) async {
-  final student = scope.split('|').last;
+  final target = scope.split('|').last;
   Timer? timer;
   bool disposed = false;
   ref.onDispose(() {
@@ -64,9 +73,10 @@ final researchFollowupsForScopeProvider = FutureProvider.autoDispose
     timer?.cancel();
   });
   try {
-    final response = await ref
-        .read(apiClientProvider)
-        .get('/research-followups', query: {'student_id': student});
+    final response = await ref.read(apiClientProvider).get(
+          '/research-followups',
+          query: target == 'ALL' ? null : {'student_id': target},
+        );
     final items = (response['items'] as List)
         .map((r) => Map<String, dynamic>.from(r as Map))
         .toList();
@@ -88,7 +98,7 @@ final researchFollowupsForScopeProvider = FutureProvider.autoDispose
 
 final researchFollowupsProvider =
     Provider<AsyncValue<List<Map<String, dynamic>>>>((ref) {
-  final scope = collaborationScope(
+  final scope = _followupScope(
     ref.watch(sessionProvider).valueOrNull,
     ref.watch(roleProvider),
     ref.watch(selectedStudentProvider),
@@ -99,7 +109,7 @@ final researchFollowupsProvider =
 });
 
 void refreshResearchPlans(WidgetRef ref) {
-  final scope = collaborationScope(
+  final scope = _followupScope(
     ref.read(sessionProvider).valueOrNull,
     ref.read(roleProvider),
     ref.read(selectedStudentProvider),
@@ -392,19 +402,18 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
     if (sending || question.text.trim().isEmpty) return;
     final session = ref.read(sessionProvider).valueOrNull;
     final role = ref.read(roleProvider);
-    var selected = ref.read(selectedStudentProvider);
-    if (role == UserRole.mentor && (selected == null || selected.isEmpty)) {
-      final students = ref.read(studentsProvider).valueOrNull ?? [];
-      if (students.isNotEmpty) {
-        selected = students.first['id']?.toString();
-        if (selected != null && selected.isNotEmpty) {
-          ref.read(selectedStudentProvider.notifier).state = selected;
-        }
+    final selected = ref.read(selectedStudentProvider);
+    String? anchorStudent = role == UserRole.mentor ? selected : session?.id;
+    if (role == UserRole.mentor &&
+        (anchorStudent == null || anchorStudent.isEmpty)) {
+      final students = ref.read(studentsProvider).valueOrNull ??
+          (await ref.read(studentsProvider.future));
+      if (students != null && students.isNotEmpty) {
+        anchorStudent = students.first['id']?.toString();
       }
     }
-    final scope = collaborationScope(session, role, selected);
-    final student = role == UserRole.mentor ? selected : session?.id;
-    if (scope == null || student == null) {
+    final scope = _followupScope(session, role, selected);
+    if (scope == null || anchorStudent == null || anchorStudent.isEmpty) {
       setState(() => error = '请先加入实验室或绑定学生后再使用 AI助教');
       return;
     }
@@ -424,13 +433,13 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
       await ref.read(apiClientProvider).request(
             'POST',
             '/research-followups',
-            body: {'student_id': student, 'question': text},
+            body: {'student_id': anchorStudent, 'question': text},
             key: key,
           );
       if (!mounted ||
           ticket != epoch ||
           scope !=
-              collaborationScope(
+              _followupScope(
                 ref.read(sessionProvider).valueOrNull,
                 ref.read(roleProvider),
                 ref.read(selectedStudentProvider),
@@ -488,21 +497,6 @@ class _AiMentorScreenState extends ConsumerState<AiMentorScreen> {
       }
     });
     final isMentor = ref.watch(roleProvider) == UserRole.mentor;
-    if (isMentor) {
-      final students = ref.watch(studentsProvider).valueOrNull ?? [];
-      final currentSelected = ref.watch(selectedStudentProvider);
-      if ((currentSelected == null || currentSelected.isEmpty) &&
-          students.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          if (ref.read(selectedStudentProvider) == null &&
-              students.isNotEmpty) {
-            ref.read(selectedStudentProvider.notifier).state =
-                students.first['id']?.toString();
-          }
-        });
-      }
-    }
     final plans = ref.watch(researchFollowupsProvider);
     final rows = plans.valueOrNull ?? [];
     final orderedRows = rows.reversed.toList();
@@ -788,12 +782,13 @@ class _RunningTurnProgressState extends ConsumerState<_RunningTurnProgress> {
   }
 }
 
-class _ConversationTurn extends StatelessWidget {
+class _ConversationTurn extends ConsumerWidget {
   const _ConversationTurn(this.row);
   final Map<String, dynamic> row;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isMentor = ref.watch(roleProvider) == UserRole.mentor;
     final run = row['run'] as Map?;
     final changes = row['changes'] as List? ?? [];
     final question = changes
@@ -866,7 +861,7 @@ class _ConversationTurn extends StatelessWidget {
                         cleanSummary,
                         style: const TextStyle(fontSize: 14.5, height: 1.65),
                       ),
-                    if (skillCards.isEmpty && nextSteps.isNotEmpty) ...[
+                    if (!isMentor && skillCards.isEmpty && nextSteps.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       MiniTaskDagCard(steps: nextSteps),
                     ],

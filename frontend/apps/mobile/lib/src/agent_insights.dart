@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_result_cards.dart';
 import 'design_system.dart';
+import 'notice.dart';
 
 /// 记忆演化条目状态（对应 BTA-Mem 双时序动作化记忆）
 enum MemoryNodeStatus { active, superseded, consolidated }
@@ -1048,9 +1049,7 @@ class _MemoryEvolutionSheetBodyState extends State<MemoryEvolutionSheetBody> {
               promoted: _sessionPromotedMemoryIds.contains(item.id),
               onPromote: () {
                 setState(() => _sessionPromotedMemoryIds.add(item.id));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已将该条归纳经验确认为长期科研规范')),
-                );
+                showNotice(context, '已将该条归纳经验确认为长期科研规范');
               },
             ),
         ],
@@ -1404,9 +1403,8 @@ class WorkPulseSummaryStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
+          _PulseCell('遇到困难', todo, ResearchDesign.danger),
           _PulseCell('进行中', inProgress, ResearchDesign.accent),
-          _PulseCell('待开始', todo, ResearchDesign.blue),
-          _PulseCell('待验收', submitted, ResearchDesign.orange),
           _PulseCell('已完成', completed, ResearchDesign.teal),
         ],
       ),

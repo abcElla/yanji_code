@@ -239,6 +239,7 @@ class AppShell extends ConsumerWidget {
     final desktop = MediaQuery.sizeOf(context).width >= 840;
     final session = ref.watch(sessionProvider).valueOrNull;
     final mentor = ref.watch(roleProvider) == UserRole.mentor;
+    final treeExpanded = ref.watch(mentorStudentTreeExpandedProvider);
 
     Widget navigation(int i) => Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -254,7 +255,27 @@ class AppShell extends ConsumerWidget {
             minTileHeight: 52,
             leading: Icon(icons[i], size: 21),
             title: Text(labels[i]),
-            onTap: () => context.go(paths[i]),
+            trailing: (i == 1 && mentor)
+                ? Icon(
+                    treeExpanded ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                  )
+                : null,
+            onTap: () {
+              if (i == 1 && mentor) {
+                if (index == 1) {
+                  ref.read(mentorStudentTreeExpandedProvider.notifier).state =
+                      !treeExpanded;
+                } else {
+                  ref.read(mentorStudentTreeExpandedProvider.notifier).state =
+                      true;
+                }
+                ref.read(selectedStudentProvider.notifier).state = null;
+                context.go('/work');
+              } else {
+                context.go(paths[i]);
+              }
+            },
           ),
         );
 
@@ -297,7 +318,7 @@ class AppShell extends ConsumerWidget {
                                 ListView(padding: EdgeInsets.zero, children: [
                           for (var i = 0; i < 4; i++) ...[
                             navigation(i),
-                            if (i == 1 && mentor && index == 1)
+                            if (i == 1 && mentor && index == 1 && treeExpanded)
                               const MentorStudentTree(),
                           ],
                         ])),
@@ -343,10 +364,10 @@ class AppShell extends ConsumerWidget {
 }
 
 String statusLabel(TaskStatus status) => switch (status) {
-      TaskStatus.todo => '待开始',
+      TaskStatus.todo => '进行中',
       TaskStatus.inProgress => '进行中',
       TaskStatus.blocked => '遇到困难',
-      TaskStatus.submitted => '待验收',
+      TaskStatus.submitted => '进行中',
       TaskStatus.completed => '已完成',
       TaskStatus.unsupported => '版本暂不支持',
     };
@@ -525,31 +546,72 @@ class MentorStudentTree extends ConsumerWidget {
                     children: [
                       for (final student in rows.where((s) =>
                           studentDegree(s) == degree &&
-                          studentCohort(s) == year))
-                        ListTile(
-                          dense: true,
-                          contentPadding:
-                              const EdgeInsets.only(left: 36, right: 8),
-                          selected: selected == student['id'],
-                          selectedColor: ResearchDesign.accent,
-                          title: Text((student['display_name'] ??
-                                  student['name'] ??
-                                  '学生')
-                              .toString()),
-                          trailing: IconButton(
-                              icon: const Icon(Icons.edit_outlined, size: 16),
-                              tooltip: '修改学历和年级',
-                              onPressed: () =>
-                                  editStudent(context, ref, student)),
-                          onTap: () {
-                            ref.read(selectedStudentProvider.notifier).state =
-                                student['id'].toString();
-                            final uri = GoRouterState.of(context).uri;
-                            final tab = uri.queryParameters['tab'];
-                            context.go(
-                                tab != null ? '/work?tab=$tab' : '/work');
-                          },
-                        ),
+                          studentCohort(s) == year)) ...[
+                        Builder(builder: (context) {
+                          final blockedIds = ref
+                                  .watch(blockedStudentIdsProvider)
+                                  .valueOrNull ??
+                              const <String>{};
+                          final hasDifficulty =
+                              blockedIds.contains(student['id']?.toString());
+                          return ListTile(
+                            dense: true,
+                            contentPadding:
+                                const EdgeInsets.only(left: 28, right: 4),
+                            selected: selected == student['id'],
+                            selectedColor: ResearchDesign.accent,
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    (student['display_name'] ??
+                                            student['name'] ??
+                                            '学生')
+                                        .toString(),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (hasDifficulty) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: ResearchDesign.danger
+                                          .withValues(alpha: 0.08),
+                                      border: Border.all(
+                                          color: ResearchDesign.danger,
+                                          width: 1),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Text(
+                                      '遇到困难',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: ResearchDesign.danger,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            trailing: IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 16),
+                                tooltip: '修改学历和年级',
+                                onPressed: () =>
+                                    editStudent(context, ref, student)),
+                            onTap: () {
+                              ref.read(selectedStudentProvider.notifier).state =
+                                  student['id'].toString();
+                              final uri = GoRouterState.of(context).uri;
+                              final tab = uri.queryParameters['tab'];
+                              context.go(
+                                  tab != null ? '/work?tab=$tab' : '/work');
+                            },
+                          );
+                        }),
+                      ],
                     ],
                   ),
               ],

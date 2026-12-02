@@ -6,6 +6,7 @@ import 'design_system.dart';
 import 'ai_action.dart';
 import 'guidance_page.dart';
 import 'package:go_router/go_router.dart';
+import 'notice.dart';
 
 final progressStagesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
@@ -287,13 +288,11 @@ class _StageDetailPageState extends ConsumerState<StageDetailPage> {
       if (!scopeValid(ticket)) return;
       await load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已设置科研指导，AI 会结合这些要求给出建议。')));
+        showNotice(context, '已设置科研指导，AI 会结合这些要求给出建议。');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(e is ApiFailure ? e.message : '暂时无法保存，请稍后重试。')));
+        showNotice(context, e is ApiFailure ? e.message : '暂时无法保存，请稍后重试。');
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -362,13 +361,11 @@ class _StageDetailPageState extends ConsumerState<StageDetailPage> {
       await load();
       ref.invalidate(progressStagesProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(decision == null ? '已提交，等待导师验收。' : '意见已发布，学生可以查看。')));
+        showNotice(context, decision == null ? '已提交，等待导师验收。' : '意见已发布，学生可以查看。');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(e is ApiFailure ? e.message : '暂时无法保存，请稍后重试。')));
+        showNotice(context, e is ApiFailure ? e.message : '暂时无法保存，请稍后重试。');
       }
       if (e is ApiFailure && e.status == 409 && scopeValid(ticket)) {
         await load();

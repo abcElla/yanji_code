@@ -53,6 +53,7 @@ abstract final class ResearchDesign {
   static const orange = Color(0xFFF09A43);
   static const blue = Color(0xFF6883E8);
   static const red = Color(0xFFED7779);
+  static const danger = Color(0xFFD45A3A);
   static const muted = Color(0xFF737789);
   static const background = Color(0xFFF7F8FC);
   static const border = Color(0xFFE6E8F0);

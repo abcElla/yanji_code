@@ -110,10 +110,12 @@ class ExperimentEditorScreen extends ConsumerStatefulWidget {
       this.stageId,
       this.returnOnSave = false,
       this.embedded = false,
+      this.onRegisterSaver,
       super.key});
   final bool returnOnSave, embedded;
   final String taskId;
   final String? studentId, stageId;
+  final void Function(Future<void> Function()?)? onRegisterSaver;
   @override
   ConsumerState<ExperimentEditorScreen> createState() =>
       _ExperimentEditorScreenState();
@@ -159,11 +161,20 @@ class _ExperimentEditorScreenState
       });
     }
     visibility = widget.embedded ? 'mentors' : 'private';
+    widget.onRegisterSaver?.call(_saveEmbeddedIfNeeded);
     Future.microtask(loadList);
+  }
+
+  Future<void> _saveEmbeddedIfNeeded() async {
+    if (busy || !allowed || mentor) return;
+    if (purpose.text.trim().isEmpty) return;
+    if (record != null && !dirty) return;
+    await save(submit: results.text.trim().isNotEmpty);
   }
 
   @override
   void dispose() {
+    widget.onRegisterSaver?.call(null);
     epoch++;
     for (final c in [purpose, results, reflection, environment, steps]) {
       c.dispose();
@@ -321,8 +332,7 @@ class _ExperimentEditorScreenState
       setState(() {
         fill(actual);
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('实验草稿已保存，请核对后确认')));
+      showNotice(context, '实验草稿已保存，请核对后确认');
     } catch (e) {
       if (mounted && current == epoch) {
         setState(() {
@@ -569,7 +579,26 @@ class _ExperimentEditorScreenState
                   const SizedBox(height: 12),
                   if (record != null && !widget.embedded)
                     ExperimentSavedSummary(record: record!),
-                  if (!readOnly) ...[
+                  if (!readOnly && widget.embedded) ...[
+                    if (record != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: busy || !enabled
+                              ? null
+                              : () async {
+                                  if (await discardPermission() && mounted) {
+                                    setState(() {
+                                      fill(null);
+                                      error = null;
+                                    });
+                                  }
+                                },
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('新增一条记录'),
+                        ),
+                      ),
+                  ] else if (!readOnly) ...[
                     Row(children: [
                       Expanded(
                           child: OutlinedButton(
@@ -583,8 +612,7 @@ class _ExperimentEditorScreenState
                                         });
                                       }
                                     },
-                              child:
-                                  Text(widget.embedded ? '新增记录' : '新建实验记录'))),
+                              child: const Text('新建实验记录'))),
                       const SizedBox(width: 12),
                       Expanded(
                           child: FilledButton(
@@ -602,9 +630,8 @@ class _ExperimentEditorScreenState
                     if (dirty && record != null)
                       const Text('有未保存的修改，请先保存并核对内容。'),
                     OutlinedButton(
-                        onPressed: (!widget.embedded &&
-                                    !canConfirmExperiment(record,
-                                        dirty: dirty)) ||
+                        onPressed: (!canConfirmExperiment(record,
+                                    dirty: dirty)) ||
                                 busy ||
                                 !enabled ||
                                 conflict ||
@@ -619,26 +646,25 @@ class _ExperimentEditorScreenState
                                   await confirm();
                                 }
                               },
-                        child: Text(widget.embedded ? '提交记录' : '确认这份记录')),
-                    if (!widget.embedded)
-                      AiActionPanel(
-                          title: 'AI 检查实验记录',
-                          kind: 'research_qa',
-                          stageId: widget.stageId,
-                          enabled: record?['status'] == 'confirmed' &&
-                              !dirty &&
-                              !busy &&
-                              detailVerified,
-                          description:
-                              record?['status'] == 'confirmed' && !dirty
-                                  ? '核对已保存的目的、环境、步骤与结果，指出缺少的证据。分析不会修改或重新确认记录。'
-                                  : '请先保存并确认这份记录，再让 AI 检查。',
-                          question:
-                              ('请对照当前任务与阶段目标，检查这份已确认的实验记录：目的：${record?['purpose'] ?? ''}；环境与参数：${record?['parameters'] ?? ''}；步骤：${record?['steps'] ?? ''}；结果：${record?['results'] ?? ''}；反思：${record?['reflection'] ?? ''}。指出可以核对的依据与缺失材料，不要补造数据。')
-                                  .characters
-                                  .take(4500)
-                                  .toString(),
-                          action: '检查已确认记录'),
+                        child: const Text('确认这份记录')),
+                    AiActionPanel(
+                        title: 'AI 检查实验记录',
+                        kind: 'research_qa',
+                        stageId: widget.stageId,
+                        enabled: record?['status'] == 'confirmed' &&
+                            !dirty &&
+                            !busy &&
+                            detailVerified,
+                        description:
+                            record?['status'] == 'confirmed' && !dirty
+                                ? '核对已保存的目的、环境、步骤与结果，指出缺少的证据。分析不会修改或重新确认记录。'
+                                : '请先保存并确认这份记录，再让 AI 检查。',
+                        question:
+                            ('请对照当前任务与阶段目标，检查这份已确认的实验记录：目的：${record?['purpose'] ?? ''}；环境与参数：${record?['parameters'] ?? ''}；步骤：${record?['steps'] ?? ''}；结果：${record?['results'] ?? ''}；反思：${record?['reflection'] ?? ''}。指出可以核对的依据与缺失材料，不要补造数据。')
+                                .characters
+                                .take(4500)
+                                .toString(),
+                        action: '检查已确认记录'),
                   ],
                 ],
                 if (busy) const LinearProgressIndicator(),

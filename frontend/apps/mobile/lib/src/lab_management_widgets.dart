@@ -7,6 +7,7 @@ import 'data.dart';
 import 'design_system.dart';
 import 'file_opener_stub.dart' if (dart.library.html) 'file_opener_web.dart';
 import 'models.dart';
+import 'notice.dart';
 
 final tardinessProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
@@ -22,10 +23,9 @@ final wordReportsProvider =
   final role = ref.watch(roleProvider);
   final selectedStudent = ref.watch(selectedStudentProvider);
   if (session?.collaborationEnabled != true) return const {};
-  if (role == UserRole.mentor) {
-    if (selectedStudent == null || selectedStudent.isEmpty) {
-      return const {'is_mentor': true, 'students': [], 'items': []};
-    }
+  if (role == UserRole.mentor &&
+      selectedStudent != null &&
+      selectedStudent.isNotEmpty) {
     return ref.read(apiClientProvider).get(
       '/governance/word-reports',
       query: {'student_id': selectedStudent},
@@ -73,15 +73,11 @@ class _StudentAcademicProfileCardState
       ref.invalidate(studentsProvider);
       ref.invalidate(tardinessProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('学籍信息已保存')),
-        );
+        showNotice(context, '学籍信息已保存');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('保存失败：$e')),
-        );
+        showNotice(context, '保存失败：$e');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -232,9 +228,7 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
               method: 'DELETE');
         }
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已取消 ${studentRow['student_name']} 的今日迟到记录')),
-          );
+          showNotice(context, '已取消 ${studentRow['student_name']} 的今日迟到记录');
         }
       } else {
         await api.post('/governance/tardiness', {
@@ -242,16 +236,13 @@ class _LabTardinessCardState extends ConsumerState<LabTardinessCard> {
           'note': '实验室考勤标记迟到',
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已记录 ${studentRow['student_name']} 今日迟到')),
-          );
+          showNotice(context, '已记录 ${studentRow['student_name']} 今日迟到');
         }
       }
       ref.invalidate(tardinessProvider);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('操作失败：$e')));
+        showNotice(context, '操作失败：$e');
       }
     } finally {
       if (mounted) setState(() => _busyStudents.remove(sid));
@@ -733,8 +724,7 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('打开 Word 原件失败：$e')));
+        showNotice(context, '打开 Word 原件失败：$e');
       }
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -814,19 +804,52 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
         ref.invalidate(wordReportsProvider);
         widget.onReplied?.call();
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('已保存导师回复')));
+          showNotice(context, '已保存导师回复');
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('回复失败：$e')));
+          showNotice(context, '回复失败：$e');
         }
       } finally {
         if (mounted) setState(() => _replying = false);
       }
     }
     Future<void>.delayed(const Duration(seconds: 1), ctrl.dispose);
+  }
+
+  Future<void> _deleteReport() async {
+    if (_replying) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认删除这份 Word 周报？'),
+        content: Text(widget.item['file_name']?.toString() ?? '该周报删除后不可恢复'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _replying = true);
+    try {
+      await ref.read(apiClientProvider).write(
+          '/governance/word-reports/${widget.item['id']}', const {},
+          method: 'DELETE');
+      ref.invalidate(wordReportsProvider);
+      widget.onReplied?.call();
+      if (mounted) showNotice(context, '周报已删除');
+    } catch (e) {
+      if (mounted) showNotice(context, '删除失败：$e');
+    } finally {
+      if (mounted) setState(() => _replying = false);
+    }
   }
 
   @override
@@ -920,6 +943,13 @@ class _SingleWordReportCardState extends ConsumerState<SingleWordReportCard> {
                   icon: const Icon(Icons.reply, size: 16),
                   label: Text(hasReply ? '修改回复' : '直接回复'),
                 ),
+              TextButton.icon(
+                style:
+                    TextButton.styleFrom(foregroundColor: ResearchDesign.danger),
+                onPressed: _replying ? null : _deleteReport,
+                icon: const Icon(Icons.delete_outline, size: 16),
+                label: const Text('删除'),
+              ),
             ],
           ),
         ],
@@ -952,15 +982,13 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
     final bytes = file.bytes;
     if (bytes == null || bytes.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('无法读取文件内容，请重新选择 .docx 文件')));
+        showNotice(context, '无法读取文件内容，请重新选择 .docx 文件');
       }
       return;
     }
     if (bytes.length > 10 * 1024 * 1024) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Word 文件大小请勿超过 10MB')));
+        showNotice(context, 'Word 文件大小请勿超过 10MB');
       }
       return;
     }
@@ -972,14 +1000,11 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
       });
       ref.invalidate(wordReportsProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已上传《${file.name}》并提取周报内容')),
-        );
+        showNotice(context, '已上传《${file.name}》并提取周报内容');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('上传失败：$e')));
+        showNotice(context, '上传失败：$e');
       }
     } finally {
       if (mounted) setState(() => uploading = false);
@@ -1001,14 +1026,42 @@ class _WordReportHubCardState extends ConsumerState<WordReportHubCard> {
         ),
         error: (_, __) => const SizedBox.shrink(),
         data: (data) {
-          if (selectedStudent == null || selectedStudent.isEmpty) {
-            return const SizedBox.shrink();
-          }
-          final items = (data['items'] as List? ?? [])
+          final allItems = (data['items'] as List? ?? [])
               .whereType<Map>()
-              .where((it) => it['student_id']?.toString() == selectedStudent)
               .map((it) => Map<String, dynamic>.from(it))
               .toList();
+          List<Map<String, dynamic>> items;
+          if (selectedStudent != null && selectedStudent.isNotEmpty) {
+            items = allItems
+                .where((it) => it['student_id']?.toString() == selectedStudent)
+                .toList();
+          } else {
+            final now = DateTime.now();
+            final thisMonday = DateTime(now.year, now.month, now.day)
+                .subtract(Duration(days: now.weekday - 1));
+            final lastMonday = thisMonday.subtract(const Duration(days: 7));
+            int bucketOf(Map<String, dynamic> it) {
+              final st = it['status']?.toString() ?? 'submitted';
+              final dt = DateTime.tryParse(it['created_at']?.toString() ?? '');
+              final isUnread = st == 'submitted';
+              final isThisWeek = dt != null && !dt.isBefore(thisMonday);
+              if (isUnread) return 0;
+              if (isThisWeek) return 1;
+              return 2;
+            }
+
+            items = allItems.where((it) {
+              final dt = DateTime.tryParse(it['created_at']?.toString() ?? '');
+              return dt == null || !dt.isBefore(lastMonday);
+            }).toList()
+              ..sort((a, b) {
+                final ba = bucketOf(a);
+                final bb = bucketOf(b);
+                if (ba != bb) return ba.compareTo(bb);
+                return (b['created_at']?.toString() ?? '')
+                    .compareTo(a['created_at']?.toString() ?? '');
+              });
+          }
           if (items.isEmpty) return const SizedBox.shrink();
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

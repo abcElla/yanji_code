@@ -7,6 +7,7 @@ import 'data.dart';
 import 'ai_action.dart';
 import 'design_system.dart';
 import 'models.dart';
+import 'notice.dart';
 
 final labRadarProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
@@ -147,12 +148,7 @@ class MentorLabRadarCard extends ConsumerWidget {
                           if (sid != null && sid.isNotEmpty) {
                             ref.read(selectedStudentProvider.notifier).state =
                                 sid;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('已切换至 $sname 的研究视角，正在打开工作台'),
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
+                            showNotice(context, '已切换至 $sname 的研究视角，正在打开工作台');
                             context.go('/work');
                           }
                         },
@@ -384,15 +380,11 @@ class _ResearchCharterCardState extends ConsumerState<ResearchCharterCard> {
         );
         if (mounted) {
           setState(() => charter = updated);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('已锁定为最新方向要求（v${updated['version']}），后续自查将按此核对')),
-          );
+          showNotice(context, '已锁定为最新方向要求（v${updated['version']}），后续自查将按此核对');
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('保存失败：$e')));
+          showNotice(context, '保存失败：$e');
         }
       } finally {
         if (mounted) setState(() => saving = false);
@@ -554,9 +546,7 @@ class _ThesisGovernanceActionsCardState
     final summary = widget.draftSummaryProvider().trim();
     if (summary.isEmpty) {
       widget.onMissingSummary?.call();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先填写本次修改说明')),
-      );
+      showNotice(context, '请先填写本次修改说明');
       return;
     }
     setState(() => auditing = true);
@@ -571,8 +561,7 @@ class _ThesisGovernanceActionsCardState
       if (mounted) setState(() => auditResult = res);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('自查未完成：$e')));
+        showNotice(context, '自查未完成：$e');
       }
     } finally {
       if (mounted) setState(() => auditing = false);
@@ -829,14 +818,11 @@ class _AdversarialReviewBodyState
       ref.invalidate(dashboardProvider);
       if (mounted) {
         setState(() => _addedTaskIds.add(cid));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已加入修改清单任务：$title')),
-        );
+        showNotice(context, '已加入修改清单任务：$title');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('加入待办失败：$e')));
+        showNotice(context, '加入待办失败：$e');
       }
     } finally {
       if (mounted) setState(() => _addingTaskIds.remove(cid));
@@ -885,8 +871,7 @@ class _AdversarialReviewBodyState
       if (mounted) setState(() => _evaluations[challengeId] = eval);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('点评失败：$e')));
+        showNotice(context, '点评失败：$e');
       }
     } finally {
       if (mounted) setState(() => _evaluatingIds.remove(challengeId));
@@ -1225,14 +1210,11 @@ class _LabExemplarsBodyState extends ConsumerState<_LabExemplarsBody> {
         });
         ref.invalidate(labExemplarsProvider);
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已脱敏沉淀到实验室共享知识库，同组同学可随时检索参考')),
-          );
+          showNotice(context, '已脱敏沉淀到实验室共享知识库，同组同学可随时检索参考');
         }
       } catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('提交失败：$e')));
+          showNotice(context, '提交失败：$e');
         }
       }
     }
@@ -1566,9 +1548,7 @@ class _MentorWeeklyBriefBody extends ConsumerWidget {
                     onPressed: () async {
                       await Clipboard.setData(ClipboardData(text: md));
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('已复制本周简报，可直接粘贴发至课题组群')),
-                        );
+                        showNotice(context, '已复制本周简报，可直接粘贴发至课题组群');
                       }
                     },
                     icon: const Icon(Icons.copy_all_outlined, size: 18),
