@@ -137,5 +137,21 @@ class AgentSkillToolsTest {
         guard.prepare(
             raw, Fixtures.context("research_followup"), Fixtures.JSON.createArrayNode(), 1);
     assertThat(prepared.at("/result/skill_cards")).hasSize(3);
+
+    // Verify fallback card disambiguation when prompt mentions both 周报 and 任务
+    ObjectNode fallbackAnswer = Fixtures.JSON.createObjectNode();
+    fallbackAnswer.putObject("result").put("summary", "结合上周周报建议，本周优先完成数据划分核对。");
+
+    var taskCards = Fixtures.JSON.createArrayNode();
+    AgentSkillTools.applyFallbackDraftCardIfNeeded(
+        Fixtures.JSON, false, "根据我上周的周报和任务，帮我生成一下任务", fallbackAnswer, taskCards);
+    assertThat(taskCards).hasSize(1);
+    assertThat(taskCards.get(0).path("card_type").asText()).isEqualTo("task_draft_link");
+
+    var reportCards = Fixtures.JSON.createArrayNode();
+    AgentSkillTools.applyFallbackDraftCardIfNeeded(
+        Fixtures.JSON, false, "根据我这一周的任务和科研进展帮我生成周报", fallbackAnswer, reportCards);
+    assertThat(reportCards).hasSize(1);
+    assertThat(reportCards.get(0).path("card_type").asText()).isEqualTo("weekly_report_draft_link");
   }
 }

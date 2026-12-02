@@ -289,8 +289,25 @@ public final class AgentSkillTools {
     String q = question.trim();
     String summary = parsedAnswer.at("/result/summary").asText("");
     if (summary.isBlank()) return;
-    if (q.contains("周报")
-        && (q.contains("生成") || q.contains("写") || q.contains("整理") || q.contains("帮我"))) {
+    int genIdx =
+        Math.max(
+            Math.max(q.lastIndexOf("生成"), q.lastIndexOf("写")),
+            Math.max(q.lastIndexOf("整理"), q.lastIndexOf("安排")));
+    String targetTail = genIdx >= 0 ? q.substring(genIdx) : q;
+    boolean askForTask =
+        targetTail.contains("任务") && !targetTail.contains("周报")
+            || (!q.contains("周报")
+                && q.contains("任务")
+                && (q.contains("生成") || q.contains("建") || q.contains("安排") || q.contains("建议")));
+    boolean askForWeeklyReport =
+        !askForTask
+            && (targetTail.contains("周报")
+                || (q.contains("周报")
+                    && (q.contains("生成")
+                        || q.contains("写")
+                        || q.contains("整理")
+                        || q.contains("帮我"))));
+    if (askForWeeklyReport) {
       String weekStart =
           LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString();
       ObjectNode card = json.createObjectNode();
@@ -303,13 +320,12 @@ public final class AgentSkillTools {
       data.put("next_text", extractNextPlanFromSteps(parsedAnswer));
       data.put("help_text", "");
       cards.add(card);
-    } else if (q.contains("任务")
-        && (q.contains("生成") || q.contains("建") || q.contains("安排") || q.contains("建议"))) {
+    } else if (askForTask) {
       JsonNode firstStep = parsedAnswer.at("/result/next_steps/0");
       String title =
           firstStep.isObject() && !firstStep.path("title").asText().isBlank()
               ? firstStep.path("title").asText()
-              : "根据导师建议推进阶段任务";
+              : "根据上周周报与导师建议推进阶段任务";
       String desc =
           firstStep.isObject() && !firstStep.path("description").asText().isBlank()
               ? firstStep.path("description").asText()
